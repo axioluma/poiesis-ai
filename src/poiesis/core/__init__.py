@@ -2,9 +2,27 @@
 Core module exports for Poiesis.
 """
 from poiesis.core.agent import BaseAgent
-from poiesis.core.events import Event
+from poiesis.core.events import (
+    AgentChanged,
+    BargeIn,
+    ConfirmationReceived,
+    ConfirmationRequired,
+    Event,
+    SchedulerTriggered,
+    SpeechEnded,
+    SpeechStarted,
+    ToolFinished,
+    ToolStarted,
+    TranscriptFinal,
+    TranscriptPartial,
+    TTSFinished,
+    TTSStarted,
+)
+from poiesis.core.event_bus import EventBus
 from poiesis.core.exceptions import (
+    AgentNotFoundError,
     LLMError,
+    OperationCancelled,
     PoiesisError,
     PolicyViolation,
     ToolError,
@@ -13,13 +31,12 @@ from poiesis.core.exceptions import (
 from poiesis.core.message import Message, Response, Role, ToolCall
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult, UndoAction
 from poiesis.core.tool_registry import ToolRegistry, ToolSchema
-from poiesis.core.agent_registry import AgentRegistry, AgentNotFoundError
+from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import (
     CancellationToken,
     ExecutionContext,
     PermissionState,
 )
-from poiesis.core.exceptions import OperationCancelled
 
 __all__ = [
     "BaseAgent",
@@ -32,17 +49,31 @@ __all__ = [
     "Role",
     "ToolCall",
     "Event",
+    "SpeechStarted",
+    "SpeechEnded",
+    "BargeIn",
+    "TranscriptPartial",
+    "TranscriptFinal",
+    "TTSStarted",
+    "TTSFinished",
+    "AgentChanged",
+    "ToolStarted",
+    "ToolFinished",
+    "ConfirmationRequired",
+    "ConfirmationReceived",
+    "SchedulerTriggered",
+    "EventBus",
     "PoiesisError",
     "PolicyViolation",
     "ToolError",
     "LLMError",
     "VoiceError",
+    "AgentNotFoundError",
+    "OperationCancelled",
     "ToolRegistry",
     "ToolSchema",
     "AgentRegistry",
-    "AgentNotFoundError",
     "CancellationToken",
     "ExecutionContext",
     "PermissionState",
-    "OperationCancelled",
 ]
