@@ -26,3 +26,8 @@ class LLMError(PoiesisError):
 class VoiceError(PoiesisError):
     """Raised during audio, VAD, STT, or TTS pipeline failures."""
     pass
+
+
+class AgentNotFoundError(PoiesisError):
+    """Raised when an agent type is not found in the AgentRegistry."""
+    pass
