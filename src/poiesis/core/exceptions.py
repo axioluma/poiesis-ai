@@ -31,3 +31,8 @@ class VoiceError(PoiesisError):
 class AgentNotFoundError(PoiesisError):
     """Raised when an agent type is not found in the AgentRegistry."""
     pass
+
+
+class OperationCancelled(PoiesisError):
+    """Raised when an ongoing pipeline or tool operation is cancelled (e.g. on barge-in)."""
+    pass
