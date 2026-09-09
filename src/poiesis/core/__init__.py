@@ -12,6 +12,7 @@ from poiesis.core.exceptions import (
 )
 from poiesis.core.message import Message, Response, Role, ToolCall
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult, UndoAction
+from poiesis.core.tool_registry import ToolRegistry, ToolSchema
 
 __all__ = [
     "BaseAgent",
@@ -29,4 +30,6 @@ __all__ = [
     "ToolError",
     "LLMError",
     "VoiceError",
+    "ToolRegistry",
+    "ToolSchema"
 ]
