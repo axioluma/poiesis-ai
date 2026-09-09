@@ -1,7 +1,8 @@
 """
-Base classes for internal event pub/sub.
+Base and canonical event definitions for the internal event bus.
 """
 from datetime import datetime, timezone
+from typing import Any, Dict
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
@@ -10,3 +11,86 @@ class Event(BaseModel):
     """Base event published to the internal event bus."""
     event_id: str = Field(default_factory=lambda: str(uuid4()))
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# --- Voice & Audio Events ---
+
+class SpeechStarted(Event):
+    """Fired by VAD when user speech is first detected."""
+    pass
+
+
+class SpeechEnded(Event):
+    """Fired by VAD when user speech stops after silence threshold."""
+    pass
+
+
+class BargeIn(Event):
+    """Fired when user interrupts active TTS playback or generation."""
+    pass
+
+
+class TranscriptPartial(Event):
+    """Fired when streaming STT receives interim transcript."""
+    transcript: str
+
+
+class TranscriptFinal(Event):
+    """Fired when streaming STT finalizes an utterance transcript."""
+    transcript: str
+
+
+class TTSStarted(Event):
+    """Fired when speech synthesizer begins audio playback."""
+    pass
+
+
+class TTSFinished(Event):
+    """Fired when speech synthesizer finishes audio playback."""
+    pass
+
+
+# --- Agent & Routing Events ---
+
+class AgentChanged(Event):
+    """Fired when active conversational agent changes (e.g. manager -> organizer)."""
+    from_agent: str
+    to_agent: str
+
+
+# --- Tool Execution Events ---
+
+class ToolStarted(Event):
+    """Fired when deterministic tool begins execution."""
+    tool_name: str
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ToolFinished(Event):
+    """Fired when deterministic tool completes execution."""
+    tool_name: str
+    status: str
+    result_data: Dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Policy & Permission Events ---
+
+class ConfirmationRequired(Event):
+    """Fired when an action requires user verbal or GUI confirmation."""
+    action: str
+    details: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ConfirmationReceived(Event):
+    """Fired when user provides confirmation verdict (yes/no)."""
+    action: str
+    confirmed: bool
+
+
+# --- Scheduler Events ---
+
+class SchedulerTriggered(Event):
+    """Fired when a scheduled reminder, routine, or deadline triggers."""
+    job_id: str
+    job_type: str
+    payload: Dict[str, Any] = Field(default_factory=dict)
