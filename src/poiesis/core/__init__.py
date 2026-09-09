@@ -38,6 +38,13 @@ from poiesis.core.context import (
     PermissionState,
 )
 
+from poiesis.core.credentials import (
+    CredentialStore,
+    EnvCredentialStore,
+    KeyringCredentialStore,
+    get_credential_store,
+)
+
 __all__ = [
     "BaseAgent",
     "BaseTool",
@@ -76,4 +83,8 @@ __all__ = [
     "CancellationToken",
     "ExecutionContext",
     "PermissionState",
+    "CredentialStore",
+    "EnvCredentialStore",
+    "KeyringCredentialStore",
+    "get_credential_store",
 ]
