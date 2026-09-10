@@ -1,0 +1,225 @@
+"""
+End-to-end streaming voice pipeline orchestrating:
+Microphone -> Silero VAD -> Deepgram STT -> LLM/Agent -> Streaming Sentence Chunking -> TTS -> Speaker.
+Implements instant barge-in cancellation and TTFA (< 800 ms) performance tracking.
+"""
+import asyncio
+import re
+import time
+from typing import Any, AsyncIterator, Callable, Optional
+from poiesis.core.context import ExecutionContext
+from poiesis.core.event_bus import EventBus
+from poiesis.core.events import (
+    BargeIn,
+    SpeechEnded,
+    SpeechStarted,
+    TranscriptFinal,
+    TTSFinished,
+    TTSStarted,
+)
+from poiesis.core.exceptions import OperationCancelled
+from poiesis.core.message import Message, Role
+from poiesis.llm.client import BaseLLMClient
+from poiesis.observability.logging import get_logger
+from poiesis.voice.audio import AudioCapture, AudioPlayback
+from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
+from poiesis.voice.tts.base import BaseTTSProvider
+from poiesis.voice.vad.silero import SileroVAD
+
+logger = get_logger("voice.pipeline")
+
+# Punctuation marks indicating natural sentence boundaries for streaming TTS
+SENTENCE_SPLIT_REGEX = re.compile(r"([.!?\n]+)")
+
+
+class VoicePipeline:
+    """
+    Coordinates real-time audio input, VAD gating, speech transcription,
+    agent dispatch, and streaming voice playback.
+    """
+
+    def __init__(
+        self,
+        capture: AudioCapture,
+        vad: SileroVAD,
+        stt: DeepgramStreamingSTT,
+        playback: AudioPlayback,
+        tts: BaseTTSProvider,
+        llm: Optional[BaseLLMClient] = None,
+        event_bus: Optional[EventBus] = None,
+        message_handler: Optional[Callable[[str, ExecutionContext], AsyncIterator[str]]] = None,
+    ) -> None:
+        self.capture = capture
+        self.vad = vad
+        self.stt = stt
+        self.playback = playback
+        self.tts = tts
+        self.llm = llm
+        self.event_bus = event_bus or EventBus()
+        self.message_handler = message_handler
+
+        self._active_context: Optional[ExecutionContext] = None
+        self._is_running = False
+        self._is_speaking_tts = False
+        self._pipeline_task: Optional[asyncio.Task] = None
+        self._speech_end_time: float = 0.0
+
+        # Subscribe to internal voice lifecycle events
+        self.event_bus.subscribe(SpeechStarted, self._on_speech_started)
+        self.event_bus.subscribe(SpeechEnded, self._on_speech_ended)
+        self.event_bus.subscribe(TranscriptFinal, self._on_transcript_final)
+
+    async def _on_speech_started(self, event: SpeechStarted) -> None:
+        """Handle user speech onset. Triggers immediate barge-in if TTS is playing."""
+        if self._is_speaking_tts or (self._active_context and not self._active_context.cancellation_token.is_cancelled):
+            logger.info("Barge-in triggered: user started speaking while assistant active")
+            # 1. Immediately silence speaker
+            self.playback.stop()
+            self._is_speaking_tts = False
+
+            # 2. Cancel active generation turn
+            if self._active_context:
+                self._active_context.cancellation_token.cancel()
+
+            # 3. Publish BargeIn event
+            await self.event_bus.publish(BargeIn())
+
+    async def _on_speech_ended(self, event: SpeechEnded) -> None:
+        """Record timestamp when user stops speaking to benchmark TTFA."""
+        self._speech_end_time = time.perf_counter()
+        logger.debug("Speech ended marker recorded for TTFA profiling")
+
+    async def _on_transcript_final(self, event: TranscriptFinal) -> None:
+        """Process finalized transcript from STT through agent and voice synthesis."""
+        text = event.transcript.strip()
+        if not text:
+            return
+
+        logger.info("Processing user utterance", text=text)
+        # Create fresh execution context for this turn
+        ctx = ExecutionContext()
+        self._active_context = ctx
+
+        asyncio.create_task(self._process_turn(text, ctx))
+
+    async def _process_turn(self, user_text: str, context: ExecutionContext) -> None:
+        """Execute agent/LLM reasoning and stream synthesized audio back to user."""
+        try:
+            # 1. Obtain stream of response text tokens
+            if self.message_handler:
+                token_stream = self.message_handler(user_text, context)
+            elif self.llm:
+                msg = Message(role=Role.USER, content=user_text)
+                token_stream = self.llm.stream([msg], context=context)
+            else:
+                logger.warning("No message handler or LLM configured for voice pipeline")
+                return
+
+            # 2. Chunk streaming tokens into natural sentences for TTS
+            first_chunk_played = False
+            sentence_buffer = ""
+
+            async for token in token_stream:
+                if context.cancellation_token.is_cancelled:
+                    raise OperationCancelled()
+
+                sentence_buffer += token
+
+                # If sentence boundary reached, synthesize and play
+                parts = SENTENCE_SPLIT_REGEX.split(sentence_buffer)
+                if len(parts) > 1:
+                    complete_sentence = parts[0] + parts[1]
+                    sentence_buffer = "".join(parts[2:])
+
+                    if complete_sentence.strip():
+                        await self._speak_sentence(complete_sentence, context, is_first=not first_chunk_played)
+                        first_chunk_played = True
+
+            # Synthesize any remaining text buffer
+            if sentence_buffer.strip() and not context.cancellation_token.is_cancelled:
+                await self._speak_sentence(sentence_buffer, context, is_first=not first_chunk_played)
+
+        except OperationCancelled:
+            logger.info("Voice turn cancelled cleanly (barge-in or abort)", request_id=context.request_id)
+        except Exception as exc:
+            logger.error("Error during voice turn processing", error=str(exc), exc_info=True)
+        finally:
+            self._is_speaking_tts = False
+            if self._active_context == context:
+                self._active_context = None
+
+    async def _speak_sentence(self, sentence: str, context: ExecutionContext, is_first: bool = False) -> None:
+        """Stream sentence audio through TTS provider into playback speaker buffer."""
+        if context.cancellation_token.is_cancelled:
+            return
+
+        if not self._is_speaking_tts:
+            self._is_speaking_tts = True
+            await self.event_bus.publish(TTSStarted())
+
+        try:
+            async for audio_chunk in self.tts.stream_synthesize(sentence, context=context):
+                if context.cancellation_token.is_cancelled:
+                    break
+
+                if is_first and self._speech_end_time > 0:
+                    ttfa_ms = (time.perf_counter() - self._speech_end_time) * 1000
+                    logger.info("✨ TTFA (Time to First Audio)", latency_ms=round(ttfa_ms, 1))
+                    self._speech_end_time = 0.0  # Reset marker
+                    is_first = False
+
+                await self.playback.write(audio_chunk)
+
+        except OperationCancelled:
+            self.playback.stop()
+            self._is_speaking_tts = False
+            raise
+
+    async def start(self) -> None:
+        """Start mic capture, VAD loop, speaker, and STT connection."""
+        if self._is_running:
+            return
+
+        self._is_running = True
+        await self.capture.start()
+        await self.playback.start()
+        await self.stt.connect()
+
+        self._pipeline_task = asyncio.create_task(self._audio_loop())
+        logger.info("Voice pipeline started successfully")
+
+    async def _audio_loop(self) -> None:
+        """Pumps microphone chunks into VAD and forwards active speech to STT."""
+        try:
+            async for chunk in self.capture.stream():
+                if not self._is_running:
+                    break
+
+                # 1. Process frame with VAD
+                transition = await self.vad.process_chunk(chunk)
+
+                # 2. If speaking or speech onset, forward frames to Deepgram STT
+                if self.vad.is_speaking:
+                    if transition == "speech_started":
+                        # Prepend buffered pre-speech audio frames
+                        for pre_chunk in self.vad.get_pre_speech_buffer():
+                            await self.stt.send_audio(pre_chunk)
+
+                    await self.stt.send_audio(chunk)
+
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            logger.error("Error in audio capture loop", error=str(exc))
+
+    async def stop(self) -> None:
+        """Stop all audio streams, disconnect STT, and cancel active pipeline loops."""
+        self._is_running = False
+        if self._pipeline_task:
+            self._pipeline_task.cancel()
+            self._pipeline_task = None
+
+        await self.capture.stop()
+        await self.playback.close()
+        await self.stt.disconnect()
+        logger.info("Voice pipeline stopped")
