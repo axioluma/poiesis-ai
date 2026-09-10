@@ -1,0 +1,69 @@
+"""
+Factory module for resolving and instantiating LLM clients based on configuration.
+Provides dynamic provider selection (Cloudflare Workers AI vs Local Ollama).
+"""
+from typing import Dict, Optional, Type
+from poiesis.config import LLMProvider, settings
+from poiesis.core.exceptions import LLMError
+from poiesis.llm.client import BaseLLMClient
+from poiesis.llm.providers.cloudflare import CloudflareLLMClient
+from poiesis.llm.providers.local import LocalLLMClient
+from poiesis.observability.logging import get_logger
+
+logger = get_logger("llm.factory")
+
+
+class LLMFactory:
+    """Factory responsible for constructing and caching LLM client instances."""
+
+    def __init__(self) -> None:
+        self._clients: Dict[str, BaseLLMClient] = {}
+        self._provider_classes: Dict[LLMProvider, Type[BaseLLMClient]] = {
+            LLMProvider.CLOUDFLARE: CloudflareLLMClient,
+            LLMProvider.LOCAL: LocalLLMClient,
+        }
+
+    def register_provider(self, provider: LLMProvider, client_class: Type[BaseLLMClient]) -> None:
+        """Register a new LLM provider implementation."""
+        self._provider_classes[provider] = client_class
+        logger.info("Registered custom LLM provider", provider=provider.value)
+
+    def get_client(self, provider: Optional[LLMProvider] = None) -> BaseLLMClient:
+        """
+        Resolve and return the appropriate LLM client instance.
+        Caches instances to avoid redundant initialization.
+        
+        Args:
+            provider: Optional explicit provider override. Defaults to settings.LLM_PROVIDER.
+        """
+        selected_provider = provider or settings.LLM_PROVIDER
+
+        if selected_provider not in self._provider_classes:
+            raise LLMError(f"Unsupported LLM provider: '{selected_provider}'. Supported: {[p.value for p in self._provider_classes]}")
+
+        provider_key = selected_provider.value
+        if provider_key not in self._clients:
+            client_class = self._provider_classes[selected_provider]
+            logger.info("Initializing LLM client", provider=provider_key)
+            self._clients[provider_key] = client_class()
+
+        return self._clients[provider_key]
+
+    def clear(self) -> None:
+        """Clear cached client instances (primarily for testing)."""
+        self._clients.clear()
+
+
+# Default singleton factory instance
+_factory = LLMFactory()
+
+
+def get_llm_client(provider: Optional[LLMProvider] = None) -> BaseLLMClient:
+    """
+    Convenience function to retrieve the configured LLM client.
+    
+    Example:
+        llm = get_llm_client()
+        response = await llm.generate([Message(role=Role.USER, content="Hello")])
+    """
+    return _factory.get_client(provider=provider)
