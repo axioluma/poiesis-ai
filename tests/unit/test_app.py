@@ -46,10 +46,14 @@ async def test_app_start_and_shutdown_lifecycle(tmp_path):
     assert app.tool_registry is not None
     assert app.agent_registry is not None
 
-    # Verify process_text handles text queries cleanly
+    # Verify process_text handles both str and Message inputs cleanly
     app.llm = MockLLM()
-    response = await app.process_text("Hello Poiesis")
-    assert response.content == "App test response"
+    response_str = await app.process_text("Hello Poiesis")
+    assert response_str.content == "App test response"
+
+    from poiesis.core.message import Role
+    response_msg = await app.process_text(Message(role=Role.USER, content="Hello via Message"))
+    assert response_msg.content == "App test response"
 
     # Shutdown
     await app.shutdown()

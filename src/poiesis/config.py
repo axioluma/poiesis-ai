@@ -12,37 +12,46 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class LLMProvider(str, Enum):
     CLOUDFLARE = "cloudflare"
     LOCAL = "local"
-    
-    
+
+
+class TTSProvider(str, Enum):
+    DEEPGRAM = "deepgram"
+    EDGE = "edge"
+
+
 class PrivacyMode(str, Enum):
     PRIVACY = "privacy"
     BALANCED = "balanced"
     INTELLIGENCE = "intelligence"
-    
-    
+
+
 class CredentialBackend(str, Enum):
     ENV = "env"
     KEYRING = "keyring"
-    
-    
+
+
 class Settings(BaseSettings):
     """Application-wide settings loaded from environment and .env file."""
-    
+
     model_config = SettingsConfigDict(
-            env_file=".env",
-            env_file_encoding="utf-8",
-            extra="ignore",  # Ignore unmodeled extra env variables
-        )
-    
-        # Core Voice & Speech Credentials
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",  # Ignore unmodeled extra env variables
+    )
+
+    # Core Voice & Speech Credentials
     DEEPGRAM_API_KEY: Optional[SecretStr] = Field(
-            default=None,
-            description="Deepgram API key for streaming STT & TTS",
-        )
-    
-        # LLM Configuration
+        default=None,
+        description="Deepgram API key for streaming STT & TTS",
+    )
+    TTS_PROVIDER: TTSProvider = Field(
+        default=TTSProvider.DEEPGRAM,
+        description="Active TTS provider backend (deepgram or edge)",
+    )
+
+    # LLM Configuration
     LLM_PROVIDER: LLMProvider = Field(
-            default=LLMProvider.CLOUDFLARE,
+        default=LLMProvider.CLOUDFLARE,
             description="Active LLM provider backend",
         )
     LLM_MODEL: str = Field(

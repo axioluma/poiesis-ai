@@ -21,8 +21,7 @@ class TTSFactory:
         """
         target = provider_name
         if not target:
-            # Default logic: prefer deepgram if API key exists, otherwise edge
-            target = "deepgram" if settings.DEEPGRAM_API_KEY else "edge"
+            target = settings.TTS_PROVIDER.value
 
         target_lower = target.lower()
         if target_lower not in self._providers:

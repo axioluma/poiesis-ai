@@ -238,25 +238,28 @@ class CloudflareLLMClient(BaseLLMClient):
             async with client.stream("POST", url, headers=headers, json=payload) as response:
                 response.raise_for_status()
 
-                async for line in response.aiter_lines():
-                    if context and context.cancellation_token.is_cancelled:
-                        logger.info("Cloudflare streaming halted on cancellation")
-                        break
+                try:
+                    async for line in response.aiter_lines():
+                        if context and context.cancellation_token.is_cancelled:
+                            logger.info("Cloudflare streaming halted on cancellation")
+                            break
 
-                    if not line or not line.startswith("data:"):
-                        continue
+                        if not line or not line.startswith("data:"):
+                            continue
 
-                    data_str = line[len("data:"):].strip()
-                    if data_str == "[DONE]":
-                        break
+                        data_str = line[len("data:"):].strip()
+                        if data_str == "[DONE]":
+                            break
 
-                    try:
-                        chunk = json.loads(data_str)
-                        token_text = chunk.get("response")
-                        if token_text:
-                            yield token_text
-                    except json.JSONDecodeError:
-                        continue
+                        try:
+                            chunk = json.loads(data_str)
+                            token_text = chunk.get("response")
+                            if token_text:
+                                yield token_text
+                        except json.JSONDecodeError:
+                            continue
+                except (GeneratorExit, asyncio.CancelledError):
+                    return
 
     async def generate_structured(
         self,

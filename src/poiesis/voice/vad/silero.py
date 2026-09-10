@@ -19,7 +19,8 @@ DEFAULT_THRESHOLD = 0.5            # Speech probability threshold (0.0 to 1.0)
 DEFAULT_SAMPLE_RATE = 16000        # 16 kHz
 DEFAULT_FRAME_SIZE = 512           # 512 samples (~32 ms at 16 kHz)
 DEFAULT_SILENCE_MS = 600           # 600 ms of silence to declare speech ended
-PRE_SPEECH_BUFFER_CHUNKS = 3       # Buffer ~96 ms before detection to avoid cutting consonants
+PRE_SPEECH_BUFFER_CHUNKS = 10      # Buffer ~320 ms before detection to avoid cutting consonants
+DEFAULT_MODEL_PATH = Path("models/silero_vad.onnx")
 
 
 class SileroVAD:

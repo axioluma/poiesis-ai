@@ -34,6 +34,10 @@ def test_audio_playback_instant_stop():
     assert playback._stop_requested is True
     assert playback._queue.qsize() == 0  # Queue drained immediately
 
+    # Reset for next turn
+    playback.reset()
+    assert playback._stop_requested is False
+
 
 @pytest.mark.asyncio
 async def test_audio_playback_callback_zeroes_on_stop():
@@ -49,6 +53,32 @@ async def test_audio_playback_callback_zeroes_on_stop():
 
     # Must be completely silenced
     assert np.all(outdata == 0)
+
+
+@pytest.mark.asyncio
+async def test_audio_playback_continuous_buffering_arbitrary_sizes():
+    """Verify AudioPlayback buffers odd-sized chunks and plays smooth continuous blocks."""
+    playback = AudioPlayback()
+    playback._is_playing = True
+    playback._queue = asyncio.Queue()
+
+    # Enqueue chunks of irregular sizes (e.g. 700 bytes and 500 bytes = 1200 bytes total)
+    await playback.write(b"\x05\x00" * 350)  # 700 bytes
+    await playback.write(b"\x0a\x00" * 250)  # 500 bytes
+
+    outdata = np.zeros((512, 1), dtype="int16")
+
+    # First callback requests 512 frames = 1024 bytes
+    playback._playback_callback(outdata, frames=512, time_info=None, status=None)
+    assert not np.all(outdata == 0)
+    # Remaining in buffer: 1200 - 1024 = 176 bytes
+
+    # Second callback requests 512 frames = 1024 bytes (has only 176 bytes, rest padded with 0)
+    outdata2 = np.zeros((512, 1), dtype="int16")
+    playback._playback_callback(outdata2, frames=512, time_info=None, status=None)
+    assert not np.all(outdata2 == 0)
+    # First 88 samples (176 bytes) are non-zero, rest is zero-padded
+    assert np.all(outdata2[88:] == 0)
 
 
 @pytest.mark.asyncio

@@ -60,7 +60,7 @@ class DeepgramTTSProvider(BaseTTSProvider):
         context: Optional[ExecutionContext] = None,
     ) -> AsyncIterator[bytes]:
         """Stream raw linear16 PCM audio chunks from Deepgram Aura."""
-        if not text.strip():
+        if not text.strip() or not any(c.isalnum() for c in text):
             return
 
         if context and context.cancellation_token.is_cancelled:
@@ -82,11 +82,41 @@ class DeepgramTTSProvider(BaseTTSProvider):
                     response.raise_for_status()
 
                     # Stream chunks of 1024 bytes (512 samples = 32 ms)
+                    header_stripped = False
+                    accumulated = bytearray()
+
                     async for chunk in response.aiter_bytes(chunk_size=1024):
                         if context and context.cancellation_token.is_cancelled:
                             logger.info("Deepgram TTS streaming cancelled mid-playback")
                             break
-                        if chunk:
+                        if not chunk:
+                            continue
+
+                        if not header_stripped:
+                            accumulated.extend(chunk)
+                            if len(accumulated) >= 44:
+                                if accumulated[:4] == b"RIFF":
+                                    data_pos = accumulated.find(b"data")
+                                    if data_pos != -1 and len(accumulated) >= data_pos + 8:
+                                        pcm_offset = data_pos + 8
+                                        pcm_data = bytes(accumulated[pcm_offset:])
+                                        accumulated.clear()
+                                        header_stripped = True
+                                        if pcm_data:
+                                            yield pcm_data
+                                    elif len(accumulated) > 200:
+                                        pcm_data = bytes(accumulated[44:])
+                                        accumulated.clear()
+                                        header_stripped = True
+                                        if pcm_data:
+                                            yield pcm_data
+                                else:
+                                    pcm_data = bytes(accumulated)
+                                    accumulated.clear()
+                                    header_stripped = True
+                                    if pcm_data:
+                                        yield pcm_data
+                        else:
                             yield chunk
 
             except httpx.HTTPStatusError as exc:

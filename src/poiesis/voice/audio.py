@@ -129,6 +129,7 @@ class AudioPlayback:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_playing = False
         self._stop_requested = False
+        self._buffer = bytearray()
 
     def _playback_callback(
         self,
@@ -143,19 +144,36 @@ class AudioPlayback:
 
         # Check for immediate barge-in cancellation (< 32 ms)
         if self._stop_requested:
+            self._buffer.clear()
             outdata.fill(0)
             return
 
-        expected_bytes = frames * self.channels * 2  # 2 bytes per int16 sample
-        chunk = None
-        if self._queue is not None and not self._queue.empty():
-            try:
-                chunk = self._queue.get_nowait()
-            except asyncio.QueueEmpty:
-                chunk = None
+        # Drain newly arrived chunks from queue into contiguous byte buffer
+        if self._queue is not None:
+            while not self._queue.empty():
+                try:
+                    chunk = self._queue.get_nowait()
+                    if chunk:
+                        self._buffer.extend(chunk)
+                except asyncio.QueueEmpty:
+                    break
 
-        if chunk is not None and len(chunk) == expected_bytes:
-            outdata[:] = np.frombuffer(chunk, dtype=DTYPE).reshape(-1, self.channels)
+        expected_bytes = frames * self.channels * 2  # 2 bytes per int16 sample
+
+        if len(self._buffer) >= expected_bytes:
+            chunk_to_play = bytes(self._buffer[:expected_bytes])
+            del self._buffer[:expected_bytes]
+            outdata[:] = np.frombuffer(chunk_to_play, dtype=DTYPE).reshape(-1, self.channels)
+        elif len(self._buffer) > 0:
+            avail = len(self._buffer) - (len(self._buffer) % (self.channels * 2))
+            if avail > 0:
+                chunk_to_play = bytes(self._buffer[:avail])
+                del self._buffer[:avail]
+                samples = np.frombuffer(chunk_to_play, dtype=DTYPE).reshape(-1, self.channels)
+                outdata[:len(samples)] = samples
+                outdata[len(samples):].fill(0)
+            else:
+                outdata.fill(0)
         else:
             outdata.fill(0)
 
@@ -166,6 +184,7 @@ class AudioPlayback:
 
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue()
+        self._buffer.clear()
         self._is_playing = True
         self._stop_requested = False
 
@@ -198,6 +217,7 @@ class AudioPlayback:
         Essential for barge-in interruptions. Executes within < 32 ms.
         """
         self._stop_requested = True
+        self._buffer.clear()
         if self._queue is not None:
             # Drain queue immediately
             while not self._queue.empty():
@@ -206,6 +226,21 @@ class AudioPlayback:
                 except asyncio.QueueEmpty:
                     break
         logger.info("Audio playback stopped immediately (barge-in)")
+
+    def reset(self) -> None:
+        """
+        Reset cancellation state to re-enable audio playback for a new turn.
+        """
+        self._stop_requested = False
+
+    @property
+    def is_playing_audio(self) -> bool:
+        """True if the speaker is currently outputting audio or has audio buffered."""
+        if not self._is_playing or self._stop_requested:
+            return False
+        has_buffer = len(self._buffer) > 0
+        has_queue = self._queue is not None and not self._queue.empty()
+        return has_buffer or has_queue
 
     async def close(self) -> None:
         """Close speaker stream and release audio device."""

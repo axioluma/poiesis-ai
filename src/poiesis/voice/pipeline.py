@@ -62,6 +62,7 @@ class VoicePipeline:
         self._is_running = False
         self._is_speaking_tts = False
         self._pipeline_task: Optional[asyncio.Task] = None
+        self._turn_task: Optional[asyncio.Task] = None
         self._speech_end_time: float = 0.0
 
         # Subscribe to internal voice lifecycle events
@@ -70,16 +71,25 @@ class VoicePipeline:
         self.event_bus.subscribe(TranscriptFinal, self._on_transcript_final)
 
     async def _on_speech_started(self, event: SpeechStarted) -> None:
-        """Handle user speech onset. Triggers immediate barge-in if TTS is playing."""
-        if self._is_speaking_tts or (self._active_context and not self._active_context.cancellation_token.is_cancelled):
+        """Handle user speech onset. Triggers immediate barge-in if assistant is speaking or playing audio."""
+        is_assistant_active = (
+            self.playback.is_playing_audio
+            or self._is_speaking_tts
+            or (self._active_context and not self._active_context.cancellation_token.is_cancelled)
+        )
+        if is_assistant_active:
             logger.info("Barge-in triggered: user started speaking while assistant active")
             # 1. Immediately silence speaker
             self.playback.stop()
             self._is_speaking_tts = False
 
-            # 2. Cancel active generation turn
+            # 2. Cancel active generation turn and context
             if self._active_context:
                 self._active_context.cancellation_token.cancel()
+
+            if self._turn_task and not self._turn_task.done():
+                self._turn_task.cancel()
+                self._turn_task = None
 
             # 3. Publish BargeIn event
             await self.event_bus.publish(BargeIn())
@@ -96,11 +106,18 @@ class VoicePipeline:
             return
 
         logger.info("Processing user utterance", text=text)
+        # Cancel any prior active turn task
+        if self._turn_task and not self._turn_task.done():
+            self._turn_task.cancel()
+
         # Create fresh execution context for this turn
         ctx = ExecutionContext()
         self._active_context = ctx
 
-        asyncio.create_task(self._process_turn(text, ctx))
+        # Reset audio playback cancellation for the new turn
+        self.playback.reset()
+
+        self._turn_task = asyncio.create_task(self._process_turn(text, ctx))
 
     async def _process_turn(self, user_text: str, context: ExecutionContext) -> None:
         """Execute agent/LLM reasoning and stream synthesized audio back to user."""
@@ -115,29 +132,48 @@ class VoicePipeline:
                 logger.warning("No message handler or LLM configured for voice pipeline")
                 return
 
-            # 2. Chunk streaming tokens into natural sentences for TTS
+            sentence_queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
+
+            async def token_collector() -> None:
+                sentence_buffer = ""
+                try:
+                    async for token in token_stream:
+                        if context.cancellation_token.is_cancelled:
+                            break
+
+                        sentence_buffer += token
+                        parts = SENTENCE_SPLIT_REGEX.split(sentence_buffer)
+                        if len(parts) > 1:
+                            complete_sentence = parts[0] + parts[1]
+                            sentence_buffer = "".join(parts[2:])
+                            if complete_sentence.strip() and any(c.isalnum() for c in complete_sentence):
+                                await sentence_queue.put(complete_sentence.strip())
+
+                    if sentence_buffer.strip() and any(c.isalnum() for c in sentence_buffer) and not context.cancellation_token.is_cancelled:
+                        await sentence_queue.put(sentence_buffer.strip())
+                except (asyncio.CancelledError, OperationCancelled):
+                    pass
+                finally:
+                    await sentence_queue.put(None)
+
+            collector_task = asyncio.create_task(token_collector())
+
             first_chunk_played = False
-            sentence_buffer = ""
+            try:
+                while True:
+                    sentence = await sentence_queue.get()
+                    if sentence is None or context.cancellation_token.is_cancelled:
+                        break
 
-            async for token in token_stream:
-                if context.cancellation_token.is_cancelled:
-                    raise OperationCancelled()
-
-                sentence_buffer += token
-
-                # If sentence boundary reached, synthesize and play
-                parts = SENTENCE_SPLIT_REGEX.split(sentence_buffer)
-                if len(parts) > 1:
-                    complete_sentence = parts[0] + parts[1]
-                    sentence_buffer = "".join(parts[2:])
-
-                    if complete_sentence.strip():
-                        await self._speak_sentence(complete_sentence, context, is_first=not first_chunk_played)
-                        first_chunk_played = True
-
-            # Synthesize any remaining text buffer
-            if sentence_buffer.strip() and not context.cancellation_token.is_cancelled:
-                await self._speak_sentence(sentence_buffer, context, is_first=not first_chunk_played)
+                    await self._speak_sentence(sentence, context, is_first=not first_chunk_played)
+                    first_chunk_played = True
+            finally:
+                if not collector_task.done():
+                    collector_task.cancel()
+                    try:
+                        await collector_task
+                    except (asyncio.CancelledError, OperationCancelled):
+                        pass
 
         except OperationCancelled:
             logger.info("Voice turn cancelled cleanly (barge-in or abort)", request_id=context.request_id)
@@ -152,6 +188,8 @@ class VoicePipeline:
         """Stream sentence audio through TTS provider into playback speaker buffer."""
         if context.cancellation_token.is_cancelled:
             return
+
+        self.playback.reset()
 
         if not self._is_speaking_tts:
             self._is_speaking_tts = True
@@ -215,6 +253,10 @@ class VoicePipeline:
     async def stop(self) -> None:
         """Stop all audio streams, disconnect STT, and cancel active pipeline loops."""
         self._is_running = False
+        if self._turn_task and not self._turn_task.done():
+            self._turn_task.cancel()
+            self._turn_task = None
+
         if self._pipeline_task:
             self._pipeline_task.cancel()
             self._pipeline_task = None

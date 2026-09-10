@@ -3,7 +3,8 @@ Composition Root and Application Runtime for Poiesis.
 Coordinates initialization, dependency wiring, and graceful shutdown in a deterministic order.
 """
 import asyncio
-from typing import AsyncIterator, Optional
+from pathlib import Path
+from typing import AsyncIterator, Optional, Union
 from poiesis.config import Settings, settings
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
@@ -82,7 +83,11 @@ class PoiesisApp:
         if enable_voice:
             logger.info("Initializing voice capture, VAD, STT, and playback pipeline...")
             capture = AudioCapture()
-            vad = SileroVAD(event_bus=self.event_bus)
+            vad_model_path = Path("models/silero_vad.onnx")
+            vad = SileroVAD(
+                event_bus=self.event_bus,
+                model_path=vad_model_path if vad_model_path.exists() else None,
+            )
             stt = DeepgramStreamingSTT(event_bus=self.event_bus)
             playback = AudioPlayback()
 
@@ -140,12 +145,19 @@ class PoiesisApp:
         async for token in self.llm.stream([msg], context=context):
             yield token
 
-    async def process_text(self, text: str, context: Optional[ExecutionContext] = None) -> Response:
+    async def process_text(
+        self,
+        input_data: Union[str, Message],
+        context: Optional[ExecutionContext] = None,
+    ) -> Response:
         """
         Unified handler for processing text queries (used by TextREPL & API).
         """
         ctx = context or ExecutionContext()
-        msg = Message(role=Role.USER, content=text)
+        if isinstance(input_data, Message):
+            msg = input_data
+        else:
+            msg = Message(role=Role.USER, content=str(input_data))
 
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")

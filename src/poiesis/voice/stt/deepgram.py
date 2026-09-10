@@ -19,7 +19,7 @@ logger = get_logger("voice.stt.deepgram")
 DEFAULT_DEEPGRAM_WS_URL = (
     "wss://api.deepgram.com/v1/listen?"
     "encoding=linear16&sample_rate=16000&channels=1&"
-    "model=nova-2&smart_format=true&interim_results=true"
+    "model=nova-2&smart_format=true&interim_results=true&endpointing=300"
 )
 
 
@@ -43,6 +43,7 @@ class DeepgramStreamingSTT:
         self._ws: Optional[Any] = None
         self._receive_task: Optional[asyncio.Task] = None
         self._is_connected = False
+        self._should_run = False
         self._last_final_transcript = ""
 
     async def _resolve_api_key(self) -> str:
@@ -61,6 +62,7 @@ class DeepgramStreamingSTT:
 
     async def connect(self) -> None:
         """Open WebSocket connection to Deepgram and start receiving responses."""
+        self._should_run = True
         if self._is_connected:
             return
 
@@ -77,8 +79,25 @@ class DeepgramStreamingSTT:
             logger.error("Failed to connect to Deepgram WebSocket", error=str(exc))
             raise VoiceError(f"Deepgram WebSocket connection failed: {exc}") from exc
 
+    async def _reconnect(self) -> None:
+        """Attempt automatic reconnection if connection dropped unexpectedly."""
+        if not self._should_run or self._is_connected:
+            return
+        logger.info("Reconnecting to Deepgram streaming STT...")
+        try:
+            api_key = await self._resolve_api_key()
+            headers = {"Authorization": f"Token {api_key}"}
+            self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
+            self._is_connected = True
+            logger.info("Reconnected to Deepgram streaming STT WebSocket")
+            self._receive_task = asyncio.create_task(self._receive_loop())
+        except Exception as exc:
+            logger.warning("Deepgram reconnection attempt failed, will retry on next audio", error=str(exc))
+            self._is_connected = False
+
     async def disconnect(self) -> None:
         """Close WebSocket connection and cancel listener task."""
+        self._should_run = False
         self._is_connected = False
         if self._receive_task:
             self._receive_task.cancel()
@@ -103,12 +122,17 @@ class DeepgramStreamingSTT:
     async def send_audio(self, pcm_chunk: bytes) -> None:
         """Send a raw 16 kHz int16 PCM audio frame over the WebSocket."""
         if not self._is_connected or self._ws is None:
+            if self._should_run:
+                asyncio.create_task(self._reconnect())
             return
 
         try:
             await self._ws.send(pcm_chunk)
         except Exception as exc:
             logger.warning("Failed to send audio chunk to Deepgram", error=str(exc))
+            self._is_connected = False
+            if self._should_run:
+                asyncio.create_task(self._reconnect())
 
     async def _receive_loop(self) -> None:
         """Continuously receive transcripts and emit events to the event bus."""
@@ -145,6 +169,8 @@ class DeepgramStreamingSTT:
             except websockets.ConnectionClosed:
                 logger.warning("Deepgram WebSocket closed unexpectedly")
                 self._is_connected = False
+                if self._should_run:
+                    asyncio.create_task(self._reconnect())
                 break
             except Exception as exc:
                 logger.error("Error processing Deepgram message", error=str(exc))
