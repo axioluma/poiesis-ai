@@ -101,6 +101,12 @@ class VoicePipeline:
 
     async def _on_transcript_final(self, event: TranscriptFinal) -> None:
         """Process finalized transcript from STT through agent and voice synthesis."""
+        # Expire stale TTFA marker: if >5s have elapsed since speech_ended with no transcript,
+        # that speech_ended was likely noise/false-trigger — don't report a bogus latency.
+        _TTFA_EXPIRY_S = 5.0
+        if self._speech_end_time > 0 and (time.perf_counter() - self._speech_end_time) > _TTFA_EXPIRY_S:
+            logger.debug("TTFA marker expired (>5s since speech_ended, was likely noise)")
+            self._speech_end_time = 0.0
         text = event.transcript.strip()
         if not text:
             return

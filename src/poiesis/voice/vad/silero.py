@@ -81,6 +81,11 @@ class SileroVAD:
     def calculate_probability(self, pcm_data: bytes) -> float:
         """
         Run inference on a 512-sample int16 PCM chunk and return speech probability (0.0 - 1.0).
+
+        Silero VAD ONNX model strictly requires input shape (1, 512).
+        If the OS audio driver delivers a partial frame (e.g. during startup or
+        buffer underruns), we pad to 512 with zeros to prevent an ONNX
+        INVALID_ARGUMENT crash. Oversized frames are truncated to the first 512 samples.
         """
         if self._session is None:
             # If model session not provided (e.g. lightweight fallback/mock), fallback to energy heuristic
@@ -91,6 +96,12 @@ class SileroVAD:
         # Normalize 16-bit PCM to float32 between -1.0 and 1.0
         audio_int16 = np.frombuffer(pcm_data, dtype=np.int16)
         audio_float = audio_int16.astype(np.float32) / 32768.0
+
+        # Ensure exactly 512 samples — pad with zeros if short, truncate if long
+        if len(audio_float) < DEFAULT_FRAME_SIZE:
+            audio_float = np.pad(audio_float, (0, DEFAULT_FRAME_SIZE - len(audio_float)))
+        elif len(audio_float) > DEFAULT_FRAME_SIZE:
+            audio_float = audio_float[:DEFAULT_FRAME_SIZE]
 
         # Ensure shape is (1, 512)
         input_tensor = np.expand_dims(audio_float, axis=0)

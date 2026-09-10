@@ -4,6 +4,7 @@ Configured for 16 kHz 16-bit mono PCM audio (Deepgram and Silero VAD standard).
 Supports instant playback cancellation (< 32 ms) for barge-in interruptions.
 """
 import asyncio
+import queue as thread_queue
 from typing import Any, AsyncIterator, Optional
 import numpy as np
 import sounddevice as sd
@@ -111,7 +112,13 @@ class AudioCapture:
 
 
 class AudioPlayback:
-    """Plays audio chunks to the speaker with instant cancellation for barge-in."""
+    """Plays audio chunks to the speaker with instant cancellation for barge-in.
+
+    Thread-safety note: _playback_callback() is invoked by PortAudio's native C OS
+    thread (not the asyncio event loop). We therefore use a thread_queue.Queue
+    (backed by Python's threading.Lock) for cross-thread audio delivery, rather than
+    asyncio.Queue which is NOT thread-safe when called from a non-loop OS thread.
+    """
 
     def __init__(
         self,
@@ -125,7 +132,8 @@ class AudioPlayback:
         self.chunk_size = chunk_size
         self.device = device
         self._stream: Optional[sd.OutputStream] = None
-        self._queue: Optional[asyncio.Queue[Optional[bytes]]] = None
+        # Thread-safe queue: written by asyncio thread, drained by PortAudio C thread
+        self._queue: thread_queue.Queue[Optional[bytes]] = thread_queue.Queue()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_playing = False
         self._stop_requested = False
@@ -138,7 +146,11 @@ class AudioPlayback:
         time_info: Any,
         status: sd.CallbackFlags,
     ) -> None:
-        """Callback invoked by PortAudio thread to fill speaker buffer."""
+        """Callback invoked by PortAudio OS thread to fill speaker buffer.
+
+        This runs in a native C thread — all operations must be thread-safe.
+        thread_queue.Queue.get_nowait() is safe here; asyncio primitives are NOT.
+        """
         if status:
             logger.warning("Audio playback status flag", status=str(status))
 
@@ -148,15 +160,14 @@ class AudioPlayback:
             outdata.fill(0)
             return
 
-        # Drain newly arrived chunks from queue into contiguous byte buffer
-        if self._queue is not None:
-            while not self._queue.empty():
-                try:
-                    chunk = self._queue.get_nowait()
-                    if chunk:
-                        self._buffer.extend(chunk)
-                except asyncio.QueueEmpty:
-                    break
+        # Drain newly arrived chunks from thread-safe queue into contiguous byte buffer
+        while True:
+            try:
+                chunk = self._queue.get_nowait()
+                if chunk:
+                    self._buffer.extend(chunk)
+            except thread_queue.Empty:
+                break
 
         expected_bytes = frames * self.channels * 2  # 2 bytes per int16 sample
 
@@ -183,7 +194,8 @@ class AudioPlayback:
             return
 
         self._loop = asyncio.get_running_loop()
-        self._queue = asyncio.Queue()
+        # Fresh thread-safe queue for new session
+        self._queue = thread_queue.Queue()
         self._buffer.clear()
         self._is_playing = True
         self._stop_requested = False
@@ -205,26 +217,26 @@ class AudioPlayback:
             raise VoiceError(f"Failed to open speaker output device: {exc}") from exc
 
     async def write(self, audio_data: bytes) -> None:
-        """Enqueue audio chunk for speaker playback."""
+        """Enqueue audio chunk for speaker playback (asyncio-thread side)."""
         if not self._is_playing or self._stop_requested:
             return
-        if self._queue is not None:
-            await self._queue.put(audio_data)
+        # put_nowait is safe from the asyncio thread; queue is unbounded
+        self._queue.put_nowait(audio_data)
 
     def stop(self) -> None:
         """
         Instant cancellation: immediately silence speaker and discard buffered audio.
         Essential for barge-in interruptions. Executes within < 32 ms.
+        Safe to call from any thread.
         """
         self._stop_requested = True
         self._buffer.clear()
-        if self._queue is not None:
-            # Drain queue immediately
-            while not self._queue.empty():
-                try:
-                    self._queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    break
+        # Drain thread-safe queue
+        while not self._queue.empty():
+            try:
+                self._queue.get_nowait()
+            except thread_queue.Empty:
+                break
         logger.info("Audio playback stopped immediately (barge-in)")
 
     def reset(self) -> None:
@@ -239,7 +251,7 @@ class AudioPlayback:
         if not self._is_playing or self._stop_requested:
             return False
         has_buffer = len(self._buffer) > 0
-        has_queue = self._queue is not None and not self._queue.empty()
+        has_queue = not self._queue.empty()
         return has_buffer or has_queue
 
     async def close(self) -> None:
@@ -254,3 +266,4 @@ class AudioPlayback:
                 logger.warning("Error closing audio output stream", error=str(exc))
             finally:
                 self._stream = None
+

@@ -174,7 +174,7 @@ class DeepgramStreamingSTT:
             except websockets.ConnectionClosed:
                 logger.warning("Deepgram WebSocket closed unexpectedly")
                 self._is_connected = False
-                if self._should_run:
+                if self._should_run and not self._is_reconnecting:
                     asyncio.create_task(self._reconnect())
                 break
             except Exception as exc:

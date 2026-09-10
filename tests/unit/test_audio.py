@@ -3,6 +3,7 @@ Unit tests for AudioCapture and AudioPlayback classes.
 Mocks sounddevice streams to verify asynchronous queues, buffer mechanics, and instant stop (<32ms).
 """
 import asyncio
+import queue as thread_queue
 import numpy as np
 import pytest
 from poiesis.voice.audio import AudioCapture, AudioPlayback, DEFAULT_SAMPLE_RATE, DEFAULT_CHUNK_SIZE
@@ -20,7 +21,7 @@ def test_audio_playback_instant_stop():
     """Verify stop() clears queue and halts playback instantly for barge-in."""
     playback = AudioPlayback()
     playback._is_playing = True
-    playback._queue = asyncio.Queue()
+    # AudioPlayback._queue is now a thread_queue.Queue (initialized in __init__)
 
     # Preload queue with mock audio chunks
     dummy_chunk = b"\x00" * 1024
@@ -60,7 +61,7 @@ async def test_audio_playback_continuous_buffering_arbitrary_sizes():
     """Verify AudioPlayback buffers odd-sized chunks and plays smooth continuous blocks."""
     playback = AudioPlayback()
     playback._is_playing = True
-    playback._queue = asyncio.Queue()
+    # _queue is already a thread_queue.Queue (initialized in __init__)
 
     # Enqueue chunks of irregular sizes (e.g. 700 bytes and 500 bytes = 1200 bytes total)
     await playback.write(b"\x05\x00" * 350)  # 700 bytes
