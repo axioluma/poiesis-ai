@@ -1,0 +1,88 @@
+"""
+Terminal REPL (Read-Eval-Print-Loop) interface for text-based interaction and debugging.
+Routes through the same agent and execution pipeline as voice.
+"""
+import asyncio
+import sys
+from typing import Any, Callable, Coroutine, Optional
+from poiesis.core.context import ExecutionContext
+from poiesis.core.message import Message, Response, Role
+from poiesis.observability.logging import get_logger
+
+logger = get_logger("interfaces.repl")
+
+HandlerType = Callable[[Message, ExecutionContext], Coroutine[Any, Any, Response]]
+
+
+class TextREPL:
+    """Interactive command-line interface for text-based operation and debugging."""
+
+    def __init__(
+        self,
+        handler: Optional[HandlerType] = None,
+        debug: bool = False,
+    ) -> None:
+        self.handler = handler
+        self.debug = debug
+
+    async def run(self) -> None:
+        """Start the interactive REPL terminal loop."""
+        print("\n" + "=" * 50)
+        print("  ✨ Poiesis Text Interface (REPL)")
+        print(f"  Mode: {'DEBUG' if self.debug else 'STANDARD'}")
+        print("  Type 'exit', 'quit', or Ctrl+C to stop.")
+        print("=" * 50 + "\n")
+
+        while True:
+            try:
+                # Use standard asyncio executor to avoid blocking on input()
+                loop = asyncio.get_running_loop()
+                user_input = await loop.run_in_executor(None, input, "You > ")
+                cleaned = user_input.strip()
+
+                if not cleaned:
+                    continue
+
+                if cleaned.lower() in {"exit", "quit"}:
+                    print("\n👋 Goodbye!")
+                    break
+
+                # Execute interaction turn
+                await self.process_turn(cleaned)
+
+            except (KeyboardInterrupt, EOFError):
+                print("\n👋 Session ended.")
+                break
+            except Exception as exc:
+                print(f"\n❌ Error processing input: {exc}\n")
+                if self.debug:
+                    logger.error("REPL turn failure", error=str(exc), exc_info=True)
+
+    async def process_turn(self, text: str) -> Optional[Response]:
+        """Process a single text input through execution context and handler."""
+        ctx = ExecutionContext()
+
+        if self.debug:
+            print(f"\n[DEBUG] Request ID: {ctx.request_id}")
+            print(f"[DEBUG] Active Agent: {ctx.current_agent} (Skin: {ctx.current_skin})")
+
+        msg = Message(role=Role.USER, content=text)
+
+        if not self.handler:
+            # Standalone fallback output if full app router is not wired yet
+            print(f"\nPoiesis > Echo: {text}\n")
+            return None
+
+        try:
+            response = await self.handler(msg, ctx)
+
+            if self.debug and response.tool_calls:
+                for tc in response.tool_calls:
+                    print(f"[DEBUG] Tool Invocation: {tc.name}({tc.arguments})")
+
+            print(f"\n{response.agent_name.capitalize()} > {response.content}\n")
+            return response
+
+        except Exception as exc:
+            print(f"\n❌ Error: {exc}\n")
+            raise
