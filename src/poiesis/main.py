@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import sys
+from poiesis.app import PoiesisApp
 from poiesis.interfaces.repl import TextREPL
 
 
@@ -8,20 +9,47 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Poiesis - Personal Execution Assistant")
     parser.add_argument("--text", action="store_true", help="Launch interactive text REPL interface")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logs and routing traces")
+    parser.add_argument("--no-voice", action="store_true", help="Disable audio capture/playback")
     return parser.parse_args()
+
+
+async def run_app(args: argparse.Namespace) -> None:
+    app = PoiesisApp()
+
+    if args.text:
+        # Start database and LLM, but skip microphone in text mode
+        await app.start(enable_voice=False)
+        try:
+            repl = TextREPL(handler=app.process_text, debug=args.debug)
+            await repl.run()
+        finally:
+            await app.shutdown()
+        return
+
+    # Default Voice Mode
+    print("=" * 55)
+    print("  ✨ Poiesis Voice Assistant v0.1.0")
+    print("  Listening on microphone (16 kHz Silero VAD)...")
+    print("  Press Ctrl+C to stop.")
+    print("=" * 55 + "\n")
+
+    await app.start(enable_voice=not args.no_voice)
+    try:
+        # Keep process alive while voice pipeline runs
+        while app.is_running:
+            await asyncio.sleep(0.5)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("\nStopping Poiesis...")
+    finally:
+        await app.shutdown()
 
 
 def main() -> None:
     args = parse_args()
-
-    if args.text:
-        repl = TextREPL(debug=args.debug)
-        asyncio.run(repl.run())
-        return
-
-    print("Poiesis V0.1.0 initialized successfully.")
-    print("Architecture: local-first, voice-first execution assistant.")
-    print("Use '--text' to launch the interactive text console, or '--help' for options.")
+    try:
+        asyncio.run(run_app(args))
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

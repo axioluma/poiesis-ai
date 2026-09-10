@@ -1,0 +1,161 @@
+"""
+Composition Root and Application Runtime for Poiesis.
+Coordinates initialization, dependency wiring, and graceful shutdown in a deterministic order.
+"""
+import asyncio
+from typing import AsyncIterator, Optional
+from poiesis.config import Settings, settings
+from poiesis.core.agent_registry import AgentRegistry
+from poiesis.core.context import ExecutionContext
+from poiesis.core.credentials import CredentialStore, get_credential_store
+from poiesis.core.event_bus import EventBus
+from poiesis.core.message import Message, Response, Role
+from poiesis.core.tool_registry import ToolRegistry
+from poiesis.database.connection import Database
+from poiesis.database.migrations import run_migrations
+from poiesis.llm.client import BaseLLMClient
+from poiesis.llm.factory import get_llm_client
+from poiesis.observability.logging import get_logger, setup_logging
+from poiesis.voice.audio import AudioCapture, AudioPlayback
+from poiesis.voice.pipeline import VoicePipeline
+from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
+from poiesis.voice.tts.base import BaseTTSProvider
+from poiesis.voice.tts.factory import get_tts_provider
+from poiesis.voice.vad.silero import SileroVAD
+
+logger = get_logger("app.runtime")
+
+
+class PoiesisApp:
+    """
+    The central composition root of Poiesis.
+    Owns service lifecycles and provides dependency injection across the system.
+    """
+
+    def __init__(self, app_settings: Optional[Settings] = None) -> None:
+        self.settings = app_settings or settings
+        self.is_running = False
+
+        # --- Core Singletons ---
+        self.db = Database(self.settings.SQLITE_PATH)
+        self.credential_store: CredentialStore = get_credential_store()
+        self.event_bus = EventBus()
+        self.tool_registry = ToolRegistry()
+        self.agent_registry = AgentRegistry()
+
+        # --- AI & Hardware Clients (initialized in start) ---
+        self.llm: Optional[BaseLLMClient] = None
+        self.tts: Optional[BaseTTSProvider] = None
+        self.voice_pipeline: Optional[VoicePipeline] = None
+
+    async def start(self, enable_voice: bool = True) -> None:
+        """
+        Deterministic startup sequence:
+        1. Setup logging
+        2. Run database migrations & connect SQLite
+        3. Resolve LLM client
+        4. Resolve TTS provider
+        5. Initialize Voice Pipeline (if enabled)
+        """
+        if self.is_running:
+            return
+
+        logger.info("Starting Poiesis application runtime...")
+
+        # 1. Setup structured logging
+        setup_logging(level=self.settings.LOG_LEVEL)
+
+        # 2. Initialize Database & run pending migrations
+        logger.info("Initializing database and applying migrations...")
+        run_migrations(self.settings.SQLITE_PATH)
+        await self.db.connect()
+
+        # 3. Resolve LLM client from factory
+        logger.info("Initializing LLM client...", provider=self.settings.LLM_PROVIDER.value)
+        self.llm = get_llm_client()
+
+        # 4. Resolve TTS provider from factory
+        logger.info("Initializing TTS provider...")
+        self.tts = get_tts_provider()
+
+        # 5. Initialize Voice Pipeline if enabled
+        if enable_voice:
+            logger.info("Initializing voice capture, VAD, STT, and playback pipeline...")
+            capture = AudioCapture()
+            vad = SileroVAD(event_bus=self.event_bus)
+            stt = DeepgramStreamingSTT(event_bus=self.event_bus)
+            playback = AudioPlayback()
+
+            self.voice_pipeline = VoicePipeline(
+                capture=capture,
+                vad=vad,
+                stt=stt,
+                playback=playback,
+                tts=self.tts,
+                llm=self.llm,
+                event_bus=self.event_bus,
+                message_handler=self.stream_voice_turn,
+            )
+            await self.voice_pipeline.start()
+
+        self.is_running = True
+        logger.info("✨ Poiesis runtime started successfully.")
+
+    async def shutdown(self) -> None:
+        """
+        Graceful shutdown in reverse order:
+        1. Stop voice pipeline & audio streams
+        2. Disconnect database
+        3. Clear registries & event bus
+        """
+        if not self.is_running:
+            return
+
+        logger.info("Initiating graceful shutdown...")
+
+        # 1. Stop voice pipeline
+        if self.voice_pipeline:
+            await self.voice_pipeline.stop()
+            self.voice_pipeline = None
+
+        # 2. Disconnect database
+        await self.db.disconnect()
+
+        # 3. Clear event bus
+        self.event_bus.clear()
+
+        self.is_running = False
+        logger.info("✨ Poiesis runtime stopped cleanly.")
+
+    async def stream_voice_turn(self, user_text: str, context: ExecutionContext) -> AsyncIterator[str]:
+        """
+        Handler invoked by the voice pipeline to stream agent reasoning tokens.
+        """
+        if not self.llm:
+            raise RuntimeError("LLM client not initialized.")
+
+        msg = Message(role=Role.USER, content=user_text)
+        tools = self.tool_registry.get_schemas(context.current_agent)
+
+        async for token in self.llm.stream([msg], context=context):
+            yield token
+
+    async def process_text(self, text: str, context: Optional[ExecutionContext] = None) -> Response:
+        """
+        Unified handler for processing text queries (used by TextREPL & API).
+        """
+        ctx = context or ExecutionContext()
+        msg = Message(role=Role.USER, content=text)
+
+        if not self.llm:
+            raise RuntimeError("LLM client not initialized.")
+
+        tools = self.tool_registry.get_schemas(ctx.current_agent)
+        llm_response = await self.llm.generate([msg], tools=tools, context=ctx)
+
+        content = llm_response.content or "Done."
+        return Response(
+            content=content,
+            tool_calls=llm_response.tool_calls,
+            agent_name=ctx.current_skin,
+        )
