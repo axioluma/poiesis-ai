@@ -26,6 +26,7 @@ dependencies = [
     "structlog>=24.1.0",
     "onnxruntime>=1.29.0",
     "websockets>=17.1",
+    "edge-tts>=7.2.8",
 ]
 
 [project.optional-dependencies]
