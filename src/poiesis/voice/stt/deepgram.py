@@ -1,0 +1,160 @@
+"""
+Streaming Speech-To-Text (STT) client for Deepgram Nova-2 via WebSockets.
+Streams 16 kHz PCM audio chunks and publishes interim (partial) and finalized
+transcripts to the internal event bus.
+"""
+import asyncio
+import json
+from typing import Any, Callable, Dict, Optional
+import websockets
+from poiesis.config import settings
+from poiesis.core.credentials import CredentialStore, get_credential_store
+from poiesis.core.event_bus import EventBus
+from poiesis.core.events import TranscriptFinal, TranscriptPartial
+from poiesis.core.exceptions import VoiceError
+from poiesis.observability.logging import get_logger
+
+logger = get_logger("voice.stt.deepgram")
+
+DEFAULT_DEEPGRAM_WS_URL = (
+    "wss://api.deepgram.com/v1/listen?"
+    "encoding=linear16&sample_rate=16000&channels=1&"
+    "model=nova-2&smart_format=true&interim_results=true"
+)
+
+
+class DeepgramStreamingSTT:
+    """
+    Manages a persistent WebSocket connection to Deepgram's streaming transcription engine.
+    """
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        ws_url: str = DEFAULT_DEEPGRAM_WS_URL,
+        event_bus: Optional[EventBus] = None,
+        credential_store: Optional[CredentialStore] = None,
+    ) -> None:
+        self._explicit_key = api_key
+        self.ws_url = ws_url
+        self.event_bus = event_bus
+        self.credential_store = credential_store or get_credential_store()
+
+        self._ws: Optional[Any] = None
+        self._receive_task: Optional[asyncio.Task] = None
+        self._is_connected = False
+        self._last_final_transcript = ""
+
+    async def _resolve_api_key(self) -> str:
+        """Resolve Deepgram API key from parameter, credential store, or settings."""
+        if self._explicit_key:
+            return self._explicit_key
+
+        key = await self.credential_store.get("DEEPGRAM_API_KEY")
+        if key:
+            return key
+
+        if settings.DEEPGRAM_API_KEY:
+            return settings.DEEPGRAM_API_KEY.get_secret_value()
+
+        raise VoiceError("Deepgram API key not configured. Set DEEPGRAM_API_KEY in .env or credential store.")
+
+    async def connect(self) -> None:
+        """Open WebSocket connection to Deepgram and start receiving responses."""
+        if self._is_connected:
+            return
+
+        api_key = await self._resolve_api_key()
+        headers = {"Authorization": f"Token {api_key}"}
+
+        try:
+            self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
+            self._is_connected = True
+            logger.info("Connected to Deepgram streaming STT WebSocket")
+            self._receive_task = asyncio.create_task(self._receive_loop())
+        except Exception as exc:
+            self._is_connected = False
+            logger.error("Failed to connect to Deepgram WebSocket", error=str(exc))
+            raise VoiceError(f"Deepgram WebSocket connection failed: {exc}") from exc
+
+    async def disconnect(self) -> None:
+        """Close WebSocket connection and cancel listener task."""
+        self._is_connected = False
+        if self._receive_task:
+            self._receive_task.cancel()
+            try:
+                await self._receive_task
+            except asyncio.CancelledError:
+                pass
+            self._receive_task = None
+
+        if self._ws:
+            try:
+                # Send close stream message to Deepgram
+                await self._ws.send(json.dumps({"type": "CloseStream"}))
+                await self._ws.close()
+            except Exception as exc:
+                logger.warning("Error during Deepgram WS close", error=str(exc))
+            finally:
+                self._ws = None
+
+        logger.info("Disconnected from Deepgram streaming STT")
+
+    async def send_audio(self, pcm_chunk: bytes) -> None:
+        """Send a raw 16 kHz int16 PCM audio frame over the WebSocket."""
+        if not self._is_connected or self._ws is None:
+            return
+
+        try:
+            await self._ws.send(pcm_chunk)
+        except Exception as exc:
+            logger.warning("Failed to send audio chunk to Deepgram", error=str(exc))
+
+    async def _receive_loop(self) -> None:
+        """Continuously receive transcripts and emit events to the event bus."""
+        while self._is_connected and self._ws is not None:
+            try:
+                message_str = await self._ws.recv()
+                data = json.loads(message_str)
+
+                # Parse Deepgram response structure
+                channel = data.get("channel", {})
+                alternatives = channel.get("alternatives", [])
+                if not alternatives:
+                    continue
+
+                alt = alternatives[0]
+                transcript = alt.get("transcript", "").strip()
+                if not transcript:
+                    continue
+
+                is_final = data.get("is_final", False)
+
+                if is_final:
+                    self._last_final_transcript = transcript
+                    logger.info("Deepgram final transcript received", text=transcript)
+                    if self.event_bus:
+                        await self.event_bus.publish(TranscriptFinal(transcript=transcript))
+                else:
+                    logger.debug("Deepgram partial transcript", text=transcript)
+                    if self.event_bus:
+                        await self.event_bus.publish(TranscriptPartial(transcript=transcript))
+
+            except asyncio.CancelledError:
+                break
+            except websockets.ConnectionClosed:
+                logger.warning("Deepgram WebSocket closed unexpectedly")
+                self._is_connected = False
+                break
+            except Exception as exc:
+                logger.error("Error processing Deepgram message", error=str(exc))
+
+    @property
+    def is_connected(self) -> bool:
+        """Check if WebSocket is connected."""
+        return self._is_connected
+
+    @property
+    def last_transcript(self) -> str:
+        """Return the last finalized transcript string."""
+        return self._last_final_transcript
