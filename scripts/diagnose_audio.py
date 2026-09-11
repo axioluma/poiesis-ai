@@ -145,6 +145,7 @@ def step3_vad_probabilities(frames: list[bytes]) -> None:
         return
 
     state = np.zeros((2, 1, 128), dtype=np.float32)
+    context = np.zeros(64, dtype=np.float32)
     threshold = 0.5
     probs: list[float] = []
     speech_frames = 0
@@ -158,7 +159,9 @@ def step3_vad_probabilities(frames: list[bytes]) -> None:
         elif len(audio_float) > 512:
             audio_float = audio_float[:512]
 
-        input_tensor = np.expand_dims(audio_float, axis=0)
+        # Silero VAD v5 requires 64 context samples prepended (total 576 samples)
+        input_data = np.concatenate([context, audio_float]).astype(np.float32)
+        input_tensor = np.expand_dims(input_data, axis=0)
         sr_tensor = np.array(SAMPLE_RATE, dtype=np.int64)
 
         out, new_state = session.run(None, {
@@ -167,6 +170,7 @@ def step3_vad_probabilities(frames: list[bytes]) -> None:
             "sr": sr_tensor,
         })
         state = new_state
+        context = audio_float[-64:].copy()
         prob = float(out[0][0])
         probs.append(prob)
 

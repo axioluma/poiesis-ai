@@ -54,6 +54,8 @@ class SileroVAD:
 
         # Internal RNN state for Silero VAD (2, 1, 128) float32
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        # Silero VAD v5 requires a 64-sample context from the previous frame (total 576 samples)
+        self._context = np.zeros(64, dtype=np.float32)
 
         if self._session is None and self.model_path is not None and self.model_path.exists():
             self._init_session(self.model_path)
@@ -74,6 +76,7 @@ class SileroVAD:
     def reset_state(self) -> None:
         """Reset internal recurrent neural network state and counters."""
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._context = np.zeros(64, dtype=np.float32)
         self._is_speaking = False
         self._silence_chunk_count = 0
         self._pre_buffer.clear()
@@ -82,10 +85,10 @@ class SileroVAD:
         """
         Run inference on a 512-sample int16 PCM chunk and return speech probability (0.0 - 1.0).
 
-        Silero VAD ONNX model strictly requires input shape (1, 512).
-        If the OS audio driver delivers a partial frame (e.g. during startup or
-        buffer underruns), we pad to 512 with zeros to prevent an ONNX
-        INVALID_ARGUMENT crash. Oversized frames are truncated to the first 512 samples.
+        Silero VAD v5 ONNX model requires 576 samples (64 context samples from previous
+        chunk + 512 current samples) with shape (1, 576). Providing only 512 samples without
+        the context causes the model to output near-zero probability (0.001 - 0.004) even on
+        active human speech.
         """
         if self._session is None:
             # If model session not provided (e.g. lightweight fallback/mock), fallback to energy heuristic
@@ -103,8 +106,9 @@ class SileroVAD:
         elif len(audio_float) > DEFAULT_FRAME_SIZE:
             audio_float = audio_float[:DEFAULT_FRAME_SIZE]
 
-        # Ensure shape is (1, 512)
-        input_tensor = np.expand_dims(audio_float, axis=0)
+        # Prepend 64 context samples from previous chunk -> shape (1, 576)
+        input_data = np.concatenate([self._context, audio_float]).astype(np.float32)
+        input_tensor = np.expand_dims(input_data, axis=0)
         sr_tensor = np.array(DEFAULT_SAMPLE_RATE, dtype=np.int64)
 
         inputs = {
@@ -115,6 +119,7 @@ class SileroVAD:
 
         out, new_state = self._session.run(None, inputs)
         self._state = new_state
+        self._context = audio_float[-64:].copy()
         return float(out[0][0])
 
     async def process_chunk(self, chunk: bytes) -> Optional[str]:

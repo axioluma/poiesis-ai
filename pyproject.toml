@@ -28,6 +28,7 @@ dependencies = [
     "websockets>=17.1",
     "edge-tts>=7.2.8",
     "miniaudio>=1.61",
+    "soxr>=1.1.0",
 ]
 
 [project.optional-dependencies]
