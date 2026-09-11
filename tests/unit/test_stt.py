@@ -160,3 +160,28 @@ async def test_stt_reconnect_not_stampeded():
 
     await asyncio.sleep(0.05)
     assert reconnect_calls == 0, f"Expected 0 reconnect calls, got {reconnect_calls}"
+
+
+@pytest.mark.asyncio
+async def test_stt_finalize_sends_finalize_type():
+    """Verify finalize() sends a Finalize message to flush Deepgram buffers."""
+    import json
+
+    sent_messages: list[str] = []
+
+    class FinalizeTrackingWebSocket(MockWebSocket):
+        async def send(self, data: bytes | str) -> None:
+            sent_messages.append(data if isinstance(data, str) else data.decode())
+
+    mock_ws = FinalizeTrackingWebSocket([])
+    client = DeepgramStreamingSTT(api_key="test_key_123")
+    client._ws = mock_ws
+    client._is_connected = True
+
+    await client.finalize()
+
+    assert any(
+        json.loads(m).get("type") == "Finalize"
+        for m in sent_messages
+    ), f"No Finalize sent. Messages: {sent_messages}"
+

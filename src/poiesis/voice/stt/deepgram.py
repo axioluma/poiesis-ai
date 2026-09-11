@@ -159,13 +159,22 @@ class DeepgramStreamingSTT:
             if self._should_run and not self._is_reconnecting:
                 asyncio.create_task(self._reconnect())
 
+    async def finalize(self) -> None:
+        """Send a Finalize message to force Deepgram to finalize any pending buffered audio."""
+        if not self._is_connected or self._ws is None:
+            return
+        try:
+            await self._ws.send(json.dumps({"type": "Finalize"}))
+            logger.debug("Sent Finalize signal to Deepgram")
+        except Exception as exc:
+            logger.warning("Failed to send Finalize to Deepgram", error=str(exc))
+
     async def _keepalive_loop(self) -> None:
         """
         Send a KeepAlive ping to Deepgram every 8 seconds to prevent idle disconnection.
 
-        Deepgram's streaming API closes WebSocket connections that are silent for ~10-12
-        seconds (no audio frames). Sending {"type": "KeepAlive"} resets the server-side
-        idle timer, maintaining the persistent connection even when the user is not speaking.
+        Deepgram drops idle WebSockets after ~12s with no audio. This heartbeat
+        keeps the connection open indefinitely between user turns.
         """
         try:
             while self._is_connected and self._ws is not None:
@@ -200,7 +209,7 @@ class DeepgramStreamingSTT:
                 if not transcript:
                     continue
 
-                is_final = data.get("is_final", False)
+                is_final = data.get("is_final", False) or data.get("speech_final", False)
 
                 if is_final:
                     self._last_final_transcript = transcript

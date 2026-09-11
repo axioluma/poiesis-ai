@@ -250,6 +250,10 @@ class VoicePipeline:
                             await self.stt.send_audio(pre_chunk)
 
                     await self.stt.send_audio(chunk)
+                elif transition == "speech_ended":
+                    # Speech stopped: flush Deepgram to emit final transcript & reset VAD recurrent state
+                    await self.stt.finalize()
+                    self.vad.reset_state()
 
         except asyncio.CancelledError:
             pass
