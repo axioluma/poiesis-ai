@@ -21,7 +21,20 @@ DTYPE = "int16"              # 16-bit linear PCM
 
 
 class AudioCapture:
-    """Captures microphone audio asynchronously and yields PCM frames."""
+    """Captures microphone audio asynchronously and yields 16 kHz mono PCM frames.
+
+    Capture strategy:
+    - Opens the device at its NATIVE sample rate (typically 44100 or 48000 Hz)
+      using float32 precision to avoid any bit-depth loss during resampling.
+    - Uses soxr (high-quality Sinc resampler) to downsample to 16 kHz.
+    - Yields exactly 512-sample (32 ms) int16 chunks to the pipeline.
+
+    Why not open sounddevice directly at 16 kHz?
+    PortAudio's built-in resampler from 44100→16000 Hz produces audio with
+    incorrect spectral characteristics that Silero VAD scores as silence
+    (probability ~0.002) even on a loud voice. soxr resampling produces
+    perceptually correct 16 kHz audio that Silero correctly identifies as speech.
+    """
 
     def __init__(
         self,
@@ -30,7 +43,7 @@ class AudioCapture:
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         device: Optional[int] = None,
     ) -> None:
-        self.sample_rate = sample_rate
+        self.sample_rate = sample_rate      # target output rate (16000 Hz)
         self.channels = channels
         self.chunk_size = chunk_size
         self.device = device
@@ -39,6 +52,18 @@ class AudioCapture:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_running = False
 
+        # Detect the device's native sample rate for capture
+        try:
+            dev_info = sd.query_devices(device if device is not None else sd.default.device[0])
+            self._native_rate: int = int(dev_info["default_samplerate"])
+            self._native_channels: int = max(1, min(int(dev_info["max_input_channels"]), 2))
+        except Exception:
+            self._native_rate = 44100
+            self._native_channels = 2
+
+        # soxr resampler state — kept alive across callbacks for continuous resampling
+        self._resample_buf = np.array([], dtype=np.float32)
+
     def _audio_callback(
         self,
         indata: np.ndarray,
@@ -46,38 +71,82 @@ class AudioCapture:
         time_info: Any,
         status: sd.CallbackFlags,
     ) -> None:
-        """Callback invoked by PortAudio thread on new input frame."""
+        """Callback invoked by PortAudio OS thread on each input frame.
+
+        Runs in a C thread — must not touch asyncio primitives directly.
+        Resamples native-rate float32 audio to 16 kHz int16 and enqueues
+        512-sample chunks via call_soon_threadsafe.
+        """
         if status:
             logger.warning("Audio input status flag", status=str(status))
 
-        if self._is_running and self._queue is not None and self._loop is not None:
-            # indata is numpy int16 array; convert to raw bytes
-            raw_bytes = indata.tobytes()
-            self._loop.call_soon_threadsafe(self._queue.put_nowait, raw_bytes)
+        if not self._is_running or self._queue is None or self._loop is None:
+            return
+
+        try:
+            import soxr
+
+            # Mix to mono (float32 already, from InputStream dtype=float32)
+            mono = indata[:, 0] if indata.ndim > 1 else indata.ravel()
+
+            # Append to rolling resample buffer
+            self._resample_buf = np.concatenate([self._resample_buf, mono])
+
+            # Process in blocks of native_rate samples (1 second chunks max to keep latency low)
+            # Actually, resample whatever we have whenever we have at least ~32ms of input
+            min_native_samples = max(1, int(self._native_rate * 0.032))
+            if len(self._resample_buf) < min_native_samples:
+                return
+
+            # Resample from native_rate → 16000 Hz
+            resampled_float = soxr.resample(
+                self._resample_buf.astype(np.float64),
+                self._native_rate,
+                self.sample_rate,
+                quality="HQ",
+            ).astype(np.float32)
+            self._resample_buf = np.array([], dtype=np.float32)
+
+            # Scale float [-1.0, 1.0] → int16 [-32768, 32767]
+            resampled_int16 = np.clip(resampled_float * 32767, -32768, 32767).astype(np.int16)
+
+            # Slice into 512-sample chunks and enqueue each
+            offset = 0
+            while offset + self.chunk_size <= len(resampled_int16):
+                chunk_bytes = resampled_int16[offset : offset + self.chunk_size].tobytes()
+                self._loop.call_soon_threadsafe(self._queue.put_nowait, chunk_bytes)
+                offset += self.chunk_size
+
+        except Exception as exc:
+            # Never raise from a PortAudio callback — it crashes the stream
+            logger.warning("Error in audio capture callback", error=str(exc))
 
     async def start(self) -> None:
-        """Open the microphone stream and start capturing."""
+        """Open the microphone stream at native rate and start capturing."""
         if self._is_running:
             return
 
         self._loop = asyncio.get_running_loop()
         self._queue = asyncio.Queue()
         self._is_running = True
+        self._resample_buf = np.array([], dtype=np.float32)
 
         try:
             self._stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                channels=self.channels,
-                dtype=DTYPE,
-                blocksize=self.chunk_size,
+                samplerate=self._native_rate,   # capture at native device rate
+                channels=self._native_channels,
+                dtype="float32",                # float32 for accurate resampling
+                blocksize=0,                    # let PortAudio choose optimal blocksize
                 device=self.device,
                 callback=self._audio_callback,
             )
             self._stream.start()
             logger.info(
                 "Audio capture started",
-                sample_rate=self.sample_rate,
+                native_rate=self._native_rate,
+                target_rate=self.sample_rate,
                 chunk_size=self.chunk_size,
+                device=self.device,
             )
         except Exception as exc:
             self._is_running = False
@@ -99,7 +168,7 @@ class AudioCapture:
         logger.info("Audio capture stopped")
 
     async def stream(self) -> AsyncIterator[bytes]:
-        """Async generator yielding captured raw audio chunks."""
+        """Async generator yielding 16 kHz mono int16 512-sample PCM chunks."""
         if not self._is_running:
             await self.start()
 

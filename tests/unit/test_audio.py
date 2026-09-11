@@ -84,20 +84,38 @@ async def test_audio_playback_continuous_buffering_arbitrary_sizes():
 
 @pytest.mark.asyncio
 async def test_audio_capture_callback_enqueues_bytes():
-    """Verify PortAudio input callback enqueues raw byte chunks."""
+    """Verify PortAudio input callback enqueues resampled 16 kHz int16 byte chunks.
+
+    The callback receives float32 audio at the native device rate, runs soxr
+    resampling to 16 kHz, and enqueues 512-sample int16 chunks.
+    We simulate 1 second of float32 audio at 44100 Hz and verify that
+    512-sample (1024-byte) chunks land in the queue.
+    """
     capture = AudioCapture()
     capture._is_running = True
     capture._loop = asyncio.get_running_loop()
     capture._queue = asyncio.Queue()
+    capture._native_rate = 44100
+    capture._native_channels = 1
+    capture._resample_buf = np.array([], dtype=np.float32)
 
-    # Simulate input from microphone
-    mock_input = np.zeros((512, 1), dtype="int16")
-    capture._audio_callback(mock_input, frames=512, time_info=None, status=None)
+    # Simulate 1 second of float32 speech-level audio at 44100 Hz (mono)
+    # Use a simple tone so soxr produces recognisable non-zero samples
+    t = np.linspace(0, 1.0, 44100, endpoint=False, dtype=np.float32)
+    audio_1sec = (np.sin(2 * np.pi * 440 * t) * 0.5).reshape(-1, 1)  # 440 Hz tone
+
+    # Feed in chunks matching what PortAudio would deliver (~1024 samples each)
+    chunk_size = 1024
+    for start in range(0, len(audio_1sec), chunk_size):
+        block = audio_1sec[start : start + chunk_size]
+        capture._audio_callback(block, frames=len(block), time_info=None, status=None)
 
     # Allow event loop tick to process call_soon_threadsafe
-    await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
 
-    assert not capture._queue.empty()
+    # Should have received multiple 512-sample int16 chunks
+    assert not capture._queue.empty(), "No chunks enqueued — soxr resampling may have failed"
     chunk = await capture._queue.get()
     assert isinstance(chunk, bytes)
-    assert len(chunk) == 512 * 2  # 512 samples * 2 bytes per int16 = 1024 bytes
+    assert len(chunk) == 512 * 2, f"Expected 1024 bytes per chunk, got {len(chunk)}"
+
