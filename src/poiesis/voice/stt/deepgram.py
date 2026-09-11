@@ -22,10 +22,17 @@ DEFAULT_DEEPGRAM_WS_URL = (
     "model=nova-2&smart_format=true&interim_results=true&endpointing=300"
 )
 
+# Deepgram closes idle WebSocket connections after ~10-12 seconds with no audio.
+# We send a KeepAlive ping every 8 seconds to reset the server-side idle timer.
+KEEPALIVE_INTERVAL_S = 8
+
 
 class DeepgramStreamingSTT:
     """
     Manages a persistent WebSocket connection to Deepgram's streaming transcription engine.
+
+    Sends periodic KeepAlive pings every 8 seconds to prevent Deepgram's server-side
+    idle timeout from closing the connection when the user is not speaking.
     """
 
     def __init__(
@@ -42,6 +49,7 @@ class DeepgramStreamingSTT:
 
         self._ws: Optional[Any] = None
         self._receive_task: Optional[asyncio.Task] = None
+        self._keepalive_task: Optional[asyncio.Task] = None
         self._is_connected = False
         self._should_run = False
         self._is_reconnecting = False
@@ -61,6 +69,23 @@ class DeepgramStreamingSTT:
 
         raise VoiceError("Deepgram API key not configured. Set DEEPGRAM_API_KEY in .env or credential store.")
 
+    def _start_background_tasks(self) -> None:
+        """Start receive loop and keepalive loop tasks for the current connection."""
+        self._receive_task = asyncio.create_task(self._receive_loop())
+        self._keepalive_task = asyncio.create_task(self._keepalive_loop())
+
+    async def _cancel_background_tasks(self) -> None:
+        """Cancel and await receive loop and keepalive tasks cleanly."""
+        for task in (self._receive_task, self._keepalive_task):
+            if task and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+        self._receive_task = None
+        self._keepalive_task = None
+
     async def connect(self) -> None:
         """Open WebSocket connection to Deepgram and start receiving responses."""
         self._should_run = True
@@ -74,7 +99,7 @@ class DeepgramStreamingSTT:
             self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
             self._is_connected = True
             logger.info("Connected to Deepgram streaming STT WebSocket")
-            self._receive_task = asyncio.create_task(self._receive_loop())
+            self._start_background_tasks()
         except Exception as exc:
             self._is_connected = False
             logger.error("Failed to connect to Deepgram WebSocket", error=str(exc))
@@ -92,7 +117,7 @@ class DeepgramStreamingSTT:
             self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
             self._is_connected = True
             logger.info("Reconnected to Deepgram streaming STT WebSocket")
-            self._receive_task = asyncio.create_task(self._receive_loop())
+            self._start_background_tasks()
         except Exception as exc:
             logger.warning("Deepgram reconnection attempt failed, will retry on next audio", error=str(exc))
             self._is_connected = False
@@ -100,17 +125,12 @@ class DeepgramStreamingSTT:
             self._is_reconnecting = False
 
     async def disconnect(self) -> None:
-        """Close WebSocket connection and cancel listener task."""
+        """Close WebSocket connection and cancel all background tasks."""
         self._should_run = False
         self._is_connected = False
         self._is_reconnecting = False
-        if self._receive_task:
-            self._receive_task.cancel()
-            try:
-                await self._receive_task
-            except asyncio.CancelledError:
-                pass
-            self._receive_task = None
+
+        await self._cancel_background_tasks()
 
         if self._ws:
             try:
@@ -136,8 +156,31 @@ class DeepgramStreamingSTT:
         except Exception as exc:
             logger.warning("Failed to send audio chunk to Deepgram", error=str(exc))
             self._is_connected = False
-            if self._should_run:
+            if self._should_run and not self._is_reconnecting:
                 asyncio.create_task(self._reconnect())
+
+    async def _keepalive_loop(self) -> None:
+        """
+        Send a KeepAlive ping to Deepgram every 8 seconds to prevent idle disconnection.
+
+        Deepgram's streaming API closes WebSocket connections that are silent for ~10-12
+        seconds (no audio frames). Sending {"type": "KeepAlive"} resets the server-side
+        idle timer, maintaining the persistent connection even when the user is not speaking.
+        """
+        try:
+            while self._is_connected and self._ws is not None:
+                await asyncio.sleep(KEEPALIVE_INTERVAL_S)
+                if not self._is_connected or self._ws is None:
+                    break
+                try:
+                    await self._ws.send(json.dumps({"type": "KeepAlive"}))
+                    logger.debug("Sent KeepAlive ping to Deepgram")
+                except Exception as exc:
+                    logger.warning("Failed to send KeepAlive to Deepgram", error=str(exc))
+                    # Don't trigger reconnect here — _receive_loop handles ConnectionClosed
+                    break
+        except asyncio.CancelledError:
+            pass
 
     async def _receive_loop(self) -> None:
         """Continuously receive transcripts and emit events to the event bus."""

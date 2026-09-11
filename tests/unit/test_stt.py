@@ -99,3 +99,64 @@ async def test_stt_send_audio():
     assert mock_ws.sent_chunks[0] == dummy_pcm
 
     await client.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_stt_keepalive_sends_ping():
+    """Verify the keepalive loop sends a KeepAlive JSON message on schedule."""
+    import json
+    from poiesis.voice.stt.deepgram import KEEPALIVE_INTERVAL_S
+
+    sent_messages: list[str] = []
+
+    class PingTrackingWebSocket(MockWebSocket):
+        async def send(self, data: bytes | str) -> None:
+            sent_messages.append(data if isinstance(data, str) else data.decode())
+
+    mock_ws = PingTrackingWebSocket([])
+    client = DeepgramStreamingSTT(api_key="test_key_123")
+    client._ws = mock_ws
+    client._is_connected = True
+
+    # Run keepalive loop for just over one interval then cancel
+    task = asyncio.create_task(client._keepalive_loop())
+    await asyncio.sleep(KEEPALIVE_INTERVAL_S + 0.1)
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+
+    # At least one KeepAlive ping must have been sent
+    assert any(
+        json.loads(m).get("type") == "KeepAlive"
+        for m in sent_messages
+    ), f"No KeepAlive sent. Messages: {sent_messages}"
+
+
+@pytest.mark.asyncio
+async def test_stt_reconnect_not_stampeded():
+    """Verify send_audio does not spawn a second reconnect when one is already running."""
+    reconnect_calls = 0
+
+    client = DeepgramStreamingSTT(api_key="test_key_123")
+    client._is_connected = False
+    client._should_run = True
+    client._is_reconnecting = True  # Simulate: reconnect already in progress
+
+    original_reconnect = client._reconnect
+
+    async def counting_reconnect():
+        nonlocal reconnect_calls
+        reconnect_calls += 1
+        await original_reconnect()
+
+    client._reconnect = counting_reconnect
+
+    # Even with 10 rapid audio calls while reconnecting, no new reconnect should spawn
+    dummy_pcm = b"\x00" * 1024
+    for _ in range(10):
+        await client.send_audio(dummy_pcm)
+
+    await asyncio.sleep(0.05)
+    assert reconnect_calls == 0, f"Expected 0 reconnect calls, got {reconnect_calls}"
