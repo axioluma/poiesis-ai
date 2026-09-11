@@ -93,7 +93,7 @@ VoicePipeline._audio_loop()  [asyncio.Task]
       ▼
 SileroVAD.process_chunk()
       │  ONNX inference (CPUExecutionProvider, 1 thread)
-      │  Input: exactly (1, 512) float32 — padded/truncated if needed ← FIX
+      │  Input: (1, 576) float32 (64 context + 512 audio frame) ← FIX (v5 requirement)
       │  Output: speech_probability ∈ [0.0, 1.0]
       │  Threshold: 0.5   Silence gap: 600 ms (18 frames)
       │
@@ -450,7 +450,7 @@ Speaker Output:
 
 Silero VAD Model:
 ├── File:         models/silero_vad.onnx  (2.3 MB)
-├── Input Shape:  (1, 512) float32  — padded/truncated if needed ← FIX
+├── Input Shape:  (1, 576) float32 (64 rolling context + 512 frame) ← FIX (v5 requirement)
 ├── RNN State:    (2, 1, 128) float32  — stateful across frames
 ├── Speech Thr:   0.5 probability
 ├── Silence Gap:  600 ms
