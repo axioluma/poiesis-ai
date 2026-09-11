@@ -100,7 +100,7 @@ SileroVAD.process_chunk()
       │  state machine:
       ├── silent  → emit SpeechStarted event + prepend 320ms pre-roll buffer
       ├── speaking → forward frames to STT
-      └── speaking → silent (600ms) → emit SpeechEnded event
+      └── speaking → silent (600ms) → emit SpeechEnded + send Finalize to STT + reset VAD state ← FIX
       │
       ▼
 DeepgramStreamingSTT  [persistent WebSocket]
