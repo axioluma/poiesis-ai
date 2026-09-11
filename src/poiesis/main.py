@@ -10,6 +10,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--text", action="store_true", help="Launch interactive text REPL interface")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logs and routing traces")
     parser.add_argument("--no-voice", action="store_true", help="Disable audio capture/playback")
+    parser.add_argument("--no-barge-in", action="store_true", help="Disable barge-in to prevent echo feedback when using laptop speakers without headphones")
     return parser.parse_args()
 
 
@@ -30,10 +31,15 @@ async def run_app(args: argparse.Namespace) -> None:
     print("=" * 55)
     print("  ✨ Poiesis Voice Assistant v0.1.0")
     print("  Listening on microphone (16 kHz Silero VAD)...")
+    if args.no_barge_in:
+        print("  Speaker mode: Barge-in disabled (echo guard active)")
+    else:
+        print("  Headphones mode: Barge-in enabled (interruptible)")
     print("  Press Ctrl+C to stop.")
     print("=" * 55 + "\n")
 
-    await app.start(enable_voice=not args.no_voice)
+    barge_in = False if args.no_barge_in else None
+    await app.start(enable_voice=not args.no_voice, enable_barge_in=barge_in)
     try:
         # Keep process alive while voice pipeline runs
         while app.is_running:

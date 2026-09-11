@@ -49,7 +49,7 @@ class PoiesisApp:
         self.tts: Optional[BaseTTSProvider] = None
         self.voice_pipeline: Optional[VoicePipeline] = None
 
-    async def start(self, enable_voice: bool = True) -> None:
+    async def start(self, enable_voice: bool = True, enable_barge_in: Optional[bool] = None) -> None:
         """
         Deterministic startup sequence:
         1. Setup logging
@@ -91,6 +91,8 @@ class PoiesisApp:
             stt = DeepgramStreamingSTT(event_bus=self.event_bus)
             playback = AudioPlayback()
 
+            barge_in = enable_barge_in if enable_barge_in is not None else self.settings.ENABLE_BARGE_IN
+
             self.voice_pipeline = VoicePipeline(
                 capture=capture,
                 vad=vad,
@@ -100,6 +102,7 @@ class PoiesisApp:
                 llm=self.llm,
                 event_bus=self.event_bus,
                 message_handler=self.stream_voice_turn,
+                enable_barge_in=barge_in,
             )
             await self.voice_pipeline.start()
 

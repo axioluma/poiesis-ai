@@ -48,6 +48,7 @@ class VoicePipeline:
         llm: Optional[BaseLLMClient] = None,
         event_bus: Optional[EventBus] = None,
         message_handler: Optional[Callable[[str, ExecutionContext], AsyncIterator[str]]] = None,
+        enable_barge_in: bool = True,
     ) -> None:
         self.capture = capture
         self.vad = vad
@@ -57,6 +58,7 @@ class VoicePipeline:
         self.llm = llm
         self.event_bus = event_bus or EventBus()
         self.message_handler = message_handler
+        self.enable_barge_in = enable_barge_in
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
@@ -71,7 +73,10 @@ class VoicePipeline:
         self.event_bus.subscribe(TranscriptFinal, self._on_transcript_final)
 
     async def _on_speech_started(self, event: SpeechStarted) -> None:
-        """Handle user speech onset. Triggers immediate barge-in if assistant is speaking or playing audio."""
+        """Handle user speech onset. Triggers immediate barge-in if assistant is speaking and barge-in is enabled."""
+        if not self.enable_barge_in:
+            return
+
         is_assistant_active = (
             self.playback.is_playing_audio
             or self._is_speaking_tts
@@ -238,6 +243,10 @@ class VoicePipeline:
             async for chunk in self.capture.stream():
                 if not self._is_running:
                     break
+
+                # Echo guard: when barge-in is disabled, suppress mic processing while assistant is actively speaking/playing
+                if not self.enable_barge_in and (self.playback.is_playing_audio or self._is_speaking_tts):
+                    continue
 
                 # 1. Process frame with VAD
                 transition = await self.vad.process_chunk(chunk)

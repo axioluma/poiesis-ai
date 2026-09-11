@@ -48,6 +48,10 @@ class Settings(BaseSettings):
         default=TTSProvider.DEEPGRAM,
         description="Active TTS provider backend (deepgram or edge)",
     )
+    ENABLE_BARGE_IN: bool = Field(
+        default=True,
+        description="Enable user interruption during playback. Set to False when using open speakers without headphones to prevent acoustic echo self-interruption.",
+    )
 
     # LLM Configuration
     LLM_PROVIDER: LLMProvider = Field(
