@@ -1858,7 +1858,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-020 — Privacy and safety rules
 
 ### Memory
-- [ ] TASK-021 — Memory service
+- [x] TASK-021 — Memory service
 - [ ] TASK-022 — ChromaDB vector store
 - [ ] TASK-022A — Memory index sync + recovery
 - [ ] TASK-023 — Conversation storage + extraction (with extraction policy)
