@@ -1,6 +1,7 @@
 """
 Policy Layer package for deterministic rules, safety, and permission tier evaluation.
 """
+from poiesis.policy.confirmation_manager import ConfirmationManager, ConfirmationResult
 from poiesis.policy.models import PermissionTier, PolicyResult
 from poiesis.policy.permissions import (
     FeedbackMode,
@@ -18,4 +19,6 @@ __all__ = [
     "PermissionAssessment",
     "FeedbackMode",
     "normalize_permission_tier",
+    "ConfirmationManager",
+    "ConfirmationResult",
 ]

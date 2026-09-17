@@ -17,6 +17,7 @@ from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
 from poiesis.observability.logging import get_logger, setup_logging
+from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.pipeline import VoicePipeline
@@ -45,6 +46,7 @@ class PoiesisApp:
         self.tool_registry = ToolRegistry()
         self.agent_registry = AgentRegistry()
         self.policy = PolicyEngine()
+        self.confirmation_manager = ConfirmationManager(event_bus=self.event_bus)
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -142,6 +144,14 @@ class PoiesisApp:
         Handler invoked by the voice pipeline to stream agent reasoning tokens.
         Enforces policy layer evaluation before invoking the LLM.
         """
+        # 0. Intercept pending confirmation response
+        if self.confirmation_manager.is_waiting():
+            conf_res = self.confirmation_manager.handle_input(user_text)
+            if conf_res:
+                reply = "Confirmed. Proceeding." if conf_res.confirmed else "Cancelled. The action will not be performed."
+                yield reply
+                return
+
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
@@ -173,6 +183,16 @@ class PoiesisApp:
             msg = input_data
         else:
             msg = Message(role=Role.USER, content=str(input_data))
+
+        # 0. Intercept pending confirmation response
+        if self.confirmation_manager.is_waiting():
+            conf_res = self.confirmation_manager.handle_input(msg.content)
+            if conf_res:
+                reply = "Confirmed. Proceeding." if conf_res.confirmed else "Cancelled. The action will not be performed."
+                return Response(
+                    content=reply,
+                    agent_name="confirmation",
+                )
 
         # 1. Enforce Policy Layer
         policy_res = await self.policy.evaluate_request(msg)

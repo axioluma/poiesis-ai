@@ -59,3 +59,39 @@ async def test_app_start_and_shutdown_lifecycle(tmp_path):
     await app.shutdown()
     assert app.is_running is False
     assert app.db._connection is None
+
+
+@pytest.mark.asyncio
+async def test_app_confirmation_intercept(tmp_path):
+    """Verify app intercepts text/voice input when confirmation is pending."""
+    import asyncio
+    custom_settings = Settings(
+        SQLITE_PATH=tmp_path / "conf_app_test.db",
+        _env_file=None,
+    )
+    app = PoiesisApp(app_settings=custom_settings)
+    await app.start(enable_voice=False)
+    app.llm = MockLLM()
+
+    ctx = ExecutionContext()
+    # Trigger a pending confirmation
+    conf_task = asyncio.create_task(
+        app.confirmation_manager.request_confirmation(
+            action="bulk_delete",
+            details={},
+            context=ctx,
+        )
+    )
+    await asyncio.sleep(0.01)
+    assert app.confirmation_manager.is_waiting()
+
+    # Affirmative text input
+    resp = await app.process_text("yes, proceed")
+    assert resp.agent_name == "confirmation"
+    assert "Confirmed" in resp.content
+
+    conf_res = await conf_task
+    assert conf_res.confirmed is True
+
+    await app.shutdown()
+

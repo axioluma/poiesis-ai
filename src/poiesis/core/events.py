@@ -2,7 +2,7 @@
 Base and canonical event definitions for the internal event bus.
 """
 from datetime import datetime, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
@@ -78,6 +78,8 @@ class ToolFinished(Event):
 class ConfirmationRequired(Event):
     """Fired when an action requires user verbal or GUI confirmation."""
     action: str
+    request_id: Optional[str] = None
+    prompt: Optional[str] = None
     details: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -85,6 +87,8 @@ class ConfirmationReceived(Event):
     """Fired when user provides confirmation verdict (yes/no)."""
     action: str
     confirmed: bool
+    request_id: Optional[str] = None
+    response_text: Optional[str] = None
 
 
 # --- Scheduler Events ---
