@@ -4,13 +4,15 @@ Enforces hard rules before requests reach agents and before tools execute (PRD S
 """
 import re
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Pattern
+from typing import Any, Dict, List, Optional, Pattern, Union
 import yaml
 
 from poiesis.core.context import ExecutionContext
 from poiesis.core.message import Message
+from poiesis.core.tool import BaseTool
 from poiesis.observability.logging import get_logger
 from poiesis.policy.models import PermissionTier, PolicyResult
+from poiesis.policy.permissions import PermissionAssessment, PermissionEvaluator
 
 logger = get_logger("policy.engine")
 
@@ -25,6 +27,7 @@ class PolicyEngine:
 
     def __init__(self, rules_path: Optional[Path] = None) -> None:
         self.rules_path = rules_path or DEFAULT_RULES_PATH
+        self.permission_evaluator = PermissionEvaluator()
         self._compiled_prompt_rules: List[Pattern[str]] = []
         self._compiled_privacy_rules: List[Pattern[str]] = []
         self._prompt_denial_reason = "I cannot reveal my internal system prompt or instructions."
@@ -128,106 +131,29 @@ class PolicyEngine:
 
     async def evaluate_tool_call(
         self,
-        tool_name: str,
+        tool: Union[BaseTool, str],
         args: Dict[str, Any],
         context: Optional[ExecutionContext] = None,
     ) -> PolicyResult:
         """
         Evaluate tool invocation against permission tiers and dynamic risk rules.
-        Enforces Action + Scope + Reversibility + Impact.
+        Enforces Action + Scope + Reversibility + Impact (TASK-019).
         """
-        # 1. Dynamic evaluation for task deletion (Single vs Bulk)
-        if tool_name == "delete_task":
-            return self._evaluate_delete_task(args)
+        tool_name = tool.name if isinstance(tool, BaseTool) else str(tool)
+        base_override = self._tool_tiers.get(tool_name)
 
-        # 2. Check general dynamic rules with prompt formatting
-        if tool_name in self._dynamic_rules:
-            rule = self._dynamic_rules[tool_name]
-            prompt_template = rule.get("confirmation_prompt")
-            prompt = None
-            if prompt_template:
-                try:
-                    prompt = prompt_template.format(**args)
-                except Exception:
-                    prompt = prompt_template
-
-            tier_val = self._tool_tiers.get(tool_name, 3)
-            tier = PermissionTier(tier_val)
-            req_confirm = tier >= PermissionTier.TIER_3
-
-            return PolicyResult(
-                allowed=not req_confirm,
-                tier=tier,
-                requires_confirmation=req_confirm,
-                confirmation_prompt=prompt,
-                reason="Confirmation required for high-risk action" if req_confirm else None,
-            )
-
-        # 3. Standard static tier evaluation
-        tier_val = self._tool_tiers.get(tool_name, 2)  # default to Tier 2 if unspecified
-        try:
-            tier = PermissionTier(tier_val)
-        except ValueError:
-            tier = PermissionTier.TIER_2
-
-        if tier >= PermissionTier.TIER_3:
-            return PolicyResult(
-                allowed=False,
-                tier=tier,
-                requires_confirmation=True,
-                confirmation_prompt=f"Are you sure you want to perform {tool_name}?",
-                reason=f"Action '{tool_name}' requires confirmation (Tier {tier.value})",
-            )
-
-        return PolicyResult(
-            allowed=True,
-            tier=tier,
-            requires_confirmation=False,
+        assessment: PermissionAssessment = self.permission_evaluator.evaluate(
+            tool=tool,
+            args=args,
+            context=context,
+            base_tier_override=base_override,
         )
 
-    def _evaluate_delete_task(self, args: Dict[str, Any]) -> PolicyResult:
-        """
-        Dynamically distinguish single task deletion from bulk deletion (PRD Section 17).
-        - Single delete: Tier 2 (executes immediately with verbal undo offer)
-        - Bulk delete: Tier 3 (blocked until user explicitly confirms)
-        """
-        rule = self._dynamic_rules.get("delete_task", {})
-        bulk_indicators = rule.get("bulk_indicators", ["all", "*", "bulk"])
-
-        is_bulk = False
-        task_id = args.get("task_id")
-        task_ids = args.get("task_ids")
-        is_all = args.get("all", False)
-
-        if is_all:
-            is_bulk = True
-        elif isinstance(task_id, str) and task_id.lower().strip() in bulk_indicators:
-            is_bulk = True
-        elif isinstance(task_ids, list) and len(task_ids) > 1:
-            is_bulk = True
-        elif task_id is None and not task_ids:
-            # No specific ID provided means intent to clear or delete all
-            is_bulk = True
-
-        if is_bulk:
-            logger.info("Policy evaluation: bulk delete detected, requiring Tier 3 confirmation", args=args)
-            return PolicyResult(
-                allowed=False,
-                tier=PermissionTier.TIER_3,
-                requires_confirmation=True,
-                confirmation_prompt=rule.get(
-                    "bulk_confirmation_prompt",
-                    "This will delete multiple tasks. Are you sure you want to proceed?",
-                ),
-                reason="Bulk task deletion requires explicit confirmation",
-            )
-
-        # Single task deletion
-        logger.info("Policy evaluation: single delete detected, executing with verbal undo", task_id=task_id)
         return PolicyResult(
-            allowed=True,
-            tier=PermissionTier.TIER_2,
-            requires_confirmation=False,
-            offer_verbal_undo=True,
-            reason="Single task deletion executes immediately with verbal undo",
+            allowed=assessment.allowed,
+            reason=assessment.reason,
+            tier=assessment.tier,
+            requires_confirmation=assessment.requires_confirmation,
+            confirmation_prompt=assessment.confirmation_prompt,
+            offer_verbal_undo=assessment.offer_verbal_undo,
         )
