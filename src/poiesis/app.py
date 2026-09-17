@@ -16,6 +16,7 @@ from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
+from poiesis.memory import ChromaVectorStore, MemoryService
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
@@ -47,6 +48,10 @@ class PoiesisApp:
         self.agent_registry = AgentRegistry()
         self.policy = PolicyEngine()
         self.confirmation_manager = ConfirmationManager(event_bus=self.event_bus)
+        self.memory = MemoryService(
+            db=self.db,
+            vector_store=ChromaVectorStore(persist_directory=self.settings.CHROMA_PATH),
+        )
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -166,7 +171,20 @@ class PoiesisApp:
 
         tools = self.tool_registry.get_schemas(context.current_agent)
 
-        async for token in self.llm.stream([msg], context=context):
+        # 2. Assemble Prompt with Persona and Retrieved Memory Context (< 2,500 tokens budget)
+        system_prompt = (
+            "You are Poiesis, a voice-first personal execution assistant. "
+            "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
+        )
+        memory_ctx = await self.memory.get_relevant_context(user_text)
+        assembled_messages = self.memory.assemble_prompt(
+            system_prompt=system_prompt,
+            tools_schema=tools,
+            memory_context=memory_ctx,
+            user_message=user_text,
+        )
+
+        async for token in self.llm.stream(assembled_messages, context=context):
             yield token
 
     async def process_text(
@@ -207,7 +225,21 @@ class PoiesisApp:
             raise RuntimeError("LLM client not initialized.")
 
         tools = self.tool_registry.get_schemas(ctx.current_agent)
-        llm_response = await self.llm.generate([msg], tools=tools, context=ctx)
+
+        # 2. Assemble Prompt with Persona and Retrieved Memory Context (< 2,500 tokens budget)
+        system_prompt = (
+            "You are Poiesis, a voice-first personal execution assistant. "
+            "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
+        )
+        memory_ctx = await self.memory.get_relevant_context(msg.content)
+        assembled_messages = self.memory.assemble_prompt(
+            system_prompt=system_prompt,
+            tools_schema=tools,
+            memory_context=memory_ctx,
+            user_message=msg.content,
+        )
+
+        llm_response = await self.llm.generate(assembled_messages, tools=tools, context=ctx)
 
         content = llm_response.content or "Done."
         return Response(

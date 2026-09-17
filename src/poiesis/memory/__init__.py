@@ -1,0 +1,35 @@
+"""
+Poiesis Memory Layer Package (TASK-021, TASK-022 & PRD Section 18-20).
+"""
+from poiesis.memory.budget import (
+    MAX_MEMORY_CONTEXT_TOKENS,
+    MAX_RECENT_TURNS_TOKENS,
+    MAX_SYSTEM_SKIN_TOKENS,
+    MAX_TOTAL_PROMPT_TOKENS,
+    MAX_TOOL_SCHEMA_TOKENS,
+    MAX_USER_UTTERANCE_TOKENS,
+    estimate_tokens,
+    fit_conversation_turns_to_budget,
+    truncate_to_tokens,
+)
+from poiesis.memory.models import Memory, MemoryCategory
+from poiesis.memory.service import MemoryService
+from poiesis.memory.vector.base import BaseVectorStore
+from poiesis.memory.vector.chroma import ChromaVectorStore
+
+__all__ = [
+    "Memory",
+    "MemoryCategory",
+    "MemoryService",
+    "BaseVectorStore",
+    "ChromaVectorStore",
+    "estimate_tokens",
+    "truncate_to_tokens",
+    "fit_conversation_turns_to_budget",
+    "MAX_SYSTEM_SKIN_TOKENS",
+    "MAX_TOOL_SCHEMA_TOKENS",
+    "MAX_MEMORY_CONTEXT_TOKENS",
+    "MAX_RECENT_TURNS_TOKENS",
+    "MAX_USER_UTTERANCE_TOKENS",
+    "MAX_TOTAL_PROMPT_TOKENS",
+]

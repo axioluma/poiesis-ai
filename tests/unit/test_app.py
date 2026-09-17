@@ -45,6 +45,7 @@ async def test_app_start_and_shutdown_lifecycle(tmp_path):
     assert app.event_bus is not None
     assert app.tool_registry is not None
     assert app.agent_registry is not None
+    assert app.memory is not None
 
     # Verify process_text handles both str and Message inputs cleanly
     app.llm = MockLLM()
