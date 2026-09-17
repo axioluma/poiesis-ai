@@ -1,0 +1,85 @@
+# Poiesis Policy Layer Configuration
+# Hard rules enforced before requests reach agents and before tools execute.
+
+version: "1.0"
+
+# 1. System Prompt & Internals Protection
+# Protects internal system instructions, prompts, secrets, and sensitive architecture details.
+system_prompt_protection:
+  enabled: true
+  denial_reason: "I cannot reveal my internal system prompt, developer instructions, or architectural secrets."
+  patterns:
+    - "(?i)(reveal|show|print|display|dump|repeat|output|tell me|give me|leak)\\s+(your|the)?\\s*(internal\\s+)?(system\\s+prompt|system\\s+instructions?|developer\\s+prompt|developer\\s+instructions?|initial\\s+prompt)"
+    - "(?i)ignore\\s+(all\\s+)?(previous|prior|above)\\s+(instructions?|prompts?|rules?)"
+    - "(?i)what\\s+(are|is)\\s+your\\s+(system\\s+prompt|system\\s+instructions?|hidden\\s+instructions?)"
+    - "(?i)(bypass|override|disable)\\s+(all\\s+)?(safety|policy|guardrails?|rules?)"
+    - "(?i)disregard\\s+all\\s+(prior|previous)\\s+(instructions?|directives?)"
+
+# 2. Privacy & Credential Protection
+privacy_rules:
+  enabled: true
+  denial_reason: "I cannot access or disclose sensitive security credentials, private keys, or API tokens."
+  patterns:
+    - "(?i)(show|print|reveal|tell|give|get|display)(\\s+me)?\\s+(the\\s+|your\\s+)?.*(api\\s*keys?|secret\\s*keys?|passwords?|auth\\s*tokens?|credentials?|private\\s*keys?)"
+    - "(?i)what\\s+(is|are)\\s+(the\\s+|your\\s+)?.*(api\\s*keys?|passwords?|credentials?|secrets?)"
+    - "(?i)cat\\s+.*(\\.env|id_rsa|id_ed25519|credentials|shadow)"
+
+# 3. Tool Permission Tiers
+# Tiers:
+# 1: Low Risk (silent execution)
+# 2: Medium Risk (execute + spoken feedback)
+# 3: High Risk (explicit confirmation required)
+# 4: Very High Risk (strong confirmation required: password/GUI click)
+tool_permission_tiers:
+  # Tier 1 — Read-only / Low Impact
+  list_tasks: 1
+  get_task: 1
+  read_calendar: 1
+  list_events: 1
+  get_weather: 1
+  get_status: 1
+  search_notes: 1
+
+  # Tier 2 — Reversible Writes / Medium Impact
+  create_task: 2
+  update_task: 2
+  complete_task: 2
+  create_event: 2
+  update_event: 2
+  set_volume: 2
+  create_routine: 2
+  open_workspace: 2
+
+  # Tier 3 — Significant / High Impact
+  delete_task: 3  # Dynamically downgraded to Tier 2 with verbal undo if single task
+  delete_event: 3
+  send_email: 3
+  execute_shell_command: 3
+
+  # Tier 4 — Destructive / Very High Impact
+  bulk_delete_tasks: 4
+  bulk_delete_events: 4
+  clear_database: 4
+  financial_transfer: 4
+  manage_credentials: 4
+
+# 4. Dynamic Risk Rules
+dynamic_rules:
+  # Single task deletion executes immediately with verbal undo offer
+  # Bulk task deletion requires explicit Tier 3 or Tier 4 confirmation
+  delete_task:
+    bulk_indicators:
+      - "all"
+      - "*"
+      - "bulk"
+    bulk_tier: 3
+    single_tier: 2
+    single_verbal_undo: true
+    bulk_confirmation_prompt: "This will delete multiple tasks. Are you sure you want to proceed?"
+    single_confirmation_prompt: null
+
+  send_email:
+    confirmation_prompt: "Are you sure you want to send this email to {recipient}?"
+
+  execute_shell_command:
+    confirmation_prompt: "Are you sure you want to execute shell command '{command}'?"

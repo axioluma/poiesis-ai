@@ -17,6 +17,7 @@ from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
 from poiesis.observability.logging import get_logger, setup_logging
+from poiesis.policy.policy_engine import PolicyEngine
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.pipeline import VoicePipeline
 from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
@@ -43,6 +44,7 @@ class PoiesisApp:
         self.event_bus = EventBus()
         self.tool_registry = ToolRegistry()
         self.agent_registry = AgentRegistry()
+        self.policy = PolicyEngine()
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -138,11 +140,20 @@ class PoiesisApp:
     async def stream_voice_turn(self, user_text: str, context: ExecutionContext) -> AsyncIterator[str]:
         """
         Handler invoked by the voice pipeline to stream agent reasoning tokens.
+        Enforces policy layer evaluation before invoking the LLM.
         """
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
         msg = Message(role=Role.USER, content=user_text)
+
+        # 1. Enforce Policy Layer
+        policy_res = await self.policy.evaluate_request(msg)
+        if not policy_res.allowed:
+            logger.warning("Voice request denied by policy", reason=policy_res.reason, text=user_text[:80])
+            yield policy_res.reason or "I cannot fulfill this request due to system policy."
+            return
+
         tools = self.tool_registry.get_schemas(context.current_agent)
 
         async for token in self.llm.stream([msg], context=context):
@@ -155,12 +166,22 @@ class PoiesisApp:
     ) -> Response:
         """
         Unified handler for processing text queries (used by TextREPL & API).
+        Enforces policy layer evaluation before invoking the LLM.
         """
         ctx = context or ExecutionContext()
         if isinstance(input_data, Message):
             msg = input_data
         else:
             msg = Message(role=Role.USER, content=str(input_data))
+
+        # 1. Enforce Policy Layer
+        policy_res = await self.policy.evaluate_request(msg)
+        if not policy_res.allowed:
+            logger.warning("Text request denied by policy", reason=policy_res.reason, text=msg.content[:80])
+            return Response(
+                content=policy_res.reason or "I cannot fulfill this request due to system policy.",
+                agent_name="policy",
+            )
 
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
@@ -172,5 +193,5 @@ class PoiesisApp:
         return Response(
             content=content,
             tool_calls=llm_response.tool_calls,
-            agent_name=ctx.current_skin,
+            agent_name="assistant",
         )
