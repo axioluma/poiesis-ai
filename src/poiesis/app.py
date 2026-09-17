@@ -158,7 +158,7 @@ class PoiesisApp:
         msg = Message(role=Role.USER, content=user_text)
 
         # 1. Enforce Policy Layer
-        policy_res = await self.policy.evaluate_request(msg)
+        policy_res = await self.policy.evaluate_request(msg, context=context)
         if not policy_res.allowed:
             logger.warning("Voice request denied by policy", reason=policy_res.reason, text=user_text[:80])
             yield policy_res.reason or "I cannot fulfill this request due to system policy."
@@ -195,7 +195,7 @@ class PoiesisApp:
                 )
 
         # 1. Enforce Policy Layer
-        policy_res = await self.policy.evaluate_request(msg)
+        policy_res = await self.policy.evaluate_request(msg, context=ctx)
         if not policy_res.allowed:
             logger.warning("Text request denied by policy", reason=policy_res.reason, text=msg.content[:80])
             return Response(

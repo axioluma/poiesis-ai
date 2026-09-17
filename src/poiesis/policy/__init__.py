@@ -10,6 +10,12 @@ from poiesis.policy.permissions import (
     normalize_permission_tier,
 )
 from poiesis.policy.policy_engine import PolicyEngine
+from poiesis.policy.privacy import (
+    PrivacyEvaluator,
+    contains_email_content,
+    redact_pii,
+)
+from poiesis.policy.safety import SafetyEvaluator
 
 __all__ = [
     "PermissionTier",
@@ -21,4 +27,9 @@ __all__ = [
     "normalize_permission_tier",
     "ConfirmationManager",
     "ConfirmationResult",
+    "SafetyEvaluator",
+    "PrivacyEvaluator",
+    "redact_pii",
+    "contains_email_content",
 ]
+

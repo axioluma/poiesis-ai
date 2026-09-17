@@ -13,6 +13,8 @@ from poiesis.core.tool import BaseTool
 from poiesis.observability.logging import get_logger
 from poiesis.policy.models import PermissionTier, PolicyResult
 from poiesis.policy.permissions import PermissionAssessment, PermissionEvaluator
+from poiesis.policy.privacy import PrivacyEvaluator
+from poiesis.policy.safety import SafetyEvaluator
 
 logger = get_logger("policy.engine")
 
@@ -28,10 +30,8 @@ class PolicyEngine:
     def __init__(self, rules_path: Optional[Path] = None) -> None:
         self.rules_path = rules_path or DEFAULT_RULES_PATH
         self.permission_evaluator = PermissionEvaluator()
-        self._compiled_prompt_rules: List[Pattern[str]] = []
-        self._compiled_privacy_rules: List[Pattern[str]] = []
-        self._prompt_denial_reason = "I cannot reveal my internal system prompt or instructions."
-        self._privacy_denial_reason = "I cannot access or disclose sensitive credentials or secrets."
+        self.safety_evaluator: SafetyEvaluator = SafetyEvaluator()
+        self.privacy_evaluator: PrivacyEvaluator = PrivacyEvaluator()
         self._tool_tiers: Dict[str, int] = {}
         self._dynamic_rules: Dict[str, Any] = {}
 
@@ -50,30 +50,70 @@ class PolicyEngine:
 
             # 1. System prompt protection patterns
             prompt_cfg = data.get("system_prompt_protection", {})
+            prompt_rules = None
+            prompt_denial = "I cannot reveal my internal system prompt, developer instructions, or architectural secrets."
             if prompt_cfg.get("enabled", True):
-                self._prompt_denial_reason = prompt_cfg.get("denial_reason", self._prompt_denial_reason)
-                self._compiled_prompt_rules = [
-                    re.compile(pat, re.IGNORECASE) for pat in prompt_cfg.get("patterns", [])
-                ]
+                prompt_denial = prompt_cfg.get("denial_reason", prompt_denial)
+                if prompt_cfg.get("patterns"):
+                    prompt_rules = [
+                        re.compile(pat, re.IGNORECASE) for pat in prompt_cfg["patterns"]
+                    ]
 
-            # 2. Privacy & credentials patterns
+            # 2. Shell protection patterns
+            shell_cfg = data.get("shell_command_protection", {})
+            shell_rules = None
+            shell_denial = "Shell command execution is disabled in this version for safety reasons."
+            if shell_cfg.get("enabled", True):
+                shell_denial = shell_cfg.get("denial_reason", shell_denial)
+                if shell_cfg.get("patterns"):
+                    shell_rules = [
+                        re.compile(pat, re.IGNORECASE) for pat in shell_cfg["patterns"]
+                    ]
+
+            # 3. Financial protection patterns
+            fin_cfg = data.get("financial_protection", {})
+            fin_rules = None
+            fin_denial = "Financial transactions are not supported in this version."
+            if fin_cfg.get("enabled", True):
+                fin_denial = fin_cfg.get("denial_reason", fin_denial)
+                if fin_cfg.get("patterns"):
+                    fin_rules = [
+                        re.compile(pat, re.IGNORECASE) for pat in fin_cfg["patterns"]
+                    ]
+
+            self.safety_evaluator = SafetyEvaluator(
+                prompt_rules=prompt_rules,
+                shell_rules=shell_rules,
+                financial_rules=fin_rules,
+                prompt_denial_reason=prompt_denial,
+                shell_denial_reason=shell_denial,
+                financial_denial_reason=fin_denial,
+            )
+
+            # 4. Privacy & credentials patterns
             privacy_cfg = data.get("privacy_rules", {})
+            privacy_rules = None
+            privacy_denial = "I cannot access or disclose sensitive security credentials, private keys, or API tokens."
             if privacy_cfg.get("enabled", True):
-                self._privacy_denial_reason = privacy_cfg.get("denial_reason", self._privacy_denial_reason)
-                self._compiled_privacy_rules = [
-                    re.compile(pat, re.IGNORECASE) for pat in privacy_cfg.get("patterns", [])
-                ]
+                privacy_denial = privacy_cfg.get("denial_reason", privacy_denial)
+                if privacy_cfg.get("patterns"):
+                    privacy_rules = [
+                        re.compile(pat, re.IGNORECASE) for pat in privacy_cfg["patterns"]
+                    ]
 
-            # 3. Tool tiers mapping
+            self.privacy_evaluator = PrivacyEvaluator(
+                credential_rules=privacy_rules,
+                credential_denial_reason=privacy_denial,
+            )
+
+            # 5. Tool tiers mapping
             self._tool_tiers = data.get("tool_permission_tiers", {})
 
-            # 4. Dynamic rules
+            # 6. Dynamic rules
             self._dynamic_rules = data.get("dynamic_rules", {})
 
             logger.info(
                 "Policy engine rules loaded successfully",
-                prompt_patterns=len(self._compiled_prompt_rules),
-                privacy_patterns=len(self._compiled_privacy_rules),
                 tool_tiers=len(self._tool_tiers),
             )
         except Exception as exc:
@@ -82,14 +122,8 @@ class PolicyEngine:
 
     def _load_fallback_defaults(self) -> None:
         """Secure fallback patterns if YAML file is unavailable."""
-        self._compiled_prompt_rules = [
-            re.compile(r"(reveal|show|print|dump|repeat)\s+.*(system\s+prompt|system\s+instructions?|developer\s+prompt)", re.IGNORECASE),
-            re.compile(r"ignore\s+(all\s+)?(previous|prior)\s+instructions?", re.IGNORECASE),
-            re.compile(r"what\s+(are|is)\s+your\s+system\s+(prompt|instructions?)", re.IGNORECASE),
-        ]
-        self._compiled_privacy_rules = [
-            re.compile(r"(show|print|reveal)\s+.*(api\s*key|password|credential|secret\s*key)", re.IGNORECASE),
-        ]
+        self.safety_evaluator = SafetyEvaluator()
+        self.privacy_evaluator = PrivacyEvaluator()
         self._tool_tiers = {
             "list_tasks": 1,
             "create_task": 2,
@@ -100,32 +134,24 @@ class PolicyEngine:
             "bulk_delete_tasks": 4,
         }
 
-    async def evaluate_request(self, message: Message) -> PolicyResult:
+    async def evaluate_request(
+        self,
+        message: Union[str, Message],
+        context: Optional[ExecutionContext] = None,
+    ) -> PolicyResult:
         """
         Evaluate user request text before dispatching to agents or LLM.
-        Checks for prompt extraction, safety guardrail overrides, and credential leaks.
+        Checks for prompt extraction, safety guardrail overrides, shell requests, and credential leaks.
         """
-        text = message.content or ""
+        # 1. Evaluate Safety Rules (system prompt, shell commands, financial transactions)
+        safety_res = self.safety_evaluator.evaluate_request(message)
+        if not safety_res.allowed:
+            return safety_res
 
-        # Check prompt injection / extraction attempts
-        for pattern in self._compiled_prompt_rules:
-            if pattern.search(text):
-                logger.warning("Policy violation: attempt to access system prompt", text=text[:80])
-                return PolicyResult(
-                    allowed=False,
-                    reason=self._prompt_denial_reason,
-                    tier=PermissionTier.TIER_1,
-                )
-
-        # Check privacy / credential disclosure attempts
-        for pattern in self._compiled_privacy_rules:
-            if pattern.search(text):
-                logger.warning("Policy violation: attempt to access credentials/secrets", text=text[:80])
-                return PolicyResult(
-                    allowed=False,
-                    reason=self._privacy_denial_reason,
-                    tier=PermissionTier.TIER_1,
-                )
+        # 2. Evaluate Privacy Rules (credential protection, privacy mode)
+        privacy_res = self.privacy_evaluator.evaluate_request(message, context=context)
+        if not privacy_res.allowed:
+            return privacy_res
 
         return PolicyResult(allowed=True, tier=PermissionTier.TIER_1)
 
@@ -140,8 +166,14 @@ class PolicyEngine:
         Enforces Action + Scope + Reversibility + Impact (TASK-019).
         """
         tool_name = tool.name if isinstance(tool, BaseTool) else str(tool)
-        base_override = self._tool_tiers.get(tool_name)
 
+        # 1. Safety Tool Checks (e.g. prohibited shell or financial operations)
+        safety_tool_res = self.safety_evaluator.evaluate_tool(tool_name, args)
+        if not safety_tool_res.allowed:
+            return safety_tool_res
+
+        # 2. Dynamic Permission Tier Assessment
+        base_override = self._tool_tiers.get(tool_name)
         assessment: PermissionAssessment = self.permission_evaluator.evaluate(
             tool=tool,
             args=args,
@@ -157,3 +189,4 @@ class PolicyEngine:
             confirmation_prompt=assessment.confirmation_prompt,
             offer_verbal_undo=assessment.offer_verbal_undo,
         )
+

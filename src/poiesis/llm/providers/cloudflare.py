@@ -10,12 +10,13 @@ from pydantic import BaseModel
 from poiesis.config import settings
 from poiesis.core.context import ExecutionContext
 from poiesis.core.credentials import CredentialStore, get_credential_store
-from poiesis.core.exceptions import LLMError, OperationCancelled
+from poiesis.core.exceptions import LLMError, OperationCancelled, PolicyViolation
 from poiesis.core.message import Message, ToolCall
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse, TokenUsage
 from poiesis.observability.logging import get_logger
+from poiesis.policy.privacy import PrivacyEvaluator
 
 logger = get_logger("llm.cloudflare")
 T = TypeVar("T", bound=BaseModel)
@@ -35,6 +36,7 @@ class CloudflareLLMClient(BaseLLMClient):
         timeout: float = 30.0,
         max_retries: int = 3,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        privacy_evaluator: Optional[PrivacyEvaluator] = None,
     ) -> None:
         self.account_id = account_id or settings.CLOUDFLARE_ACCOUNT_ID
         self._explicit_token = api_token
@@ -43,6 +45,7 @@ class CloudflareLLMClient(BaseLLMClient):
         self.timeout = timeout
         self.max_retries = max_retries
         self.transport = transport
+        self.privacy_evaluator = privacy_evaluator or PrivacyEvaluator()
 
     async def _get_api_token(self) -> str:
         """Resolve Cloudflare API token from parameter, credential store, or settings."""
@@ -69,9 +72,10 @@ class CloudflareLLMClient(BaseLLMClient):
         return f"{self.BASE_URL}/{self.account_id}/ai/run/{self.model}"
 
     def _format_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
-        """Format internal Message models into Cloudflare OpenAI-compatible payload."""
+        """Format internal Message models into Cloudflare OpenAI-compatible payload after scrubbing PII."""
+        scrubbed = self.privacy_evaluator.scrub_messages(messages)
         formatted = []
-        for msg in messages:
+        for msg in scrubbed:
             item: Dict[str, Any] = {"role": msg.role.value, "content": msg.content}
             if msg.tool_calls:
                 item["tool_calls"] = [
@@ -155,8 +159,12 @@ class CloudflareLLMClient(BaseLLMClient):
         context: Optional[ExecutionContext] = None,
     ) -> LLMResponse:
         """Generate one-shot response with optional tool calling."""
-        if context and context.cancellation_token.is_cancelled:
-            raise OperationCancelled()
+        if context:
+            if context.cancellation_token.is_cancelled:
+                raise OperationCancelled()
+            trans_check = self.privacy_evaluator.validate_cloud_transmission(messages, context)
+            if not trans_check.allowed:
+                raise PolicyViolation(trans_check.reason)
 
         payload: Dict[str, Any] = {
             "messages": self._format_messages(messages),
@@ -221,6 +229,11 @@ class CloudflareLLMClient(BaseLLMClient):
         Stream partial token chunks using Server-Sent Events.
         Halts immediately if cancellation token is triggered.
         """
+        if context:
+            trans_check = self.privacy_evaluator.validate_cloud_transmission(messages, context)
+            if not trans_check.allowed:
+                raise PolicyViolation(trans_check.reason)
+
         payload = {
             "messages": self._format_messages(messages),
             "stream": True,
