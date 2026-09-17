@@ -1852,10 +1852,10 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [ ] TASK-036 — Planning and scheduling logic
 
 ### Policy
-- [ ] TASK-018 — Policy engine
-- [ ] TASK-019 — Permission tier system (risk-based)
-- [ ] TASK-019A — Confirmation Manager
-- [ ] TASK-020 — Privacy and safety rules
+- [x] TASK-018 — Policy engine
+- [x] TASK-019 — Permission tier system (risk-based)
+- [x] TASK-019A — Confirmation Manager
+- [x] TASK-020 — Privacy and safety rules
 
 ### Memory
 - [ ] TASK-021 — Memory service
