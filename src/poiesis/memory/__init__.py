@@ -16,6 +16,7 @@ from poiesis.memory.models import Memory, MemoryCategory
 from poiesis.memory.service import MemoryService
 from poiesis.memory.vector.base import BaseVectorStore
 from poiesis.memory.vector.chroma import ChromaVectorStore
+from poiesis.memory.vector.embeddings import EmbeddingProvider, TextChunker
 
 __all__ = [
     "Memory",
@@ -23,6 +24,8 @@ __all__ = [
     "MemoryService",
     "BaseVectorStore",
     "ChromaVectorStore",
+    "EmbeddingProvider",
+    "TextChunker",
     "estimate_tokens",
     "truncate_to_tokens",
     "fit_conversation_turns_to_budget",

@@ -31,3 +31,9 @@ class BaseVectorStore(ABC):
     async def delete(self, id: str) -> None:
         """Delete an embedding by record ID."""
         pass
+
+    @abstractmethod
+    async def count(self, category: Optional[str] = None) -> int:
+        """Return the number of stored embedding records."""
+        pass
+
