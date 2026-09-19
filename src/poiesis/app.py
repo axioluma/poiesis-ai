@@ -115,6 +115,9 @@ class PoiesisApp:
             )
             await self.voice_pipeline.start()
 
+        # 6. Start memory service sync
+        await self.memory.start()
+
         self.is_running = True
         logger.info("✨ Poiesis runtime started successfully.")
 
@@ -122,8 +125,9 @@ class PoiesisApp:
         """
         Graceful shutdown in reverse order:
         1. Stop voice pipeline & audio streams
-        2. Disconnect database
-        3. Clear registries & event bus
+        2. Stop memory sync
+        3. Disconnect database
+        4. Clear registries & event bus
         """
         if not self.is_running:
             return
@@ -135,7 +139,10 @@ class PoiesisApp:
             await self.voice_pipeline.stop()
             self.voice_pipeline = None
 
-        # 2. Disconnect database
+        # 2. Stop memory sync
+        await self.memory.stop()
+
+        # 3. Disconnect database
         await self.db.disconnect()
 
         # 3. Clear event bus

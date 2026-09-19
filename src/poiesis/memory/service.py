@@ -35,9 +35,28 @@ class MemoryService:
         self,
         db: Database,
         vector_store: Optional[BaseVectorStore] = None,
+        sync: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.vector_store = vector_store
+        if sync is not None:
+            self.sync = sync
+        elif vector_store is not None:
+            from poiesis.memory.sync import MemoryIndexSync
+
+            self.sync = MemoryIndexSync(db=self.db, vector_store=self.vector_store)
+        else:
+            self.sync = None
+
+    async def start(self) -> None:
+        """Start background services including memory index sync."""
+        if self.sync:
+            await self.sync.start()
+
+    async def stop(self) -> None:
+        """Stop background services including memory index sync."""
+        if self.sync:
+            await self.sync.stop()
 
     async def store(
         self,
@@ -99,13 +118,13 @@ class MemoryService:
                 )
                 logger.info("Memory stored and indexed successfully", memory_id=memory.id, category=category)
             except Exception as exc:
-                memory.index_status = "failed"
+                memory.index_status = "pending"
                 await self.db.execute(
                     "UPDATE memories SET index_status = ? WHERE id = ?",
-                    ("failed", memory.id),
+                    ("pending", memory.id),
                 )
                 logger.warning(
-                    "ChromaDB indexing failed, saved in SQLite degraded mode",
+                    "ChromaDB indexing failed, saved in SQLite degraded mode (index_status='pending')",
                     memory_id=memory.id,
                     error=str(exc),
                 )
