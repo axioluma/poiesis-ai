@@ -12,6 +12,7 @@ from poiesis.memory.budget import (
     fit_conversation_turns_to_budget,
     truncate_to_tokens,
 )
+from poiesis.memory.conversation import ConversationStore, MemoryExtractor
 from poiesis.memory.models import Memory, MemoryCategory
 from poiesis.memory.service import MemoryService
 from poiesis.memory.sync import MemoryIndexSync
@@ -24,6 +25,8 @@ __all__ = [
     "MemoryCategory",
     "MemoryService",
     "MemoryIndexSync",
+    "ConversationStore",
+    "MemoryExtractor",
     "BaseVectorStore",
     "ChromaVectorStore",
     "EmbeddingProvider",

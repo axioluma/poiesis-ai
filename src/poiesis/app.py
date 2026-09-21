@@ -16,7 +16,7 @@ from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
-from poiesis.memory import ChromaVectorStore, MemoryService
+from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryService
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
@@ -52,6 +52,7 @@ class PoiesisApp:
             db=self.db,
             vector_store=ChromaVectorStore(persist_directory=self.settings.CHROMA_PATH),
         )
+        self.conversation_store = ConversationStore(db=self.db)
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -178,21 +179,35 @@ class PoiesisApp:
 
         tools = self.tool_registry.get_schemas(context.current_agent)
 
-        # 2. Assemble Prompt with Persona and Retrieved Memory Context (< 2,500 tokens budget)
+        # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
         system_prompt = (
             "You are Poiesis, a voice-first personal execution assistant. "
             "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
+        )
+        recent_turns = await self.conversation_store.get_recent_turns(
+            max_tokens=800,
+            session_id=context.session_id,
         )
         memory_ctx = await self.memory.get_relevant_context(user_text)
         assembled_messages = self.memory.assemble_prompt(
             system_prompt=system_prompt,
             tools_schema=tools,
+            recent_turns=recent_turns,
             memory_context=memory_ctx,
             user_message=user_text,
         )
 
+        # Save user turn to SQLite audit store
+        await self.conversation_store.save_turn(msg, session_id=context.session_id)
+
+        tokens: List[str] = []
         async for token in self.llm.stream(assembled_messages, context=context):
+            tokens.append(token)
             yield token
+
+        # Save assistant turn to SQLite audit store
+        asst_msg = Message(role=Role.ASSISTANT, content="".join(tokens))
+        await self.conversation_store.save_turn(asst_msg, session_id=context.session_id)
 
     async def process_text(
         self,
@@ -233,22 +248,37 @@ class PoiesisApp:
 
         tools = self.tool_registry.get_schemas(ctx.current_agent)
 
-        # 2. Assemble Prompt with Persona and Retrieved Memory Context (< 2,500 tokens budget)
+        # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
         system_prompt = (
             "You are Poiesis, a voice-first personal execution assistant. "
             "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
+        )
+        recent_turns = await self.conversation_store.get_recent_turns(
+            max_tokens=800,
+            session_id=ctx.session_id,
         )
         memory_ctx = await self.memory.get_relevant_context(msg.content)
         assembled_messages = self.memory.assemble_prompt(
             system_prompt=system_prompt,
             tools_schema=tools,
+            recent_turns=recent_turns,
             memory_context=memory_ctx,
             user_message=msg.content,
         )
 
+        # Save user turn to SQLite audit store
+        await self.conversation_store.save_turn(msg, session_id=ctx.session_id)
+
         llm_response = await self.llm.generate(assembled_messages, tools=tools, context=ctx)
 
         content = llm_response.content or "Done."
+        asst_msg = Message(
+            role=Role.ASSISTANT,
+            content=content,
+            tool_calls=llm_response.tool_calls,
+        )
+        await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+
         return Response(
             content=content,
             tool_calls=llm_response.tool_calls,

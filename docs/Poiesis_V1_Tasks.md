@@ -1861,7 +1861,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-021 — Memory service
 - [x] TASK-022 — ChromaDB vector store
 - [x] TASK-022A — Memory index sync + recovery
-- [ ] TASK-023 — Conversation storage + extraction (with extraction policy)
+- [x] TASK-023 — Conversation storage + extraction (with extraction policy)
 - [ ] TASK-024 — Context firewall (prefer local, not strip all)
 - [ ] TASK-025 — Memory editing (voice)
 
