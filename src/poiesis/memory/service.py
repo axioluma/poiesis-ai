@@ -245,6 +245,60 @@ class MemoryService:
             except Exception as exc:
                 logger.warning("Failed to delete memory from vector store", error=str(exc))
 
+    async def list_by_category(self, category: Optional[str] = None, limit: int = 50) -> List[Memory]:
+        """List stored memories, optionally filtered by category."""
+        from poiesis.memory.models import MemoryCategory
+
+        if category:
+            cat_clean = category.strip().lower()
+            if cat_clean.endswith("s") and cat_clean[:-1] in [c.value for c in MemoryCategory]:
+                cat_clean = cat_clean[:-1]
+            rows = await self.db.fetch_all(
+                "SELECT * FROM memories WHERE category = ? ORDER BY created_at DESC LIMIT ?",
+                (cat_clean, limit),
+            )
+        else:
+            rows = await self.db.fetch_all(
+                "SELECT * FROM memories ORDER BY category ASC, created_at DESC LIMIT ?",
+                (limit,),
+            )
+        return [Memory.from_sqlite_row(row) for row in rows]
+
+    async def delete_by_description(self, description: str, similarity_threshold: float = 0.3) -> Optional[Memory]:
+        """
+        Find and delete a memory based on natural language description.
+        Removes the record from both SQLite and ChromaDB.
+        Returns the deleted Memory if found, else None.
+        """
+        candidates = await self.search(description, limit=3)
+        if not candidates:
+            return None
+
+        target = candidates[0]
+        await self.delete(target.id)
+        logger.info("Deleted memory by description", memory_id=target.id, query=description)
+        return target
+
+    async def update_by_description(
+        self,
+        description: str,
+        new_content: str,
+        similarity_threshold: float = 0.3,
+    ) -> Optional[Memory]:
+        """
+        Find and update a memory based on natural language description.
+        Updates the record in both SQLite and ChromaDB.
+        Returns the updated Memory if found, else None.
+        """
+        candidates = await self.search(description, limit=3)
+        if not candidates:
+            return None
+
+        target = candidates[0]
+        updated = await self.update(target.id, new_content)
+        logger.info("Updated memory by description", memory_id=target.id, new_content=new_content)
+        return updated
+
     async def get_relevant_context(
         self,
         message: str,

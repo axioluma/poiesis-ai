@@ -14,6 +14,7 @@ from poiesis.memory.budget import (
 )
 from poiesis.memory.context_firewall import ContextFirewallClient
 from poiesis.memory.conversation import ConversationStore, MemoryExtractor
+from poiesis.memory.editing import MemoryCommandHandler
 from poiesis.memory.models import Memory, MemoryCategory
 from poiesis.memory.service import MemoryService
 from poiesis.memory.sync import MemoryIndexSync
@@ -25,6 +26,7 @@ __all__ = [
     "Memory",
     "MemoryCategory",
     "MemoryService",
+    "MemoryCommandHandler",
     "MemoryIndexSync",
     "ConversationStore",
     "MemoryExtractor",

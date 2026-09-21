@@ -1863,7 +1863,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-022A — Memory index sync + recovery
 - [x] TASK-023 — Conversation storage + extraction (with extraction policy)
 - [x] TASK-024 — Context firewall (prefer local, not strip all)
-- [ ] TASK-025 — Memory editing (voice)
+- [x] TASK-025 — Memory editing (voice)
 
 ### Privacy/LLM
 - [ ] TASK-008 — LLM interface

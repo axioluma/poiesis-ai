@@ -16,7 +16,7 @@ from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
-from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryService
+from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryCommandHandler, MemoryService
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
@@ -53,6 +53,7 @@ class PoiesisApp:
             vector_store=ChromaVectorStore(persist_directory=self.settings.CHROMA_PATH),
         )
         self.conversation_store = ConversationStore(db=self.db)
+        self.memory_handler = MemoryCommandHandler(memory_service=self.memory)
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -177,6 +178,16 @@ class PoiesisApp:
             yield policy_res.reason or "I cannot fulfill this request due to system policy."
             return
 
+        # 1.5 Handle direct memory commands without delegation (TASK-025)
+        if self.memory_handler.is_memory_command(user_text):
+            response_text = await self.memory_handler.handle_command(user_text)
+            if response_text:
+                await self.conversation_store.save_turn(msg, session_id=context.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=response_text)
+                await self.conversation_store.save_turn(asst_msg, session_id=context.session_id)
+                yield response_text
+                return
+
         tools = self.tool_registry.get_schemas(context.current_agent)
 
         # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
@@ -242,6 +253,18 @@ class PoiesisApp:
                 content=policy_res.reason or "I cannot fulfill this request due to system policy.",
                 agent_name="policy",
             )
+
+        # 1.5 Handle direct memory commands without delegation (TASK-025)
+        if self.memory_handler.is_memory_command(msg.content):
+            response_text = await self.memory_handler.handle_command(msg.content)
+            if response_text:
+                await self.conversation_store.save_turn(msg, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=response_text)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+                return Response(
+                    content=response_text,
+                    agent_name="manager",
+                )
 
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
