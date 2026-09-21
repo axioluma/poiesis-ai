@@ -12,6 +12,7 @@ from poiesis.memory.budget import (
     fit_conversation_turns_to_budget,
     truncate_to_tokens,
 )
+from poiesis.memory.context_firewall import ContextFirewallClient
 from poiesis.memory.conversation import ConversationStore, MemoryExtractor
 from poiesis.memory.models import Memory, MemoryCategory
 from poiesis.memory.service import MemoryService
@@ -27,6 +28,7 @@ __all__ = [
     "MemoryIndexSync",
     "ConversationStore",
     "MemoryExtractor",
+    "ContextFirewallClient",
     "BaseVectorStore",
     "ChromaVectorStore",
     "EmbeddingProvider",

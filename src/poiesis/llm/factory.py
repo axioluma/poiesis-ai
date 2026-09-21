@@ -49,6 +49,24 @@ class LLMFactory:
 
         return self._clients[provider_key]
 
+    def get_firewall_client(
+        self,
+        cloud_client: Optional[BaseLLMClient] = None,
+        local_client: Optional[BaseLLMClient] = None,
+    ) -> BaseLLMClient:
+        """
+        Resolve and return a ContextFirewallClient middleware wrapper around cloud and local clients.
+        """
+        from poiesis.memory.context_firewall import ContextFirewallClient
+
+        c_client = cloud_client or self.get_client(LLMProvider.CLOUDFLARE)
+        l_client = local_client or self.get_client(LLMProvider.LOCAL)
+        return ContextFirewallClient(
+            cloud_client=c_client,
+            local_client=l_client,
+            default_provider=settings.LLM_PROVIDER,
+        )
+
     def clear(self) -> None:
         """Clear cached client instances (primarily for testing)."""
         self._clients.clear()
@@ -58,7 +76,7 @@ class LLMFactory:
 _factory = LLMFactory()
 
 
-def get_llm_client(provider: Optional[LLMProvider] = None) -> BaseLLMClient:
+def get_llm_client(provider: Optional[LLMProvider] = None, wrap_firewall: bool = False) -> BaseLLMClient:
     """
     Convenience function to retrieve the configured LLM client.
     
@@ -66,4 +84,11 @@ def get_llm_client(provider: Optional[LLMProvider] = None) -> BaseLLMClient:
         llm = get_llm_client()
         response = await llm.generate([Message(role=Role.USER, content="Hello")])
     """
+    if wrap_firewall:
+        return _factory.get_firewall_client()
     return _factory.get_client(provider=provider)
+
+
+def get_firewall_llm_client() -> BaseLLMClient:
+    """Convenience function to retrieve the ContextFirewallClient middleware."""
+    return _factory.get_firewall_client()

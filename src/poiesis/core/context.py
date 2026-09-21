@@ -4,7 +4,7 @@ Execution context and cancellation primitive for managing request lifecycle and 
 import asyncio
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Callable, List
+from typing import Any, Callable, Dict, List
 from uuid import uuid4
 from pydantic import BaseModel, Field
 from poiesis.config import PrivacyMode
@@ -70,6 +70,7 @@ class ExecutionContext(BaseModel):
     permission_state: PermissionState = PermissionState.GRANTED
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     cancellation_token: CancellationToken = Field(default_factory=CancellationToken)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
 
     model_config = {
         "arbitrary_types_allowed": True  # Allows CancellationToken object inside Pydantic
