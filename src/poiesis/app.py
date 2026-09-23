@@ -22,6 +22,7 @@ from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryCommandHa
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
+from poiesis.tools.system import register_system_tools
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.pipeline import VoicePipeline
 from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
@@ -47,6 +48,7 @@ class PoiesisApp:
         self.credential_store: CredentialStore = get_credential_store()
         self.event_bus = EventBus()
         self.tool_registry = ToolRegistry()
+        register_system_tools(self.tool_registry)
         self.agent_registry = AgentRegistry()
         self.policy = PolicyEngine()
         self.confirmation_manager = ConfirmationManager(event_bus=self.event_bus)

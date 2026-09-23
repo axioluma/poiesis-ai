@@ -60,6 +60,12 @@ tool_permission_tiers:
   get_weather: 1
   get_status: 1
   search_notes: 1
+  get_volume: 1
+  get_brightness: 1
+  get_system_info: 1
+  get_battery_status: 1
+  get_wifi_status: 1
+  get_bluetooth_status: 1
 
   # Tier 2 — Reversible Writes / Medium Impact
   create_task: 2
@@ -68,6 +74,14 @@ tool_permission_tiers:
   create_event: 2
   update_event: 2
   set_volume: 2
+  adjust_volume: 2
+  mute: 2
+  unmute: 2
+  set_brightness: 2
+  adjust_brightness: 2
+  take_screenshot: 2
+  open_application: 2
+  open_app: 2
   create_routine: 2
   open_workspace: 2
 
@@ -76,6 +90,8 @@ tool_permission_tiers:
   delete_event: 3
   send_email: 3
   execute_shell_command: 3
+  close_application: 3
+  close_app: 3
 
   # Tier 4 — Destructive / Very High Impact
   bulk_delete_tasks: 4

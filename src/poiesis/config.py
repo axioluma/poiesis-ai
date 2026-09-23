@@ -4,7 +4,7 @@ Uses pydantic-settings to validate and manage environment configuration.
 """
 from enum import Enum
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
     
@@ -114,13 +114,38 @@ class Settings(BaseSettings):
             default="kooki",
             description="Active skin identifier for Organizer capability",
         )
-    
+
+    # System Tools & Computer Control (TASK-029)
+    APPROVED_APPLICATIONS: List[str] = Field(
+        default_factory=lambda: [
+            "spotify",
+            "terminal",
+            "gnome-terminal",
+            "browser",
+            "firefox",
+            "chrome",
+            "google-chrome",
+            "code",
+            "vscode",
+            "calculator",
+            "gnome-calculator",
+            "gedit",
+            "text-editor",
+        ],
+        description="Approved applications whitelist for system control tools",
+    )
+    SCREENSHOTS_PATH: Path = Field(
+        default=Path("./data/screenshots"),
+        description="Directory for saved screenshots",
+    )
+
     def ensure_directories(self) -> None:
-            """Ensure parent directories for local databases and storage exist."""
-            self.SQLITE_PATH.parent.mkdir(parents=True, exist_ok=True)
-            self.CHROMA_PATH.mkdir(parents=True, exist_ok=True)
-    
-    
-    # Singleton instance accessible everywhere: from poiesis.config import settings
+        """Ensure parent directories for local databases and storage exist."""
+        self.SQLITE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        self.CHROMA_PATH.mkdir(parents=True, exist_ok=True)
+        self.SCREENSHOTS_PATH.mkdir(parents=True, exist_ok=True)
+
+
+# Singleton instance accessible everywhere: from poiesis.config import settings
 settings = Settings()
 settings.ensure_directories()

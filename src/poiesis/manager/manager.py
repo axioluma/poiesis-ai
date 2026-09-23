@@ -143,12 +143,25 @@ class ManagerAgent(BaseAgent):
 
         if tool_name in {"set_volume", "adjust_volume"}:
             level = arguments.get("level")
+            if level is None and result.data and "level" in result.data:
+                level = result.data["level"]
             return f"Volume set to {level}%." if level is not None else "Volume updated."
         elif tool_name == "take_screenshot":
             return "Screenshot captured successfully."
         elif tool_name in {"set_brightness", "adjust_brightness"}:
             level = arguments.get("level")
+            if level is None and result.data and "level" in result.data:
+                level = result.data["level"]
             return f"Brightness set to {level}%." if level is not None else "Brightness updated."
+        elif tool_name in {"open_application", "open_app"}:
+            app = arguments.get("name", "application")
+            return f"Opened {app}."
+        elif tool_name in {"close_application", "close_app"}:
+            app = arguments.get("name", "application")
+            return f"Closed {app}."
+
+        if result.data and "message" in result.data:
+            return str(result.data["message"])
 
         return f"Executed {tool_name} successfully."
 
