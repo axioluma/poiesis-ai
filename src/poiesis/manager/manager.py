@@ -3,6 +3,7 @@ Manager Agent (skinned as Kairo) - Top-level executive orchestrator of Poiesis.
 Coordinates context retrieval, prompt assembly, direct reasoning, system tool execution,
 and specialist delegation (TASK-026).
 """
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from poiesis.core.agent import BaseAgent
@@ -21,6 +22,12 @@ logger = get_logger("manager.agent")
 
 DEFAULT_PROMPT_PATH = Path(__file__).parent / "prompts" / "manager.txt"
 
+RE_SWITCH_TO_ORGANIZER = re.compile(
+    r"\b(?:switch|talk|connect|speak)\s+(?:to|with)\s+(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organizer|kooki)\b|"
+    r"\b(?:i\s+want\s+to\s+talk\s+to\s+(?:my\s+)?(?:the\s+)?(organizer|kooki))\b",
+    re.IGNORECASE,
+)
+
 DELEGATE_ORGANIZER_TOOL = ToolSchema(
     name="delegate_to_organizer",
     description="Delegate task management, routines, calendar events, reminders, schedules, or productivity operations to the Organizer specialist.",
@@ -33,6 +40,22 @@ DELEGATE_ORGANIZER_TOOL = ToolSchema(
             }
         },
         "required": ["instruction"],
+    },
+)
+
+SWITCH_SPECIALIST_TOOL = ToolSchema(
+    name="switch_to_specialist",
+    description="Explicitly switch to a specialist agent mode (e.g. 'organizer' / Kooki) when the user asks to talk directly to them.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "specialist": {
+                "type": "string",
+                "description": "The specialist agent to switch to (e.g. 'organizer').",
+                "enum": ["organizer"],
+            }
+        },
+        "required": ["specialist"],
     },
 )
 
@@ -116,6 +139,41 @@ class ManagerAgent(BaseAgent):
 
         return f"Executed {tool_name} successfully."
 
+    async def is_specialist_exit(self, message: Message, context: Optional[ExecutionContext] = None) -> bool:
+        """
+        Check if the incoming message signals an exit from specialist mode.
+        Uses the LLM to classify exit intent (TASK-027), with a deterministic fast-path for common phrases.
+        """
+        cleaned = message.content.strip().lower().rstrip(".,!?")
+        fast_exits = {"thanks", "thank you", "back to manager", "go back", "that's all", "exit", "done", "bye"}
+        if cleaned in fast_exits:
+            return True
+
+        if not self.llm:
+            return False
+
+        prompt = [
+            Message(
+                role=Role.SYSTEM,
+                content=(
+                    "You are an intent classifier for a voice assistant. "
+                    "The user is currently in a dedicated conversation with a specialist agent (Organizer). "
+                    "Determine if the user's message indicates they want to finish the specialist session and return to the main manager. "
+                    "Examples of exiting: 'thanks', 'thank you', 'back to manager', 'go back', 'that is all', 'all done', 'return to kairo'. "
+                    "Examples of continuing: 'add a task', 'what else is on my schedule', 'create a meeting tomorrow', 'no, change time to 4pm'. "
+                    "Respond with ONLY 'YES' if the user is exiting, or 'NO' if the user is continuing."
+                ),
+            ),
+            Message(role=Role.USER, content=message.content),
+        ]
+        try:
+            res = await self.llm.generate(prompt, context=context)
+            text = (res.content or "").strip().upper()
+            return "YES" in text
+        except Exception as exc:
+            logger.warning("LLM exit detection failed, falling back to continuing mode", error=str(exc))
+            return False
+
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
         """
         Execute an incoming user message through Kairo's reasoning and orchestration loop:
@@ -140,11 +198,47 @@ class ManagerAgent(BaseAgent):
 
         # 2. Check specialist mode (if currently locked into Organizer specialist mode)
         if self.current_mode == "organizer":
+            is_exit = await self.is_specialist_exit(message, context=ctx)
+            if is_exit:
+                self.current_mode = "manager"
+                ctx.current_agent = "manager"
+                ctx.current_skin = "kairo"
+                reply = "Switched back to Manager. How can I help?"
+                if self.conversation_store:
+                    await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                    asst_msg = Message(role=Role.ASSISTANT, content=reply)
+                    await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+                return Response(content=reply, agent_name=self.agent_type)
+
+            # Route directly to Organizer while in specialist mode
             organizer = self.get_organizer()
             if organizer:
-                return await organizer.run(message, context=ctx)
+                ctx.current_agent = "organizer"
+                ctx.current_skin = "kooki"
+                organizer_resp = await organizer.run(message, context=ctx)
+                if self.conversation_store:
+                    await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                    asst_msg = Message(role=Role.ASSISTANT, content=organizer_resp.content)
+                    await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+                return Response(
+                    content=organizer_resp.content,
+                    agent_name=organizer.name,
+                    tool_calls=organizer_resp.tool_calls,
+                )
 
-        # 3. Retrieve memory context and recent conversation turns
+        # 3. Check for explicit switch to specialist command (TASK-027)
+        if RE_SWITCH_TO_ORGANIZER.search(user_text):
+            self.current_mode = "organizer"
+            ctx.current_agent = "organizer"
+            ctx.current_skin = "kooki"
+            reply = "Switched to Organizer (Kooki). How can I help with your tasks or schedule?"
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=reply)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+            return Response(content=reply, agent_name="kooki")
+
+        # 4. Retrieve memory context and recent conversation turns
         memory_ctx = ""
         if self.memory_service:
             memory_ctx = await self.memory_service.get_relevant_context(user_text)
@@ -156,7 +250,7 @@ class ManagerAgent(BaseAgent):
                 session_id=ctx.session_id,
             )
 
-        # 4. Assemble prompt
+        # 5. Assemble prompt
         if self.memory_service:
             assembled_messages = self.memory_service.assemble_prompt(
                 system_prompt=self.system_prompt,
@@ -171,13 +265,14 @@ class ManagerAgent(BaseAgent):
                 Message(role=Role.USER, content=user_text),
             ]
 
-        # 5. Gather available tools for the Manager
+        # 6. Gather available tools for the Manager
         tools: List[ToolSchema] = []
         if self.tool_registry:
             tools.extend(self.tool_registry.get_schemas("manager"))
 
-        # Add delegation tool schema
+        # Add delegation and specialist mode tools
         tools.append(DELEGATE_ORGANIZER_TOOL)
+        tools.append(SWITCH_SPECIALIST_TOOL)
 
         # 6. LLM Decision & Generation
         llm_response = await self.llm.generate(
@@ -216,7 +311,27 @@ class ManagerAgent(BaseAgent):
                         fallback_msg = f"Task acknowledged: {instruction}."
                         return Response(content=fallback_msg, agent_name=self.agent_type, tool_calls=[tc])
 
-                # 7b. System-level tool execution
+                # 7b. Explicit switch to specialist mode
+                if tc.name == "switch_to_specialist":
+                    specialist = tc.arguments.get("specialist", "organizer")
+                    self.current_mode = specialist
+                    skin = "kooki" if specialist == "organizer" else specialist
+                    ctx.current_agent = specialist
+                    ctx.current_skin = skin
+                    reply = f"Switched to {specialist.capitalize()} ({skin.capitalize()}). How can I help with your tasks or schedule?"
+                    if self.conversation_store:
+                        await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                        await self.conversation_store.save_turn(
+                            Message(role=Role.ASSISTANT, content=reply),
+                            session_id=ctx.session_id,
+                        )
+                    return Response(
+                        content=reply,
+                        agent_name=skin,
+                        tool_calls=[tc],
+                    )
+
+                # 7c. System-level tool execution
                 if self.tool_registry and tc.name in self.tool_registry._tools:
                     logger.info("Manager executing system tool", tool_name=tc.name, arguments=tc.arguments)
                     tool = self.tool_registry.get(tc.name)

@@ -264,3 +264,130 @@ async def test_manager_loads_system_prompt_from_file(tmp_path: Path):
     finally:
         await db.disconnect()
 
+
+@pytest.mark.asyncio
+async def test_specialist_mode_switch_and_direct_conversation(tmp_path: Path):
+    """
+    Acceptance Criteria (TASK-027):
+    - "Switch to Organizer" -> subsequent messages handled by Organizer directly
+    - While in Organizer mode, the Organizer's skin name (Kooki) is reflected
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        mock_llm = MockLLMClient()
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        ctx = ExecutionContext(session_id="specialist_sess_1")
+
+        # 1. Switch to Organizer
+        res1 = await manager.run(Message(role=Role.USER, content="Switch to Organizer"), context=ctx)
+        assert manager.current_mode == "organizer"
+        assert res1.agent_name == "kooki"
+        assert "Switched to Organizer" in res1.content
+        assert ctx.current_agent == "organizer"
+        assert ctx.current_skin == "kooki"
+
+        # 2. Subsequent message is handled directly by Organizer
+        res2 = await manager.run(Message(role=Role.USER, content="Create a task to review contracts"), context=ctx)
+        assert res2.agent_name == "kooki"
+        assert "review contracts" in res2.content.lower()
+        assert ctx.current_agent == "organizer"
+        assert ctx.current_skin == "kooki"
+
+        # 3. Third message still in Organizer mode
+        res3 = await manager.run(Message(role=Role.USER, content="Create a task to call Alex"), context=ctx)
+        assert res3.agent_name == "kooki"
+        assert "call alex" in res3.content.lower()
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_specialist_mode_exit_via_thanks_and_back_to_manager(tmp_path: Path):
+    """
+    Acceptance Criteria (TASK-027):
+    - "Thanks" -> returns to Manager
+    - Subsequent messages handled by Manager directly
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(content="2 + 2 is 4."))
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        ctx = ExecutionContext(session_id="specialist_sess_2")
+
+        # Pre-set into organizer specialist mode
+        manager.current_mode = "organizer"
+        ctx.current_agent = "organizer"
+        ctx.current_skin = "kooki"
+
+        # User says "Thanks"
+        res_exit = await manager.run(Message(role=Role.USER, content="Thanks"), context=ctx)
+
+        # Mode switches back to Manager
+        assert manager.current_mode == "manager"
+        assert res_exit.agent_name == "manager"
+        assert "Switched back to Manager" in res_exit.content
+        assert ctx.current_agent == "manager"
+        assert ctx.current_skin == "kairo"
+
+        # Subsequent message goes directly to Manager
+        res_direct = await manager.run(Message(role=Role.USER, content="What's 2+2?"), context=ctx)
+        assert res_direct.agent_name == "manager"
+        assert res_direct.content == "2 + 2 is 4."
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_specialist_mode_exit_detection_via_llm(tmp_path: Path):
+    """
+    Verify exit detection using LLM classification for non-exact phrases.
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        # 1. LLM classifies as exit: YES
+        mock_llm_yes = MockLLMClient(fixed_response=LLMResponse(content="YES"))
+        manager = ManagerAgent(
+            llm=mock_llm_yes,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+        manager.current_mode = "organizer"
+
+        is_exit = await manager.is_specialist_exit(Message(role=Role.USER, content="I'm all set for now, wrap up."))
+        assert is_exit is True
+
+        # 2. LLM classifies as continuing: NO
+        mock_llm_no = MockLLMClient(fixed_response=LLMResponse(content="NO"))
+        manager.llm = mock_llm_no
+
+        is_exit_no = await manager.is_specialist_exit(Message(role=Role.USER, content="Also schedule a meeting for Friday."))
+        assert is_exit_no is False
+    finally:
+        await db.disconnect()
+
+
