@@ -5,6 +5,7 @@ Coordinates initialization, dependency wiring, and graceful shutdown in a determ
 import asyncio
 from pathlib import Path
 from typing import AsyncIterator, Optional, Union
+from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.config import Settings, settings
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
@@ -16,6 +17,7 @@ from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.factory import get_llm_client
+from poiesis.manager.manager import ManagerAgent
 from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryCommandHandler, MemoryService
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
@@ -59,6 +61,36 @@ class PoiesisApp:
         self.llm: Optional[BaseLLMClient] = None
         self.tts: Optional[BaseTTSProvider] = None
         self.voice_pipeline: Optional[VoicePipeline] = None
+        self._manager: Optional[ManagerAgent] = None
+        self._organizer: Optional[OrganizerAgent] = None
+
+    @property
+    def manager(self) -> ManagerAgent:
+        """Resolve or initialize the ManagerAgent singleton."""
+        if self._manager is None:
+            self._organizer = OrganizerAgent(
+                llm=self.llm,
+                tool_registry=self.tool_registry,
+                memory_service=self.memory,
+            )
+            self._manager = ManagerAgent(
+                llm=self.llm,
+                memory_service=self.memory,
+                conversation_store=self.conversation_store,
+                agent_registry=self.agent_registry,
+                tool_registry=self.tool_registry,
+                memory_handler=self.memory_handler,
+                organizer=self._organizer,
+            )
+            if not self.agent_registry.has("organizer"):
+                self.agent_registry.register(self._organizer)
+            if not self.agent_registry.has("manager"):
+                self.agent_registry.register(self._manager)
+        if self.llm is not None:
+            self._manager.llm = self.llm
+            if self._organizer is not None:
+                self._organizer.llm = self.llm
+        return self._manager
 
     async def start(self, enable_voice: bool = True, enable_barge_in: Optional[bool] = None) -> None:
         """
@@ -147,8 +179,12 @@ class PoiesisApp:
         # 3. Disconnect database
         await self.db.disconnect()
 
-        # 3. Clear event bus
+        # 3. Clear event bus and registries
         self.event_bus.clear()
+        self.agent_registry.clear()
+        self.tool_registry.clear()
+        self._manager = None
+        self._organizer = None
 
         self.is_running = False
         logger.info("✨ Poiesis runtime stopped cleanly.")
@@ -254,56 +290,8 @@ class PoiesisApp:
                 agent_name="policy",
             )
 
-        # 1.5 Handle direct memory commands without delegation (TASK-025)
-        if self.memory_handler.is_memory_command(msg.content):
-            response_text = await self.memory_handler.handle_command(msg.content)
-            if response_text:
-                await self.conversation_store.save_turn(msg, session_id=ctx.session_id)
-                asst_msg = Message(role=Role.ASSISTANT, content=response_text)
-                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
-                return Response(
-                    content=response_text,
-                    agent_name="manager",
-                )
-
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
-        tools = self.tool_registry.get_schemas(ctx.current_agent)
-
-        # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
-        system_prompt = (
-            "You are Poiesis, a voice-first personal execution assistant. "
-            "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
-        )
-        recent_turns = await self.conversation_store.get_recent_turns(
-            max_tokens=800,
-            session_id=ctx.session_id,
-        )
-        memory_ctx = await self.memory.get_relevant_context(msg.content)
-        assembled_messages = self.memory.assemble_prompt(
-            system_prompt=system_prompt,
-            tools_schema=tools,
-            recent_turns=recent_turns,
-            memory_context=memory_ctx,
-            user_message=msg.content,
-        )
-
-        # Save user turn to SQLite audit store
-        await self.conversation_store.save_turn(msg, session_id=ctx.session_id)
-
-        llm_response = await self.llm.generate(assembled_messages, tools=tools, context=ctx)
-
-        content = llm_response.content or "Done."
-        asst_msg = Message(
-            role=Role.ASSISTANT,
-            content=content,
-            tool_calls=llm_response.tool_calls,
-        )
-        await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
-
-        return Response(
-            content=content,
-            tool_calls=llm_response.tool_calls,
-            agent_name="assistant",
-        )
+        # 2. Process via ManagerAgent (Kairo)
+        return await self.manager.run(msg, context=ctx)

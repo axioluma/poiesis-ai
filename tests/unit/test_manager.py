@@ -1,0 +1,266 @@
+"""
+Unit tests for TASK-026: Manager agent core (Kairo).
+Verifies:
+1. Direct response handling without delegation ("What's 2+2?")
+2. Silent delegation to Organizer specialist ("Create a task to review the report")
+3. Memory command handling via MemoryService ("What do you remember about my work?")
+4. System-level tool execution directly ("Lower the volume")
+5. Manager prompt loading from manager.txt
+6. Conversation store turn auditing
+"""
+from pathlib import Path
+from typing import Any, AsyncIterator, Dict, List, Optional
+import pytest
+
+from poiesis.agents.organizer.agent import OrganizerAgent
+from poiesis.core.agent import BaseAgent
+from poiesis.core.agent_registry import AgentRegistry
+from poiesis.core.context import ExecutionContext
+from poiesis.core.message import Message, Response, Role, ToolCall
+from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
+from poiesis.core.tool_registry import ToolRegistry, ToolSchema
+from poiesis.database.connection import Database
+from poiesis.database.migrations import run_migrations
+from poiesis.llm.client import BaseLLMClient
+from poiesis.llm.models import LLMResponse
+from poiesis.manager.manager import ManagerAgent
+from poiesis.memory.conversation.store import ConversationStore
+from poiesis.memory.service import MemoryService
+from poiesis.memory.vector.chroma import ChromaVectorStore
+
+
+class MockLLMClient(BaseLLMClient):
+    """Configurable mock LLM client for testing Manager decision routing."""
+
+    def __init__(self, fixed_response: Optional[LLMResponse] = None) -> None:
+        self.fixed_response = fixed_response
+        self.received_messages: List[Message] = []
+        self.received_tools: Optional[List[ToolSchema]] = None
+
+    async def generate(
+        self,
+        messages: List[Message],
+        tools: Optional[List[ToolSchema]] = None,
+        context: Optional[ExecutionContext] = None,
+    ) -> LLMResponse:
+        self.received_messages = messages
+        self.received_tools = tools
+        if self.fixed_response:
+            return self.fixed_response
+        return LLMResponse(content="Default mock direct response")
+
+    async def stream(self, messages: List[Message], context: Optional[ExecutionContext] = None) -> AsyncIterator[str]:
+        yield "mock "
+        yield "stream"
+
+    async def generate_structured(self, messages: List[Message], schema: Any, context: Optional[ExecutionContext] = None):
+        return schema()
+
+
+class MockVolumeTool(BaseTool):
+    name = "set_volume"
+    description = "Set system audio volume"
+    agent_type = "manager"
+    permission_tier = PermissionTier.MEDIUM
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        level = kwargs.get("level", 50)
+        return ToolResult(status="success", data={"level": level})
+
+
+async def setup_manager_env(tmp_path: Path):
+    """Setup test database, vector store, registries, and memory services."""
+    db_file = tmp_path / "manager_test.db"
+    run_migrations(db_file)
+    db = Database(db_file)
+    await db.connect()
+
+    chroma_dir = tmp_path / "manager_chroma"
+    vector_store = ChromaVectorStore(persist_directory=chroma_dir)
+    memory_service = MemoryService(db=db, vector_store=vector_store)
+    conversation_store = ConversationStore(db=db)
+
+    agent_registry = AgentRegistry()
+    tool_registry = ToolRegistry()
+
+    # Register MockVolumeTool
+    tool_registry.register(MockVolumeTool())
+
+    return db, memory_service, conversation_store, agent_registry, tool_registry
+
+
+@pytest.mark.asyncio
+async def test_manager_direct_response_without_delegation(tmp_path: Path):
+    """
+    Acceptance Criterion:
+    - "What's 2+2?" -> answered directly by Manager (no delegation)
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(content="2 + 2 is 4."))
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        ctx = ExecutionContext(session_id="test_session_1")
+        msg = Message(role=Role.USER, content="What's 2+2?")
+        resp = await manager.run(msg, context=ctx)
+
+        assert resp.agent_name == "manager"
+        assert resp.content == "2 + 2 is 4."
+        # Verify no tool calls occurred
+        assert not resp.tool_calls
+
+        # Verify turns saved to conversation store
+        turns = await conversation_store.get_recent_turns(session_id="test_session_1")
+        assert len(turns) == 2
+        assert turns[0].content == "What's 2+2?"
+        assert turns[1].content == "2 + 2 is 4."
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_delegates_to_organizer_silently(tmp_path: Path):
+    """
+    Acceptance Criterion:
+    - "Create a task to review the report" -> delegated to Organizer silently
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        # Register Organizer agent
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        # Mock LLM decision: LLM emits tool call to delegate_to_organizer
+        delegation_call = ToolCall(
+            id="call_del_1",
+            name="delegate_to_organizer",
+            arguments={"instruction": "review the report"},
+        )
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(tool_calls=[delegation_call]))
+
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        ctx = ExecutionContext(session_id="test_session_2")
+        msg = Message(role=Role.USER, content="Create a task to review the report")
+        resp = await manager.run(msg, context=ctx)
+
+        # Silent delegation: Response returned seamlessly under Kairo's persona
+        assert resp.agent_name == "manager"
+        assert "review the report" in resp.content.lower()
+        assert resp.tool_calls is not None
+        assert any(tc.name == "delegate_to_organizer" for tc in resp.tool_calls)
+
+        # Verify conversation turns saved with delegated result
+        turns = await conversation_store.get_recent_turns(session_id="test_session_2")
+        assert len(turns) == 2
+        assert turns[0].content == "Create a task to review the report"
+        assert "review the report" in turns[1].content.lower()
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_handles_memory_query_via_memory_service(tmp_path: Path):
+    """
+    Acceptance Criterion:
+    - "What do you remember about my work?" -> Manager handles via MemoryService directly
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        # Store user work memory
+        await memory_service.store("User works as Lead Systems Architect at Axiom Labs.", category="fact")
+
+        mock_llm = MockLLMClient()
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        msg = Message(role=Role.USER, content="What do you remember about my work?")
+        resp = await manager.run(msg)
+
+        assert resp.agent_name == "manager"
+        assert "Axiom Labs" in resp.content
+        assert "Lead Systems Architect" in resp.content
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_calls_system_tool_directly(tmp_path: Path):
+    """
+    Acceptance Criterion:
+    - "Lower the volume" -> Manager calls system tool directly
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        # Mock LLM calls the system tool set_volume directly
+        volume_call = ToolCall(
+            id="call_vol_1",
+            name="set_volume",
+            arguments={"level": 30},
+        )
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(tool_calls=[volume_call]))
+
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        msg = Message(role=Role.USER, content="Lower the volume to 30%")
+        resp = await manager.run(msg)
+
+        assert resp.agent_name == "manager"
+        assert "Volume set to 30%." in resp.content
+        assert resp.tool_calls is not None
+        assert resp.tool_calls[0].name == "set_volume"
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_loads_system_prompt_from_file(tmp_path: Path):
+    """
+    Acceptance Criterion:
+    - Manager loads system prompt from src/poiesis/manager/prompts/manager.txt
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(content="Hello."))
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        assert "You are Kairo, the voice-first Manager Agent of Poiesis." in manager.system_prompt
+        assert "delegate_to_organizer" in manager.system_prompt
+
+        await manager.run(Message(role=Role.USER, content="Hi"))
+        # Verify the system prompt was sent to the LLM
+        assert len(mock_llm.received_messages) > 0
+        assert mock_llm.received_messages[0].role == Role.SYSTEM
+        assert "Kairo" in mock_llm.received_messages[0].content
+    finally:
+        await db.disconnect()
+
