@@ -83,14 +83,17 @@ class ManagerAgent(BaseAgent):
         system_prompt: Optional[str] = None,
         prompt_path: Optional[Path] = None,
         organizer: Optional[BaseAgent] = None,
+        router: Optional[Any] = None,
     ) -> None:
-        self.llm = llm
+        self._llm = llm
         self.memory_service = memory_service
         self.conversation_store = conversation_store
         self.agent_registry = agent_registry
         self.tool_registry = tool_registry
         self.memory_handler = memory_handler or (MemoryCommandHandler(memory_service) if memory_service else None)
         self._explicit_organizer = organizer
+        from poiesis.manager.router import ManagerRouter
+        self.router = router or ManagerRouter(llm=self._llm)
 
         # Specialist mode state (TASK-027 foundation)
         self.current_mode: str = "manager"
@@ -98,6 +101,16 @@ class ManagerAgent(BaseAgent):
         # Load system prompt
         self.prompt_path = prompt_path or DEFAULT_PROMPT_PATH
         self.system_prompt = system_prompt or self._load_prompt(self.prompt_path)
+
+    @property
+    def llm(self) -> BaseLLMClient:
+        return self._llm
+
+    @llm.setter
+    def llm(self, new_llm: BaseLLMClient) -> None:
+        self._llm = new_llm
+        if hasattr(self, "router") and self.router is not None:
+            self.router.llm = new_llm
 
     def _load_prompt(self, path: Path) -> str:
         """Load system prompt from file if present, else return default persona prompt."""
