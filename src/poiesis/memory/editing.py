@@ -17,9 +17,10 @@ logger = get_logger("memory.editing")
 # --- Intent Matching Patterns ---
 RE_LIST_MEMORIES = re.compile(
     r"(?i)^(?:what\s+do\s+you\s+(?:remember|know)\s+about\s+(?:me|my\s+(\w+))|"
+    r"(?:(?:tell\s+me|what\s+do\s+you\s+(?:know|remember))\s+)?about\s+my\s*self|"
     r"list\s+(?:my\s+)?(?:all\s+)?(\w+\s+)?memories|"
     r"show\s+(?:my\s+)?(?:all\s+)?(\w+\s+)?memories|"
-    r"what\s+are\s+my\s+(\w+))\??$"
+    r"what\s+(?:are|is)\s+(?:my\s+)?(\w+))\??$"
 )
 
 RE_FORGET_MEMORY = re.compile(
@@ -46,6 +47,14 @@ CATEGORY_SYNONYMS = {
 }
 
 
+def strip_conversational_prefixes(text: str) -> str:
+    """Strip common conversational prefixes like 'ok now tell me', 'can you please', etc."""
+    cleaned = text.strip()
+    prefix_pattern = r"(?i)^(?:ok\s+|okay\s+|hey\s+|so\s+|well\s+)?(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:now\s+)?(?:tell\s+me\s+)?"
+    subbed = re.sub(prefix_pattern, "", cleaned).strip()
+    return subbed if subbed else cleaned
+
+
 class MemoryCommandHandler:
     """
     Handles natural language memory queries, deletions, and updates
@@ -57,20 +66,20 @@ class MemoryCommandHandler:
 
     def is_memory_command(self, text: str) -> bool:
         """Check if an utterance is a memory management command."""
-        stripped = text.strip()
-        if not stripped:
+        normalized = strip_conversational_prefixes(text)
+        if not normalized:
             return False
 
-        if RE_FORGET_MEMORY.match(stripped):
+        if RE_FORGET_MEMORY.match(normalized):
             return True
 
-        if RE_LIST_MEMORIES.match(stripped):
+        if RE_LIST_MEMORIES.match(normalized):
             return True
 
         # For update, check if it contains explicit memory keywords or matches pattern
-        if RE_UPDATE_MEMORY.match(stripped):
-            lower = stripped.lower()
-            if any(k in lower for k in ("schedule", "preference", "memory", "fact", "deadline", "hours", "routine")):
+        if RE_UPDATE_MEMORY.match(normalized):
+            lower = normalized.lower()
+            if any(k in lower for k in ("schedule", "preference", "memory", "fact", "deadline", "hours", "routine", "email", "address", "phone", "birthday")):
                 return True
 
         return False
@@ -79,12 +88,12 @@ class MemoryCommandHandler:
         """
         Process a natural language memory command and return speech-ready response text.
         """
-        stripped = text.strip()
+        normalized = strip_conversational_prefixes(text)
 
         # 1. Delete / Forget Memory Command
-        m_forget = RE_FORGET_MEMORY.match(stripped)
+        m_forget = RE_FORGET_MEMORY.match(normalized)
         if m_forget:
-            target_desc = m_forget.group(1).strip()
+            target_desc = m_forget.group(1).strip().rstrip(".,!?")
             deleted = await self.memory_service.delete_by_description(target_desc)
             if deleted:
                 logger.info("Memory deleted via command", query=target_desc, memory_id=deleted.id)
@@ -93,7 +102,7 @@ class MemoryCommandHandler:
                 return f"I couldn't find a memory matching '{target_desc}'."
 
         # 2. List / Query Memories Command
-        m_list = RE_LIST_MEMORIES.match(stripped)
+        m_list = RE_LIST_MEMORIES.match(normalized)
         if m_list:
             # Extract category if present in any of the regex capture groups
             groups = [g.strip().lower() for g in m_list.groups() if g]
@@ -103,6 +112,10 @@ class MemoryCommandHandler:
                 requested_cat = CATEGORY_SYNONYMS.get(raw_cat, raw_cat)
 
             memories = await self.memory_service.list_by_category(category=requested_cat)
+            if not memories and requested_cat:
+                # If exact category didn't match, attempt semantic search for the requested topic
+                memories = await self.memory_service.search(requested_cat, limit=5)
+
             if not memories:
                 if requested_cat:
                     return f"I don't have any {requested_cat} memories stored yet."
@@ -120,13 +133,20 @@ class MemoryCommandHandler:
             return "\n".join(lines)
 
         # 3. Update Memory Command
-        m_update = RE_UPDATE_MEMORY.match(stripped)
+        m_update = RE_UPDATE_MEMORY.match(normalized)
         if m_update:
             target_desc = m_update.group(1).strip()
-            new_val = m_update.group(2).strip()
+            new_val = m_update.group(2).strip().rstrip(".,!?")
+
+            # Infer category from target_desc if possible
+            inferred_cat = "fact"
+            for word in target_desc.lower().split():
+                if word in CATEGORY_SYNONYMS:
+                    inferred_cat = CATEGORY_SYNONYMS[word]
+                    break
 
             # Format new content cleanly
-            new_content = f"User {target_desc} is {new_val}." if not new_val.lower().startswith("user") else new_val
+            new_content = f"User {target_desc} is {new_val}." if not new_val.lower().startswith("user") else f"{new_val}."
 
             updated = await self.memory_service.update_by_description(target_desc, new_content)
             if updated:
@@ -134,8 +154,8 @@ class MemoryCommandHandler:
                 return f"I've updated that memory to: {updated.content}"
             else:
                 # Store as new memory if not previously existing
-                stored = await self.memory_service.store(content=new_content, category="fact")
-                logger.info("Memory created via update command fallback", memory_id=stored.id)
+                stored = await self.memory_service.store(content=new_content, category=inferred_cat)
+                logger.info("Memory created via update command fallback", memory_id=stored.id, category=inferred_cat)
                 return f"I've saved that as a new memory: {stored.content}"
 
         return None

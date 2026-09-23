@@ -38,3 +38,26 @@ async def test_repl_process_turn_with_debug(capsys):
     assert "[DEBUG] Request ID:" in captured
     assert "[DEBUG] Tool Invocation: get_calendar_events" in captured
     assert "Kooki > Calendar loaded." in captured
+
+
+@pytest.mark.asyncio
+async def test_repl_session_id_persists_across_turns():
+    """Verify that session_id remains constant across multiple turns while request_id is fresh."""
+    captured_sessions = []
+    captured_requests = []
+
+    async def mock_handler(msg: Message, ctx: ExecutionContext) -> Response:
+        captured_sessions.append(ctx.session_id)
+        captured_requests.append(ctx.request_id)
+        return Response(content="Turn processed", agent_name="manager")
+
+    repl = TextREPL(handler=mock_handler, debug=False)
+    await repl.process_turn("Turn 1")
+    await repl.process_turn("Turn 2")
+    await repl.process_turn("Turn 3")
+
+    assert len(captured_sessions) == 3
+    # Same session across all turns
+    assert captured_sessions[0] == captured_sessions[1] == captured_sessions[2]
+    # Fresh request_id per turn
+    assert len(set(captured_requests)) == 3

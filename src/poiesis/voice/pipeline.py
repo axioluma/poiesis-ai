@@ -7,6 +7,7 @@ import asyncio
 import re
 import time
 from typing import Any, AsyncIterator, Callable, Optional
+from uuid import uuid4
 from poiesis.core.context import ExecutionContext
 from poiesis.core.event_bus import EventBus
 from poiesis.core.events import (
@@ -49,6 +50,7 @@ class VoicePipeline:
         event_bus: Optional[EventBus] = None,
         message_handler: Optional[Callable[[str, ExecutionContext], AsyncIterator[str]]] = None,
         enable_barge_in: bool = True,
+        session_id: Optional[str] = None,
     ) -> None:
         self.capture = capture
         self.vad = vad
@@ -59,6 +61,7 @@ class VoicePipeline:
         self.event_bus = event_bus or EventBus()
         self.message_handler = message_handler
         self.enable_barge_in = enable_barge_in
+        self.session_id = session_id or str(uuid4())
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
@@ -122,7 +125,7 @@ class VoicePipeline:
             self._turn_task.cancel()
 
         # Create fresh execution context for this turn
-        ctx = ExecutionContext()
+        ctx = ExecutionContext(session_id=self.session_id)
         self._active_context = ctx
 
         # Reset audio playback cancellation for the new turn

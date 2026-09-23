@@ -5,6 +5,7 @@ Routes through the same agent and execution pipeline as voice.
 import asyncio
 import sys
 from typing import Any, Callable, Coroutine, Optional
+from uuid import uuid4
 from poiesis.core.context import ExecutionContext
 from poiesis.core.message import Message, Response, Role
 from poiesis.observability.logging import get_logger
@@ -21,9 +22,11 @@ class TextREPL:
         self,
         handler: Optional[HandlerType] = None,
         debug: bool = False,
+        session_id: Optional[str] = None,
     ) -> None:
         self.handler = handler
         self.debug = debug
+        self.session_id = session_id or str(uuid4())
 
     async def run(self) -> None:
         """Start the interactive REPL terminal loop."""
@@ -60,7 +63,7 @@ class TextREPL:
 
     async def process_turn(self, text: str) -> Optional[Response]:
         """Process a single text input through execution context and handler."""
-        ctx = ExecutionContext()
+        ctx = ExecutionContext(session_id=self.session_id)
 
         if self.debug:
             print(f"\n[DEBUG] Request ID: {ctx.request_id}")

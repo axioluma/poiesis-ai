@@ -189,3 +189,43 @@ async def test_app_memory_management_integration(tmp_path: Path):
         assert "remotely from Seattle" in full_voice_response
     finally:
         await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_conversational_memory_queries_and_prefixes(tmp_path: Path):
+    """
+    Verify conversational prefixes and user query variations:
+    - "tell me about my self"
+    - "update my preference to dark mode."
+    - "ok now tell me what is my preference"
+    """
+    db, vector_store, service, handler = await setup_memory_editing_env(tmp_path)
+    try:
+        # 1. "tell me about my self" when empty
+        res1 = await handler.handle_command("tell me about my self")
+        assert "don't have any memories stored" in res1.lower()
+
+        # 2. "update my preference to dark mode."
+        assert handler.is_memory_command("update my preference to dark mode.")
+        res2 = await handler.handle_command("update my preference to dark mode.")
+        assert "User preference is dark mode." in res2
+
+        # Verify stored as category "preference"
+        mems = await service.list_by_category("preference")
+        assert len(mems) == 1
+        assert "dark mode" in mems[0].content
+
+        # 3. "ok now tell me what is my preference"
+        assert handler.is_memory_command("ok now tell me what is my preference")
+        res3 = await handler.handle_command("ok now tell me what is my preference")
+        assert "Here are your preference memories:" in res3
+        assert "User preference is dark mode." in res3
+
+        # 4. "tell me about my self" now returns the saved memory
+        assert handler.is_memory_command("tell me about my self")
+        res4 = await handler.handle_command("tell me about my self")
+        assert "Here is what I remember about you:" in res4
+        assert "User preference is dark mode." in res4
+    finally:
+        await db.disconnect()
+

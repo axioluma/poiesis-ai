@@ -302,7 +302,7 @@ class MemoryService:
     async def get_relevant_context(
         self,
         message: str,
-        similarity_threshold: float = 0.5,
+        similarity_threshold: float = 0.35,
         max_tokens: int = MAX_MEMORY_CONTEXT_TOKENS,
     ) -> str:
         """
