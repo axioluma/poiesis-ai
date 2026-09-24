@@ -190,17 +190,26 @@ class CloudflareLLMClient(BaseLLMClient):
 
             raw_tool_calls = result.get("tool_calls", [])
             for tc in raw_tool_calls:
-                func = tc.get("function", {})
-                args = func.get("arguments", {})
+                if "function" in tc:
+                    func = tc.get("function", {})
+                    name = func.get("name", "")
+                    args = func.get("arguments", {})
+                else:
+                    name = tc.get("name", "")
+                    args = tc.get("arguments", {})
+
                 if isinstance(args, str):
                     try:
                         args = json.loads(args)
                     except json.JSONDecodeError:
                         args = {}
+                elif not isinstance(args, dict):
+                    args = {}
+
                 tool_calls.append(
                     ToolCall(
-                        id=tc.get("id", f"call_{func.get('name')}"),
-                        name=func.get("name", ""),
+                        id=tc.get("id", f"call_{name}"),
+                        name=name,
                         arguments=args,
                     )
                 )

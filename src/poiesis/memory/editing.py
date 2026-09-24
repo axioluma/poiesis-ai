@@ -23,6 +23,10 @@ RE_LIST_MEMORIES = re.compile(
     r"what\s+(?:are|is)\s+(?:my\s+)?(\w+))\??$"
 )
 
+RE_REMEMBER_MEMORY = re.compile(
+    r"(?i)^(?:please\s+)?(?:remember\s+(?:that|about)?|keep\s+in\s+mind\s+that|save\s+(?:the\s+)?memory\s+that)\s+(.+)$"
+)
+
 RE_FORGET_MEMORY = re.compile(
     r"(?i)^(?:please\s+)?(?:forget\s+(?:that|about)?|delete\s+(?:the\s+)?memory\s+(?:about|that)?|"
     r"remove\s+(?:the\s+)?memory\s+(?:about|that)?|erase\s+(?:the\s+)?memory\s+(?:about|that)?)\s+(.+)$"
@@ -70,6 +74,9 @@ class MemoryCommandHandler:
         if not normalized:
             return False
 
+        if RE_REMEMBER_MEMORY.match(normalized):
+            return True
+
         if RE_FORGET_MEMORY.match(normalized):
             return True
 
@@ -89,6 +96,24 @@ class MemoryCommandHandler:
         Process a natural language memory command and return speech-ready response text.
         """
         normalized = strip_conversational_prefixes(text)
+
+        # 0. Save / Remember Memory Command
+        m_remember = RE_REMEMBER_MEMORY.match(normalized)
+        if m_remember:
+            fact = m_remember.group(1).strip().rstrip(".,!?")
+            lower_fact = fact.lower()
+            cat = (
+                MemoryCategory.PREFERENCE
+                if any(k in lower_fact for k in ("prefer", "preference", "like", "favorite", "mode", "theme", "love", "hate", "always"))
+                else MemoryCategory.FACT
+            )
+            saved = await self.memory_service.store(
+                content=fact,
+                category=cat.value,
+                metadata={"source": "user_explicit", "confidence": 1.0},
+            )
+            logger.info("Memory saved via command", content=fact, memory_id=saved.id, category=cat.value)
+            return f"I'll remember that: {fact}."
 
         # 1. Delete / Forget Memory Command
         m_forget = RE_FORGET_MEMORY.match(normalized)

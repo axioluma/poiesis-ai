@@ -148,6 +148,21 @@ class ManagerRouter:
                 reasoning="Empty input defaulted to direct response.",
             )
 
+        # Fast-path for unambiguous hardware controls and memory commands
+        if RE_SYSTEM_TOOL.search(content_clean):
+            return RoutingDecision(
+                intent=RouteIntent.SYSTEM_TOOL,
+                confidence=1.0,
+                reasoning="Fast-path matched system tool keyword.",
+            )
+
+        if RE_MEMORY.search(content_clean):
+            return RoutingDecision(
+                intent=RouteIntent.MEMORY_MANAGEMENT,
+                confidence=1.0,
+                reasoning="Fast-path matched memory keyword.",
+            )
+
         messages = [
             Message(role=Role.SYSTEM, content=ROUTER_SYSTEM_PROMPT),
             Message(role=Role.USER, content=content_clean),

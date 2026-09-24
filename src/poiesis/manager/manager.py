@@ -16,6 +16,7 @@ from poiesis.llm.client import BaseLLMClient
 from poiesis.memory.conversation.store import ConversationStore
 from poiesis.memory.editing import MemoryCommandHandler
 from poiesis.memory.service import MemoryService
+from poiesis.manager.router import ManagerRouter, RouteIntent
 from poiesis.observability.logging import get_logger
 
 logger = get_logger("manager.agent")
@@ -92,7 +93,6 @@ class ManagerAgent(BaseAgent):
         self.tool_registry = tool_registry
         self.memory_handler = memory_handler or (MemoryCommandHandler(memory_service) if memory_service else None)
         self._explicit_organizer = organizer
-        from poiesis.manager.router import ManagerRouter
         self.router = router or ManagerRouter(llm=self._llm)
 
         # Specialist mode state (TASK-027 foundation)
@@ -291,14 +291,25 @@ class ManagerAgent(BaseAgent):
                 Message(role=Role.USER, content=user_text),
             ]
 
-        # 6. Gather available tools for the Manager
-        tools: List[ToolSchema] = []
-        if self.tool_registry:
-            tools.extend(self.tool_registry.get_schemas("manager"))
-
-        # Add delegation and specialist mode tools
-        tools.append(DELEGATE_ORGANIZER_TOOL)
-        tools.append(SWITCH_SPECIALIST_TOOL)
+        # 6. Gather available tools for the Manager based on Router Intent (TASK-028)
+        tools: Optional[List[ToolSchema]] = None
+        if hasattr(self, "router") and self.router:
+            decision = await self.router.route(user_text, context=ctx)
+            if decision.intent == RouteIntent.DIRECT_RESPONSE:
+                tools = None
+            elif decision.intent == RouteIntent.SYSTEM_TOOL:
+                tools = list(self.tool_registry.get_schemas("manager")) if self.tool_registry else []
+                tools.append(SWITCH_SPECIALIST_TOOL)
+            elif decision.intent == RouteIntent.ORGANIZER_DELEGATE:
+                tools = [DELEGATE_ORGANIZER_TOOL, SWITCH_SPECIALIST_TOOL]
+            else:
+                tools = None
+        else:
+            tools = []
+            if self.tool_registry:
+                tools.extend(self.tool_registry.get_schemas("manager"))
+            tools.append(DELEGATE_ORGANIZER_TOOL)
+            tools.append(SWITCH_SPECIALIST_TOOL)
 
         # 6. LLM Decision & Generation
         llm_response = await self.llm.generate(
