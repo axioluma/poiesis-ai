@@ -1,0 +1,181 @@
+"""
+Calendar reading and querying tools for Organizer agent (TASK-033).
+Retrieves events by ID, title, date range, or keywords (e.g. 'tomorrow').
+"""
+from datetime import datetime, time, timedelta, timezone
+from typing import Any, Dict, List, Optional, Union
+
+from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
+from poiesis.core.tool_registry import ToolSchema
+from poiesis.database.connection import Database
+from poiesis.database.models import CalendarEventModel
+from poiesis.observability.logging import get_logger
+from poiesis.tools.calendar.common import (
+    get_db,
+    parse_datetime_or_relative,
+    resolve_event_by_id_or_title,
+)
+
+logger = get_logger("tools.calendar.read")
+
+
+async def get_event(
+    event_id: Optional[str] = None,
+    title: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> Optional[CalendarEventModel]:
+    """Retrieve a single calendar event by ID or title."""
+    active_db = await get_db(db)
+    async with active_db.transaction() as conn:
+        row = await resolve_event_by_id_or_title(conn, event_id=event_id, title=title)
+        if row:
+            return CalendarEventModel.from_row(row)
+    return None
+
+
+async def list_events(
+    start: Optional[Union[str, datetime]] = None,
+    end: Optional[Union[str, datetime]] = None,
+    query: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> List[CalendarEventModel]:
+    """
+    List calendar events matching date boundaries or keyword filters.
+    Supports queries like start='tomorrow' to list all meetings for tomorrow.
+    """
+    active_db = await get_db(db)
+    now = datetime.now(timezone.utc)
+
+    start_dt: Optional[datetime] = None
+    end_dt: Optional[datetime] = None
+
+    if isinstance(start, str) and start.lower().strip() in {"tomorrow"}:
+        t_date = (now + timedelta(days=1)).date()
+        start_dt = datetime.combine(t_date, time(0, 0, 0), tzinfo=timezone.utc)
+        end_dt = datetime.combine(t_date, time(23, 59, 59), tzinfo=timezone.utc)
+    elif isinstance(start, str) and start.lower().strip() in {"today"}:
+        t_date = now.date()
+        start_dt = datetime.combine(t_date, time(0, 0, 0), tzinfo=timezone.utc)
+        end_dt = datetime.combine(t_date, time(23, 59, 59), tzinfo=timezone.utc)
+    else:
+        if start:
+            start_dt = parse_datetime_or_relative(start)
+        if end:
+            end_dt = parse_datetime_or_relative(end)
+
+    sql = "SELECT * FROM calendar_events WHERE 1=1"
+    params: List[Any] = []
+
+    if start_dt:
+        sql += " AND end_at >= ?"
+        params.append(start_dt.isoformat())
+
+    if end_dt:
+        sql += " AND start_at <= ?"
+        params.append(end_dt.isoformat())
+
+    if query:
+        sql += " AND (LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ?)"
+        pattern = f"%{query.lower().strip()}%"
+        params.extend([pattern, pattern])
+
+    sql += " ORDER BY start_at ASC;"
+
+    async with active_db.transaction() as conn:
+        cursor = await conn.execute(sql, params)
+        rows = await cursor.fetchall()
+        return [CalendarEventModel.from_row(dict(r)) for r in rows]
+
+
+class GetEventTool(BaseTool):
+    """Tier 1 tool for retrieving a single calendar event."""
+    name: str = "get_event"
+    description: str = "Retrieve event details by ID or title search."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="get_event",
+        description="Retrieve event details by ID or title search.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "event_id": {"type": "string", "description": "The unique ID of the event."},
+                "title": {"type": "string", "description": "Search event by title."},
+            },
+        },
+    )
+
+    def __init__(self, db: Optional[Database] = None) -> None:
+        self.db = db
+
+    async def execute(self, event_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
+        try:
+            event = await get_event(event_id=event_id, title=title, db=self.db)
+            if not event:
+                return ToolResult(status="error", error_message=f"Event not found (id='{event_id}', title='{title}').")
+            return ToolResult(
+                status="success",
+                data={"event": event.model_dump(mode="json"), "id": event.id, "title": event.title},
+            )
+        except Exception as exc:
+            logger.error("Error retrieving event", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))
+
+
+class ListEventsTool(BaseTool):
+    """Tier 1 tool for querying calendar events."""
+    name: str = "list_events"
+    description: str = "List calendar events for a date range (e.g. 'tomorrow', 'today', or ISO timestamps)."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="list_events",
+        description="List calendar events for a date range (e.g. 'tomorrow', 'today', or ISO timestamps).",
+        parameters={
+            "type": "object",
+            "properties": {
+                "start": {
+                    "type": "string",
+                    "description": "Start boundary or day keyword (e.g. 'tomorrow', 'today', '2026-09-28').",
+                },
+                "end": {
+                    "type": "string",
+                    "description": "Optional end boundary timestamp.",
+                },
+                "query": {"type": "string", "description": "Keyword search across event titles and notes."},
+            },
+        },
+    )
+
+    def __init__(self, db: Optional[Database] = None) -> None:
+        self.db = db
+
+    async def execute(
+        self,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+        query: Optional[str] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
+        try:
+            events = await list_events(start=start, end=end, query=query, db=self.db)
+            formatted_list = []
+            for ev in events:
+                time_str = ev.start_at.strftime("%I:%M %p").lstrip("0")
+                formatted_list.append(f"{ev.title} at {time_str}")
+
+            summary = ", ".join(formatted_list) if formatted_list else "No events scheduled."
+            return ToolResult(
+                status="success",
+                data={
+                    "events": [e.model_dump(mode="json") for e in events],
+                    "count": len(events),
+                    "summary": summary,
+                    "message": f"Found {len(events)} events: {summary}",
+                },
+            )
+        except Exception as exc:
+            logger.error("Error listing calendar events", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))

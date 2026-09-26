@@ -1,0 +1,153 @@
+"""
+Shared utilities, exceptions, datetime parsing, and database helpers for calendar tools (TASK-033).
+"""
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+import re
+from typing import Any, Dict, Optional, Union
+import aiosqlite
+from pydantic import BaseModel, Field
+
+from poiesis.config import settings
+from poiesis.database.connection import Database
+from poiesis.database.models import CalendarEventModel
+
+
+class ToolError(Exception):
+    """Base exception for calendar tool execution errors."""
+    pass
+
+
+class EventNotFoundError(ToolError):
+    """Raised when a calendar event with the specified ID or title is not found."""
+    pass
+
+
+class InvalidEventError(ToolError):
+    """Raised when calendar event parameters fail validation."""
+    pass
+
+
+class TimeSlot(BaseModel):
+    """Represents an available free time slot on the calendar."""
+    start_at: datetime
+    end_at: datetime
+    duration_minutes: int
+
+    def format_slot(self) -> str:
+        """Formatted human-readable time slot representation."""
+        date_str = self.start_at.strftime("%A, %b %d")
+        start_str = self.start_at.strftime("%I:%M %p").lstrip("0")
+        end_str = self.end_at.strftime("%I:%M %p").lstrip("0")
+        return f"{date_str} from {start_str} to {end_str} ({self.duration_minutes} min)"
+
+
+async def get_db(db: Optional[Database] = None) -> Database:
+    """Resolve active database connection or connect to default SQLite path."""
+    if db is not None:
+        if db._connection is None:
+            await db.connect()
+        return db
+    default_db = Database(settings.SQLITE_PATH)
+    await default_db.connect()
+    return default_db
+
+
+def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[datetime]:
+    """Parse string or datetime into UTC datetime object."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        if val.tzinfo is None:
+            return val.replace(tzinfo=timezone.utc)
+        return val.astimezone(timezone.utc)
+
+    val_str = str(val).strip()
+    if not val_str:
+        return None
+
+    # 1. Try ISO parsing first
+    try:
+        dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        pass
+
+    now = datetime.now(timezone.utc)
+    lower = val_str.lower().strip()
+
+    # Extract time component if present (e.g. 'at 3 PM', 'at 15:30', '10am')
+    target_hour = 9
+    target_minute = 0
+    time_match = re.search(r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lower)
+    if time_match:
+        h = int(time_match.group(1))
+        m = int(time_match.group(2)) if time_match.group(2) else 0
+        ampm = time_match.group(3)
+        if ampm == "pm" and h < 12:
+            h += 12
+        elif ampm == "am" and h == 12:
+            h = 0
+        target_hour = h
+        target_minute = m
+
+    # Relative day keywords
+    if "today" in lower:
+        return datetime.combine(now.date(), time(target_hour, target_minute), tzinfo=timezone.utc)
+    elif "tomorrow" in lower:
+        return datetime.combine((now + timedelta(days=1)).date(), time(target_hour, target_minute), tzinfo=timezone.utc)
+
+    # Weekdays
+    weekdays = {
+        "monday": 0,
+        "tuesday": 1,
+        "wednesday": 2,
+        "thursday": 3,
+        "friday": 4,
+        "saturday": 5,
+        "sunday": 6,
+    }
+    for day_name, day_idx in weekdays.items():
+        if day_name in lower:
+            days_ahead = (day_idx - now.weekday()) % 7
+            if days_ahead == 0:
+                days_ahead = 7  # Next week's occurrence
+            target_date = now.date() + timedelta(days=days_ahead)
+            return datetime.combine(target_date, time(target_hour, target_minute), tzinfo=timezone.utc)
+
+    return None
+
+
+async def resolve_event_by_id_or_title(
+    conn: aiosqlite.Connection,
+    event_id: Optional[str] = None,
+    title: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Find a calendar event row by ID or case-insensitive title search."""
+    if event_id:
+        cursor = await conn.execute("SELECT * FROM calendar_events WHERE id = ?;", (event_id,))
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+    if title:
+        clean_title = title.strip()
+        cursor = await conn.execute(
+            "SELECT * FROM calendar_events WHERE LOWER(title) = LOWER(?);",
+            (clean_title,),
+        )
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+        cursor = await conn.execute(
+            "SELECT * FROM calendar_events WHERE LOWER(title) LIKE ? ORDER BY start_at ASC LIMIT 1;",
+            (f"%{clean_title.lower()}%",),
+        )
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+    return None
