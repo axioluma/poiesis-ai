@@ -67,12 +67,17 @@ tool_permission_tiers:
   get_wifi_status: 1
   get_bluetooth_status: 1
 
+  read_email: 1
+  list_emails: 1
+  search_email: 1
+
   # Tier 2 — Reversible Writes / Medium Impact
   create_task: 2
   update_task: 2
   complete_task: 2
   create_event: 2
   update_event: 2
+  draft_email: 2
   set_volume: 2
   adjust_volume: 2
   mute: 2
@@ -89,6 +94,7 @@ tool_permission_tiers:
   delete_task: 3  # Dynamically downgraded to Tier 2 with verbal undo if single task
   delete_event: 3
   send_email: 3
+  reply_email: 3
   execute_shell_command: 3
   close_application: 3
   close_app: 3
@@ -117,6 +123,9 @@ dynamic_rules:
 
   send_email:
     confirmation_prompt: "Are you sure you want to send this email to {recipient}?"
+
+  reply_email:
+    confirmation_prompt: "Are you sure you want to send this reply to {recipient}?"
 
   execute_shell_command:
     confirmation_prompt: "Are you sure you want to execute shell command '{command}'?"

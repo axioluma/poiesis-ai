@@ -74,6 +74,44 @@ class Settings(BaseSettings):
             default="http://localhost:11434",
             description="URL for local Ollama / OpenAI-compatible endpoint",
         )
+
+    # Email Configuration (IMAP / SMTP) (TASK-035)
+    EMAIL_IMAP_HOST: Optional[str] = Field(
+        default=None,
+        description="IMAP server hostname (e.g. imap.gmail.com)",
+    )
+    EMAIL_IMAP_PORT: int = Field(
+        default=993,
+        description="IMAP server port",
+    )
+    EMAIL_IMAP_SSL: bool = Field(
+        default=True,
+        description="Whether to use SSL for IMAP connection",
+    )
+    EMAIL_SMTP_HOST: Optional[str] = Field(
+        default=None,
+        description="SMTP server hostname (e.g. smtp.gmail.com)",
+    )
+    EMAIL_SMTP_PORT: int = Field(
+        default=587,
+        description="SMTP server port",
+    )
+    EMAIL_SMTP_STARTTLS: bool = Field(
+        default=True,
+        description="Whether to use STARTTLS for SMTP connection",
+    )
+    EMAIL_USERNAME: Optional[str] = Field(
+        default=None,
+        description="Email account username / address",
+    )
+    EMAIL_PASSWORD: Optional[SecretStr] = Field(
+        default=None,
+        description="Email account password or app-specific password",
+    )
+    EMAIL_FROM: Optional[str] = Field(
+        default=None,
+        description="Default sender email address",
+    )
     
         # Local Storage Paths
     SQLITE_PATH: Path = Field(

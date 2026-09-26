@@ -1,0 +1,222 @@
+"""
+Email reading and querying tools for Organizer agent (TASK-035).
+Fetches email headers, summaries, or full message bodies from IMAP.
+"""
+from datetime import datetime, time, timezone
+from typing import Any, Dict, List, Optional, Union
+from pydantic import BaseModel, Field
+
+from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
+from poiesis.core.tool_registry import ToolSchema
+from poiesis.observability.logging import get_logger
+from poiesis.tools.email.client import EmailClient, get_email_client
+from poiesis.tools.email.common import (
+    EmailMessage,
+    EmailNotFoundError,
+    EmailOfflineError,
+    EmailSummary,
+)
+
+logger = get_logger("tools.email.read")
+
+
+def _parse_since_filter(since_val: Optional[Union[str, datetime]]) -> Optional[datetime]:
+    """Parse 'today', date string, or datetime into timezone-aware start boundary."""
+    if not since_val:
+        return None
+    if isinstance(since_val, datetime):
+        return since_val if since_val.tzinfo else since_val.replace(tzinfo=timezone.utc)
+
+    val_str = str(since_val).strip().lower()
+    now = datetime.now(timezone.utc)
+    if val_str == "today":
+        return datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+    if val_str == "yesterday":
+        from datetime import timedelta
+        return datetime.combine((now - timedelta(days=1)).date(), time.min, tzinfo=timezone.utc)
+
+    try:
+        dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+async def read_email(
+    email_id: str,
+    client: Optional[EmailClient] = None,
+) -> EmailMessage:
+    """Fetch and return full email message content by ID."""
+    active_client = client or get_email_client()
+    msg = await active_client.get_email(email_id=email_id)
+    if not msg:
+        raise EmailNotFoundError(f"Email with ID '{email_id}' was not found.")
+    return msg
+
+
+async def list_emails(
+    query: Optional[str] = None,
+    from_: Optional[str] = None,
+    since: Optional[Union[str, datetime]] = None,
+    limit: int = 10,
+    client: Optional[EmailClient] = None,
+) -> List[EmailSummary]:
+    """List email headers/summaries matching query filters."""
+    active_client = client or get_email_client()
+    since_dt = _parse_since_filter(since)
+    return await active_client.list_emails(
+        query=query,
+        from_=from_,
+        since_date=since_dt,
+        limit=limit,
+    )
+
+
+class ReadEmailInput(BaseModel):
+    email_id: str = Field(description="Unique message identifier in mailbox.")
+
+
+class ListEmailsInput(BaseModel):
+    query: Optional[str] = Field(default=None, description="Keywords to match in subject or body.")
+    from_: Optional[str] = Field(default=None, description="Sender name or email address filter (e.g. 'Sarah').")
+    since: Optional[str] = Field(default=None, description="Date filter, e.g. 'today', 'yesterday', or ISO date.")
+    limit: int = Field(default=10, description="Maximum number of emails to return.")
+
+
+class ReadEmailTool(BaseTool):
+    """Tier 1 tool for reading a full email message."""
+    name: str = "read_email"
+    description: str = "Read the full subject, sender, and body of a specific email message."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="read_email",
+        description="Read the full subject, sender, and body of a specific email message.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "email_id": {"type": "string", "description": "The unique ID of the email to read."},
+            },
+            "required": ["email_id"],
+        },
+    )
+
+    def __init__(self, client: Optional[EmailClient] = None) -> None:
+        self.client = client
+
+    async def execute(self, email_id: str, **kwargs: Any) -> ToolResult:
+        try:
+            validated = ReadEmailInput(email_id=email_id)
+            email_msg = await read_email(email_id=validated.email_id, client=self.client)
+            return ToolResult(
+                status="success",
+                data={
+                    "email": email_msg.to_dict(),
+                    "id": email_msg.id,
+                    "subject": email_msg.subject,
+                    "sender": email_msg.sender,
+                    "body": email_msg.body,
+                    "date": email_msg.date.isoformat(),
+                },
+            )
+        except EmailOfflineError as off_err:
+            logger.warning("Email read failed due to offline status", error=str(off_err))
+            return ToolResult(
+                status="error",
+                error_message=f"Email service is currently offline or unreachable: {off_err}",
+            )
+        except EmailNotFoundError as nf_err:
+            return ToolResult(status="error", error_message=str(nf_err))
+        except Exception as exc:
+            logger.error("Error reading email", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))
+
+
+class ListEmailsTool(BaseTool):
+    """Tier 1 tool for listing incoming emails."""
+    name: str = "list_emails"
+    description: str = "List recent emails or search by sender ('Sarah') and date ('today')."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="list_emails",
+        description="List recent emails or search by sender ('Sarah') and date ('today').",
+        parameters={
+            "type": "object",
+            "properties": {
+                "from_": {"type": "string", "description": "Filter emails by sender name or address (e.g. 'Sarah')."},
+                "since": {"type": "string", "description": "Filter by date: 'today', 'yesterday', or ISO date."},
+                "query": {"type": "string", "description": "Filter by keyword in subject or content."},
+                "limit": {"type": "integer", "description": "Max number of emails to retrieve (default 10)."},
+            },
+        },
+    )
+
+    def __init__(self, client: Optional[EmailClient] = None) -> None:
+        self.client = client
+
+    async def execute(
+        self,
+        from_: Optional[str] = None,
+        since: Optional[str] = None,
+        query: Optional[str] = None,
+        limit: int = 10,
+        **kwargs: Any,
+    ) -> ToolResult:
+        try:
+            validated = ListEmailsInput(
+                from_=from_,
+                since=since,
+                query=query,
+                limit=limit,
+            )
+            summaries = await list_emails(
+                query=validated.query,
+                from_=validated.from_,
+                since=validated.since,
+                limit=validated.limit,
+                client=self.client,
+            )
+
+            if not summaries:
+                filter_info = []
+                if from_:
+                    filter_info.append(f"from '{from_}'")
+                if since:
+                    filter_info.append(f"since {since}")
+                extra = f" ({', '.join(filter_info)})" if filter_info else ""
+                return ToolResult(
+                    status="success",
+                    data={
+                        "emails": [],
+                        "count": 0,
+                        "message": f"No emails found{extra}.",
+                    },
+                )
+
+            formatted = []
+            for s in summaries:
+                time_str = s.date.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+                formatted.append(f"• From: {s.sender} | Subject: '{s.subject}' ({time_str}) [ID: {s.id}]")
+
+            summary_text = "\n".join(formatted)
+            return ToolResult(
+                status="success",
+                data={
+                    "emails": [s.to_dict() for s in summaries],
+                    "count": len(summaries),
+                    "summary": summary_text,
+                    "message": f"Found {len(summaries)} emails:\n{summary_text}",
+                },
+            )
+        except EmailOfflineError as off_err:
+            logger.warning("Email list failed due to offline status", error=str(off_err))
+            return ToolResult(
+                status="error",
+                error_message=f"Email service is currently offline or unreachable: {off_err}",
+            )
+        except Exception as exc:
+            logger.error("Error listing emails", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))

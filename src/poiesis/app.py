@@ -27,6 +27,7 @@ from poiesis.tools.tasks import register_task_tools
 from poiesis.tools.routines import register_routine_tools
 from poiesis.tools.calendar import register_calendar_tools
 from poiesis.tools.reminders import register_reminder_tools
+from poiesis.tools.email import register_email_tools
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.pipeline import VoicePipeline
 from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
@@ -57,6 +58,7 @@ class PoiesisApp:
         register_routine_tools(self.tool_registry, db=self.db)
         register_calendar_tools(self.tool_registry, db=self.db)
         register_reminder_tools(self.tool_registry, db=self.db)
+        register_email_tools(self.tool_registry, db=self.db)
         self.agent_registry = AgentRegistry()
         self.policy = PolicyEngine()
         self.confirmation_manager = ConfirmationManager(event_bus=self.event_bus)
