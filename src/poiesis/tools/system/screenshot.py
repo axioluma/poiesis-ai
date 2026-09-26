@@ -49,34 +49,46 @@ def take_screenshot(filename: Optional[str] = None, save_dir: Optional[Path] = N
         filename = f"{filename}.png"
 
     output_path = target_dir / filename
-
-    # 1. Try Linux CLI screenshot utilities if present
     captured_bytes: Optional[bytes] = None
 
-    for cmd, args in [
-        ("grim", [str(output_path)]),
-        ("scrot", [str(output_path)]),
-        ("maim", [str(output_path)]),
-        ("import", ["-window", "root", str(output_path)]),
-        ("gnome-screenshot", ["-f", str(output_path)]),
-    ]:
-        bin_path = shutil.which(cmd)
-        if bin_path:
-            try:
-                res = subprocess.run(
-                    [bin_path] + args,
-                    capture_output=True,
-                    check=False,
-                    timeout=3,
-                )
-                if res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
-                    captured_bytes = output_path.read_bytes()
-                    logger.info("Screenshot captured via CLI tool", tool=cmd, path=str(output_path))
-                    break
-            except Exception as e:
-                logger.debug("Failed capturing with tool", tool=cmd, error=str(e))
+    # 1. Try mss (cross-platform / Linux display capture engine)
+    try:
+        import mss
+        cls = getattr(mss, "MSS", mss.mss)
+        with cls() as s:
+            s.shot(output=str(output_path))
+        if output_path.exists() and output_path.stat().st_size > 0:
+            captured_bytes = output_path.read_bytes()
+            logger.info("Screenshot captured via mss", path=str(output_path), bytes_len=len(captured_bytes))
+    except Exception as e:
+        logger.debug("Failed capturing with mss", error=str(e))
 
-    # 2. Deterministic fallback to synthetic PNG if no screen capture backend succeeded
+    # 2. Try Linux CLI screenshot utilities if mss did not capture
+    if captured_bytes is None:
+        for cmd, args in [
+            ("grim", [str(output_path)]),
+            ("scrot", [str(output_path)]),
+            ("maim", [str(output_path)]),
+            ("import", ["-window", "root", str(output_path)]),
+            ("gnome-screenshot", ["-f", str(output_path)]),
+        ]:
+            bin_path = shutil.which(cmd)
+            if bin_path:
+                try:
+                    res = subprocess.run(
+                        [bin_path] + args,
+                        capture_output=True,
+                        check=False,
+                        timeout=3,
+                    )
+                    if res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 0:
+                        captured_bytes = output_path.read_bytes()
+                        logger.info("Screenshot captured via CLI tool", tool=cmd, path=str(output_path))
+                        break
+                except Exception as e:
+                    logger.debug("Failed capturing with tool", tool=cmd, error=str(e))
+
+    # 3. Deterministic fallback to synthetic PNG if no screen capture backend succeeded
     if captured_bytes is None:
         captured_bytes = _generate_synthetic_png()
         output_path.write_bytes(captured_bytes)
