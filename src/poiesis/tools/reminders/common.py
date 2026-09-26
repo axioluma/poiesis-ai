@@ -1,0 +1,188 @@
+"""
+Shared utilities, exceptions, datetime parsing, and scheduler sync for reminder tools (TASK-034).
+"""
+from datetime import datetime, time, timedelta, timezone
+from pathlib import Path
+import re
+from typing import Any, Dict, Optional, Union
+import aiosqlite
+from uuid import uuid4
+
+from poiesis.config import settings
+from poiesis.database.connection import Database
+from poiesis.database.models import ReminderModel
+
+
+class ToolError(Exception):
+    """Base exception for reminder tool execution errors."""
+    pass
+
+
+class ReminderNotFoundError(ToolError):
+    """Raised when a reminder with the specified ID or title is not found."""
+    pass
+
+
+class InvalidReminderError(ToolError):
+    """Raised when reminder parameters fail validation."""
+    pass
+
+
+async def get_db(db: Optional[Database] = None) -> Database:
+    """Resolve active database connection or connect to default SQLite path."""
+    if db is not None:
+        if db._connection is None:
+            await db.connect()
+        return db
+    default_db = Database(settings.SQLITE_PATH)
+    await default_db.connect()
+    return default_db
+
+
+def parse_remind_time(val: Optional[Union[str, datetime]]) -> Optional[datetime]:
+    """
+    Parse a reminder timestamp from ISO string, relative keywords, or time-of-day phrases.
+    Examples:
+    - '8 PM' / 'at 8 PM' -> Today at 20:00 (or Tomorrow if past 20:00)
+    - 'tomorrow at 9 AM' -> Tomorrow at 09:00
+    - 'every Monday at 9 AM' / 'Monday at 9 AM' -> Next Monday at 09:00
+    """
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        if val.tzinfo is None:
+            return val.replace(tzinfo=timezone.utc)
+        return val.astimezone(timezone.utc)
+
+    val_str = str(val).strip()
+    if not val_str:
+        return None
+
+    # Try ISO string first
+    try:
+        dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        pass
+
+    now = datetime.now(timezone.utc)
+    lower = val_str.lower().strip()
+
+    # Extract time component (e.g. 8 PM, 20:00, 8:30 am)
+    hour = 20
+    minute = 0
+    time_match = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", lower)
+    if time_match:
+        h = int(time_match.group(1))
+        m = int(time_match.group(2)) if time_match.group(2) else 0
+        ampm = time_match.group(3)
+        if ampm == "pm" and h < 12:
+            h += 12
+        elif ampm == "am" and h == 12:
+            h = 0
+        hour = h
+        minute = m
+
+    # Check for relative weekday (e.g. "every Monday", "on Friday")
+    weekdays = {
+        "monday": 0,
+        "tuesday": 1,
+        "wednesday": 2,
+        "thursday": 3,
+        "friday": 4,
+        "saturday": 5,
+        "sunday": 6,
+    }
+    for day_name, day_idx in weekdays.items():
+        if day_name in lower:
+            days_ahead = (day_idx - now.weekday()) % 7
+            if days_ahead == 0:
+                candidate = datetime.combine(now.date(), time(hour, minute), tzinfo=timezone.utc)
+                if candidate <= now:
+                    days_ahead = 7
+            target_date = now.date() + timedelta(days=days_ahead)
+            return datetime.combine(target_date, time(hour, minute), tzinfo=timezone.utc)
+
+    if "tomorrow" in lower:
+        return datetime.combine((now + timedelta(days=1)).date(), time(hour, minute), tzinfo=timezone.utc)
+
+    # Default to today, or tomorrow if time already passed today
+    candidate = datetime.combine(now.date(), time(hour, minute), tzinfo=timezone.utc)
+    if candidate <= now:
+        candidate = candidate + timedelta(days=1)
+    return candidate
+
+
+async def resolve_reminder_by_id_or_title(
+    conn: aiosqlite.Connection,
+    reminder_id: Optional[str] = None,
+    title: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Find a reminder row by ID or case-insensitive title search."""
+    if reminder_id:
+        cursor = await conn.execute("SELECT * FROM reminders WHERE id = ?;", (reminder_id,))
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+    if title:
+        clean = title.strip()
+        cursor = await conn.execute("SELECT * FROM reminders WHERE LOWER(title) = LOWER(?);", (clean,))
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+        cursor = await conn.execute(
+            "SELECT * FROM reminders WHERE LOWER(title) LIKE ? ORDER BY remind_at ASC LIMIT 1;",
+            (f"%{clean.lower()}%",),
+        )
+        row = await cursor.fetchone()
+        if row:
+            return dict(row)
+
+    return None
+
+
+async def sync_reminder_scheduler_job(
+    conn: aiosqlite.Connection,
+    reminder_id: str,
+    trigger_at: datetime,
+    is_recurring: bool = False,
+    status: str = "active",
+) -> None:
+    """Sync or register a reminder entry in the scheduler_jobs table."""
+    cursor = await conn.execute(
+        "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'reminder';",
+        (reminder_id,),
+    )
+    row = await cursor.fetchone()
+    trigger_iso = trigger_at.isoformat()
+
+    if row:
+        job_id = row[0]
+        await conn.execute(
+            "UPDATE scheduler_jobs SET trigger_at = ?, is_recurring = ?, status = ? WHERE id = ?;",
+            (trigger_iso, 1 if is_recurring else 0, status, job_id),
+        )
+    else:
+        new_job_id = str(uuid4())
+        await conn.execute(
+            """
+            INSERT INTO scheduler_jobs (id, job_type, entity_id, trigger_at, is_recurring, status)
+            VALUES (?, 'reminder', ?, ?, ?, ?);
+            """,
+            (new_job_id, reminder_id, trigger_iso, 1 if is_recurring else 0, status),
+        )
+
+
+async def cancel_reminder_scheduler_job(
+    conn: aiosqlite.Connection,
+    reminder_id: str,
+) -> None:
+    """Delete or cancel the scheduler job associated with a reminder."""
+    await conn.execute(
+        "DELETE FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'reminder';",
+        (reminder_id,),
+    )

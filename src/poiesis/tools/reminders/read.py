@@ -1,0 +1,140 @@
+"""
+Reminder reading and querying tools for Organizer agent (TASK-034).
+Lists upcoming reminders or searches reminders by title.
+"""
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
+from poiesis.core.tool_registry import ToolSchema
+from poiesis.database.connection import Database
+from poiesis.database.models import ReminderModel
+from poiesis.observability.logging import get_logger
+from poiesis.tools.reminders.common import get_db, resolve_reminder_by_id_or_title
+
+logger = get_logger("tools.reminders.read")
+
+
+async def get_reminder(
+    reminder_id: Optional[str] = None,
+    title: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> Optional[ReminderModel]:
+    """Retrieve a single reminder by ID or title search."""
+    active_db = await get_db(db)
+    async with active_db.transaction() as conn:
+        row = await resolve_reminder_by_id_or_title(conn, reminder_id=reminder_id, title=title)
+        if row:
+            return ReminderModel.from_row(row)
+    return None
+
+
+async def list_reminders(
+    upcoming_only: bool = True,
+    query: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> List[ReminderModel]:
+    """List reminders matching filters."""
+    active_db = await get_db(db)
+    now = datetime.now(timezone.utc)
+
+    sql = "SELECT * FROM reminders WHERE 1=1"
+    params: List[Any] = []
+
+    if upcoming_only:
+        sql += " AND (is_done = 0 OR is_recurring = 1)"
+
+    if query:
+        sql += " AND LOWER(title) LIKE ?"
+        params.append(f"%{query.lower().strip()}%")
+
+    sql += " ORDER BY is_done ASC, remind_at ASC;"
+
+    async with active_db.transaction() as conn:
+        cursor = await conn.execute(sql, params)
+        rows = await cursor.fetchall()
+        return [ReminderModel.from_row(dict(r)) for r in rows]
+
+
+class GetReminderTool(BaseTool):
+    """Tier 1 tool for retrieving a single reminder."""
+    name: str = "get_reminder"
+    description: str = "Retrieve reminder details by ID or title search."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="get_reminder",
+        description="Retrieve reminder details by ID or title search.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "reminder_id": {"type": "string", "description": "The unique ID of the reminder."},
+                "title": {"type": "string", "description": "Search reminder by title."},
+            },
+        },
+    )
+
+    def __init__(self, db: Optional[Database] = None) -> None:
+        self.db = db
+
+    async def execute(self, reminder_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
+        try:
+            reminder = await get_reminder(reminder_id=reminder_id, title=title, db=self.db)
+            if not reminder:
+                return ToolResult(status="error", error_message=f"Reminder not found (id='{reminder_id}', title='{title}').")
+            return ToolResult(
+                status="success",
+                data={"reminder": reminder.model_dump(mode="json"), "id": reminder.id, "title": reminder.title},
+            )
+        except Exception as exc:
+            logger.error("Error retrieving reminder", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))
+
+
+class ListRemindersTool(BaseTool):
+    """Tier 1 tool for listing reminders."""
+    name: str = "list_reminders"
+    description: str = "List upcoming or pending reminders."
+    agent_type: str = "organizer"
+    permission_tier: PermissionTier = PermissionTier.LOW
+
+    schema: ToolSchema = ToolSchema(
+        name="list_reminders",
+        description="List upcoming or pending reminders.",
+        parameters={
+            "type": "object",
+            "properties": {
+                "upcoming_only": {
+                    "type": "boolean",
+                    "description": "If true (default), returns only active/upcoming reminders.",
+                },
+                "query": {"type": "string", "description": "Filter reminders by keyword."},
+            },
+        },
+    )
+
+    def __init__(self, db: Optional[Database] = None) -> None:
+        self.db = db
+
+    async def execute(self, upcoming_only: bool = True, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
+        try:
+            reminders = await list_reminders(upcoming_only=upcoming_only, query=query, db=self.db)
+            formatted = []
+            for r in reminders:
+                time_str = r.remind_at.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+                formatted.append(f"{r.title} ({time_str})")
+
+            summary = ", ".join(formatted) if formatted else "No upcoming reminders."
+            return ToolResult(
+                status="success",
+                data={
+                    "reminders": [r.model_dump(mode="json") for r in reminders],
+                    "count": len(reminders),
+                    "summary": summary,
+                    "message": f"Found {len(reminders)} reminders: {summary}",
+                },
+            )
+        except Exception as exc:
+            logger.error("Error listing reminders", error=str(exc))
+            return ToolResult(status="error", error_message=str(exc))
