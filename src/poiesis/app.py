@@ -74,6 +74,8 @@ class PoiesisApp:
                 llm=self.llm,
                 tool_registry=self.tool_registry,
                 memory_service=self.memory,
+                policy_engine=self.policy,
+                confirmation_manager=self.confirmation_manager,
             )
             self._manager = ManagerAgent(
                 llm=self.llm,

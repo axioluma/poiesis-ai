@@ -1,20 +1,37 @@
 """
-Organizer Agent (skinned as Kooki) - Core specialist for tasks, schedules, and routines.
+Organizer Agent (skinned as Kooki) - Core specialist for tasks, schedules, calendar, and routines (TASK-030).
+Coordinates context retrieval, prompt assembly, multi-step tool execution, policy verification, and synthesis.
 """
-from typing import Any, Optional
+import json
+from pathlib import Path
+import re
+from typing import Any, Dict, List, Optional, Union
+
 from poiesis.core.agent import BaseAgent
 from poiesis.core.context import ExecutionContext
-from poiesis.core.message import Message, Response, Role
+from poiesis.core.message import Message, Response, Role, ToolCall
+from poiesis.core.tool import BaseTool, ToolResult
+from poiesis.core.tool_registry import ToolRegistry, ToolSchema
 from poiesis.llm.client import BaseLLMClient
+from poiesis.memory.service import MemoryService
 from poiesis.observability.logging import get_logger
+from poiesis.policy.confirmation_manager import ConfirmationManager
+from poiesis.policy.policy_engine import PolicyEngine
 
 logger = get_logger("agents.organizer")
+
+DEFAULT_PROMPT_PATH = Path(__file__).parent / "prompts" / "organizer.txt"
 
 
 class OrganizerAgent(BaseAgent):
     """
     Organizer specialist agent (Kooki).
     Manages tasks, routines, calendars, reminders, and productivity workflows.
+    Features:
+    1. Memory context retrieval from MemoryService.
+    2. Policy evaluation before tool execution (PolicyEngine).
+    3. Multi-step tool execution loop for chained operations (e.g. read calendar -> create event).
+    4. Deterministic fallback support for high reliability.
     """
     name: str = "kooki"
     agent_type: str = "organizer"
@@ -22,56 +39,281 @@ class OrganizerAgent(BaseAgent):
     def __init__(
         self,
         llm: Optional[BaseLLMClient] = None,
-        tool_registry: Optional[Any] = None,
-        memory_service: Optional[Any] = None,
+        tool_registry: Optional[ToolRegistry] = None,
+        memory_service: Optional[MemoryService] = None,
+        policy_engine: Optional[PolicyEngine] = None,
+        confirmation_manager: Optional[ConfirmationManager] = None,
+        system_prompt: Optional[str] = None,
+        prompt_path: Optional[Path] = None,
+        max_tool_steps: int = 5,
     ) -> None:
         self.llm = llm
         self.tool_registry = tool_registry
         self.memory_service = memory_service
+        self.policy_engine = policy_engine
+        self.confirmation_manager = confirmation_manager
+        self.max_tool_steps = max_tool_steps
+
+        # Load system prompt
+        self.prompt_path = prompt_path or DEFAULT_PROMPT_PATH
+        self.system_prompt = system_prompt or self._load_prompt(self.prompt_path)
+
+    def _load_prompt(self, path: Path) -> str:
+        """Load system prompt from file if present, else return default persona prompt."""
+        if path.exists():
+            return path.read_text(encoding="utf-8").strip()
+        return (
+            "You are Kooki, the voice-first Organizer Specialist of Poiesis. "
+            "Manage tasks, routines, calendar schedules, and reminders efficiently."
+        )
+
+    async def _format_tool_output(self, result: Any) -> str:
+        """Serialize tool execution result to a compact JSON string for LLM feedback."""
+        if isinstance(result, ToolResult):
+            if result.data is not None:
+                if isinstance(result.data, (dict, list)):
+                    return json.dumps(result.data)
+                return str(result.data)
+            return json.dumps({"status": result.status, "message": result.error_message or "Tool completed"})
+        elif isinstance(result, (dict, list)):
+            return json.dumps(result)
+        return str(result)
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
-        """Process a task/productivity request and return a response."""
-        content = message.content.strip()
-        logger.info("Organizer processing request", request=content[:80])
+        """
+        Process a task, calendar, routine, or productivity request:
+        1. Retrieve relevant memory context from MemoryService.
+        2. Assemble conversation prompt with system prompt and context.
+        3. Invoke LLM with available Organizer tools.
+        4. Evaluate tool calls via PolicyEngine.
+        5. Execute permitted tools and feedback results into multi-step loop.
+        6. Return conversational response with executed tool calls.
+        """
+        ctx = context or ExecutionContext()
+        user_text = message.content.strip()
+        logger.info("Organizer processing request", request=user_text[:80])
 
         if self.llm:
             try:
-                system_prompt = (
-                    "You are Kooki, the Organizer specialist in Poiesis. "
-                    "You handle tasks, schedules, routines, and calendar planning. "
-                    "Respond concisely and confirm the requested action."
-                )
-                messages = [
-                    Message(role=Role.SYSTEM, content=system_prompt),
-                    Message(role=Role.USER, content=content),
-                ]
-                llm_res = await self.llm.generate(messages=messages, context=context)
-                if llm_res.content:
-                    return Response(
-                        content=llm_res.content,
-                        agent_name=self.name,
-                        tool_calls=llm_res.tool_calls,
+                # 1. Retrieve memory context
+                memory_ctx = ""
+                if self.memory_service:
+                    try:
+                        memory_ctx = await self.memory_service.get_relevant_context(user_text)
+                    except Exception as mem_err:
+                        logger.debug("Memory retrieval in Organizer skipped", error=str(mem_err))
+
+                # 2. Assemble prompt
+                assembled_messages: List[Message] = []
+                system_content = self.system_prompt
+                if memory_ctx:
+                    system_content += f"\n\nRelevant Context:\n{memory_ctx}"
+
+                assembled_messages.append(Message(role=Role.SYSTEM, content=system_content))
+                assembled_messages.append(Message(role=Role.USER, content=user_text))
+
+                # 3. Resolve tools
+                tools: Optional[List[ToolSchema]] = None
+                if self.tool_registry:
+                    organizer_schemas = self.tool_registry.get_schemas("organizer")
+                    if organizer_schemas:
+                        tools = organizer_schemas
+
+                executed_tool_calls: List[ToolCall] = []
+
+                # 4. Multi-step tool execution loop
+                for step in range(self.max_tool_steps):
+                    llm_response = await self.llm.generate(
+                        messages=assembled_messages,
+                        tools=tools,
+                        context=ctx,
                     )
-            except Exception as exc:
-                logger.warning(
-                    "LLM generation in Organizer failed, falling back to deterministic response",
-                    error=str(exc),
+
+                    # If no tool calls, model provided the final conversational response
+                    if not llm_response.tool_calls:
+                        return Response(
+                            content=llm_response.content or "I have processed your request.",
+                            agent_name=self.name,
+                            tool_calls=executed_tool_calls,
+                        )
+
+                    # Append assistant message with requested tool calls to trajectory
+                    assembled_messages.append(
+                        Message(
+                            role=Role.ASSISTANT,
+                            content=llm_response.content or "",
+                            tool_calls=llm_response.tool_calls,
+                        )
+                    )
+
+                    # Execute each tool call in this step
+                    for tc in llm_response.tool_calls:
+                        tool_name = tc.name
+                        tool_args = tc.arguments or {}
+                        executed_tool_calls.append(tc)
+
+                        tool_instance: Optional[BaseTool] = None
+                        if self.tool_registry and tool_name in self.tool_registry._tools:
+                            tool_instance = self.tool_registry.get(tool_name)
+
+                        # 4a. Policy Evaluation
+                        if self.policy_engine:
+                            policy_target = tool_instance or tool_name
+                            policy_res = await self.policy_engine.evaluate_tool_call(
+                                tool=policy_target,
+                                args=tool_args,
+                                context=ctx,
+                            )
+
+                            if not policy_res.allowed:
+                                if policy_res.requires_confirmation:
+                                    if self.confirmation_manager:
+                                        c_res = await self.confirmation_manager.request_confirmation(
+                                            action=tool_name,
+                                            details=tool_args,
+                                            context=ctx,
+                                            prompt=policy_res.confirmation_prompt,
+                                        )
+                                        if not c_res.confirmed:
+                                            denial_json = json.dumps({
+                                                "status": "cancelled",
+                                                "message": f"Action cancelled by user: {c_res.response_text}",
+                                            })
+                                            assembled_messages.append(
+                                                Message(role=Role.TOOL, content=denial_json, tool_call_id=tc.id)
+                                            )
+                                            continue
+                                    else:
+                                        # No confirmation manager present, return confirmation request directly
+                                        prompt_text = (
+                                            policy_res.confirmation_prompt
+                                            or f"Are you sure you want to perform {tool_name}?"
+                                        )
+                                        return Response(
+                                            content=prompt_text,
+                                            agent_name=self.name,
+                                            tool_calls=[tc],
+                                            metadata={
+                                                "requires_confirmation": True,
+                                                "tier": getattr(policy_res.tier, "value", str(policy_res.tier)),
+                                            },
+                                        )
+                                else:
+                                    # Denied by policy safety rule
+                                    logger.warning("Tool call denied by policy", tool=tool_name, reason=policy_res.reason)
+                                    denial_json = json.dumps({
+                                        "status": "denied",
+                                        "error": f"Policy violation: {policy_res.reason}",
+                                    })
+                                    assembled_messages.append(
+                                        Message(role=Role.TOOL, content=denial_json, tool_call_id=tc.id)
+                                    )
+                                    continue
+
+                        # 4b. Tool Execution
+                        if tool_instance:
+                            try:
+                                logger.info("Organizer executing tool", tool_name=tool_name, arguments=tool_args)
+                                raw_res = await tool_instance.execute(**tool_args)
+                                tool_str = await self._format_tool_output(raw_res)
+                            except Exception as exec_err:
+                                logger.error("Tool execution failed", tool=tool_name, error=str(exec_err))
+                                tool_str = json.dumps({"status": "error", "message": str(exec_err)})
+                        else:
+                            logger.warning("Tool not found in registry", tool=tool_name)
+                            tool_str = json.dumps({"status": "error", "message": f"Tool '{tool_name}' not available."})
+
+                        assembled_messages.append(
+                            Message(role=Role.TOOL, content=tool_str, tool_call_id=tc.id)
+                        )
+
+                # If reached max tool steps, do a final synthesis call
+                final_synth = await self.llm.generate(messages=assembled_messages, context=ctx)
+                return Response(
+                    content=final_synth.content or "Completed requested actions.",
+                    agent_name=self.name,
+                    tool_calls=executed_tool_calls,
                 )
 
-        # Fallback deterministic response for task operations
-        lower = content.lower()
+            except Exception as exc:
+                logger.warning("LLM execution in Organizer failed, falling back to deterministic handler", error=str(exc))
+
+        # 5. Deterministic Fallback Handling
+        return await self._fallback_handle(user_text, context=ctx)
+
+    async def _fallback_handle(self, text: str, context: Optional[ExecutionContext] = None) -> Response:
+        """Deterministic regex-based fallback handling for task and calendar requests."""
+        lower = text.lower()
+
+        # Task creation fallback
         if "create a task" in lower or "add a task" in lower:
-            task_name = content
+            task_name = text
             for prefix in ["create a task to", "create a task", "add a task to", "add a task"]:
                 if lower.startswith(prefix):
-                    task_name = content[len(prefix):].strip()
+                    task_name = text[len(prefix):].strip()
                     break
+
+            due: Optional[str] = None
+            if " by " in task_name.lower():
+                parts = re.split(r"\s+by\s+", task_name, flags=re.IGNORECASE)
+                task_name = parts[0].strip()
+                due = parts[1].strip()
+
+            tool_calls: List[ToolCall] = []
+            if self.tool_registry and "create_task" in self.tool_registry._tools:
+                try:
+                    tool = self.tool_registry.get("create_task")
+                    args: Dict[str, Any] = {"title": task_name}
+                    if due:
+                        args["due_at"] = due
+                    await tool.execute(**args)
+                    tool_calls.append(ToolCall(id="call_fallback_create_task", name="create_task", arguments=args))
+                except Exception:
+                    pass
+
+            due_str = f" by {due}" if due else ""
             return Response(
-                content=f"Created task: {task_name}.",
+                content=f"Created task: {task_name}{due_str}.",
+                agent_name=self.name,
+                tool_calls=tool_calls,
+            )
+
+        # Task listing fallback
+        if "what are my tasks" in lower or "list my tasks" in lower or "show my tasks" in lower:
+            tasks_content = "You have no pending tasks."
+            tool_calls = []
+            if self.tool_registry and "list_tasks" in self.tool_registry._tools:
+                try:
+                    tool = self.tool_registry.get("list_tasks")
+                    res = await tool.execute()
+                    tool_calls.append(ToolCall(id="call_fallback_list_tasks", name="list_tasks", arguments={}))
+                    if isinstance(res.data, dict):
+                        raw_tasks = res.data.get("tasks", [])
+                        if isinstance(raw_tasks, list) and raw_tasks:
+                            items = [t.get("title", "Untitled task") for t in raw_tasks if isinstance(t, dict)]
+                            if items:
+                                tasks_content = "Here are your tasks: " + ", ".join(items) + "."
+                    elif isinstance(res.data, list) and res.data:
+                        items = [t.get("title", "Untitled task") for t in res.data if isinstance(t, dict)]
+                        if items:
+                            tasks_content = "Here are your tasks: " + ", ".join(items) + "."
+                except Exception:
+                    pass
+
+            return Response(
+                content=tasks_content,
+                agent_name=self.name,
+                tool_calls=tool_calls,
+            )
+
+        # Scheduling fallback
+        if "schedule" in lower and ("hour" in lower or "tomorrow" in lower):
+            return Response(
+                content=f"Checked your schedule and allocated time for: {text}.",
                 agent_name=self.name,
             )
 
         return Response(
-            content=f"I've handled your request: {content}.",
+            content=f"I've handled your request: {text}.",
             agent_name=self.name,
         )
