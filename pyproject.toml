@@ -30,7 +30,6 @@ dependencies = [
     "miniaudio>=1.61",
     "soxr>=1.1.0",
     "pyyaml>=6.0.3",
-    "mss>=10.2.0",
 ]
 
 [project.optional-dependencies]
