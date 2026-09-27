@@ -73,12 +73,24 @@ def format_memory_confirmation(fact: str) -> str:
     return f"I'll remember that {natural_fact}."
 
 RE_REMEMBER_MEMORY = re.compile(
-    r"(?i)^(?:please\s+)?(?:remember\s+(?:that|about)?|keep\s+in\s+mind\s+that|save\s+(?:the\s+)?memory\s+that)\s+(.+)$"
+    r"(?i)^(?:please\s+)?(?:"
+    r"remember\s+(?:that|about)?|"
+    r"add\s+that|"
+    r"add\s+(?:a\s+|the\s+)?(?:preference|fact|memory)\s+that|"
+    r"keep\s+in\s+mind\s+that|"
+    r"save\s+(?:(?:a\s+|the\s+)?(?:memory|preference|fact)\s+)?that|"
+    r"note\s+that|"
+    r"make\s+a\s+note\s+that"
+    r")\s+(.+)$"
 )
 
 RE_FORGET_MEMORY = re.compile(
-    r"(?i)^(?:please\s+)?(?:forget\s+(?:that|about)?|delete\s+(?:the\s+)?memory\s+(?:about|that)?|"
-    r"remove\s+(?:the\s+)?memory\s+(?:about|that)?|erase\s+(?:the\s+)?memory\s+(?:about|that)?)\s+(.+)$"
+    r"(?i)^(?:please\s+)?(?:"
+    r"forget\s+(?:that|about)?|"
+    r"delete\s+(?:(?:a\s+|the\s+)?(?:memory|preference|fact)\s+)?(?:about|that)?|"
+    r"remove\s+(?:(?:a\s+|the\s+)?(?:memory|preference|fact)\s+)?(?:about|that)?|"
+    r"erase\s+(?:(?:a\s+|the\s+)?(?:memory|preference|fact)\s+)?(?:about|that)?"
+    r")\s+(.+)$"
 )
 
 RE_UPDATE_MEMORY = re.compile(
@@ -101,9 +113,17 @@ CATEGORY_SYNONYMS = {
 
 
 def strip_conversational_prefixes(text: str) -> str:
-    """Strip common conversational prefixes like 'ok now tell me', 'can you please', etc."""
+    """Strip common conversational prefixes like 'ok now tell me', 'can you please', 'i need you to', etc."""
     cleaned = text.strip()
-    prefix_pattern = r"(?i)^(?:ok\s+|okay\s+|hey\s+|so\s+|well\s+)?(?:please\s+)?(?:can\s+you\s+|could\s+you\s+)?(?:now\s+)?(?:tell\s+me\s+)?"
+    prefix_pattern = (
+        r"(?i)^(?:ok\s+|okay\s+|hey\s+|so\s+|well\s+)?"
+        r"(?:please\s+)?"
+        r"(?:i\s+(?:need|want)\s+(?:you\s+)?to\s+|i\s+(?:need|want)\s+to\s+)?"
+        r"(?:can\s+you\s+|could\s+you\s+|would\s+you\s+)?"
+        r"(?:please\s+)?"
+        r"(?:now\s+)?"
+        r"(?:tell\s+me\s+)?"
+    )
     subbed = re.sub(prefix_pattern, "", cleaned).strip()
     return subbed if subbed else cleaned
 
@@ -121,6 +141,10 @@ class MemoryCommandHandler:
         """Check if an utterance is a memory management command."""
         normalized = strip_conversational_prefixes(text)
         if not normalized:
+            return False
+
+        # Guard: never intercept tasks, routines, meetings, reminders, or emails as memory commands
+        if re.search(r"(?i)\b(?:task|tasks|todo|to-do|routine|routines|meeting|meetings|reminder|reminders|calendar|email|emails)\b", normalized):
             return False
 
         if RE_REMEMBER_MEMORY.match(normalized):
@@ -171,7 +195,10 @@ class MemoryCommandHandler:
             deleted = await self.memory_service.delete_by_description(target_desc)
             if deleted:
                 logger.info("Memory deleted via command", query=target_desc, memory_id=deleted.id)
-                return f"I've forgotten that: {deleted.content}"
+                natural_content = convert_to_second_person(deleted.content)
+                if deleted.content.startswith("User "):
+                    return f"I've forgotten that: {deleted.content}"
+                return f"I've forgotten that: {natural_content}."
             else:
                 return f"I couldn't find a memory matching '{target_desc}'."
 

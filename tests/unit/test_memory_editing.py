@@ -255,3 +255,39 @@ async def test_conversational_formatting_for_user_preferences(tmp_path: Path):
         await db.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_remove_and_add_memory_natural_phrasing(tmp_path: Path):
+    """
+    Verify:
+    1. 'I need you to add that i like ice cream' saves memory in database and acknowledges specifically.
+    2. 'remove that i like dark mode' deletes memory from database and acknowledges specifically.
+    """
+    db, vector_store, service, handler = await setup_memory_editing_env(tmp_path)
+    try:
+        # 1. Add via conversational phrasing
+        cmd_add = "I need you to add that i like ice cream"
+        assert handler.is_memory_command(cmd_add)
+        res_add = await handler.handle_command(cmd_add)
+        assert "I'll remember that you like ice cream." == res_add
+
+        # Verify actually persisted in DB and Chroma
+        mems = await service.list_by_category("preference")
+        assert any("ice cream" in m.content for m in mems)
+
+        # 2. Pre-seed dark mode preference
+        await service.store("i like dark mode", category="preference")
+
+        # 3. Remove via conversational phrasing
+        cmd_remove = "remove that i like dark mode"
+        assert handler.is_memory_command(cmd_remove)
+        res_remove = await handler.handle_command(cmd_remove)
+        assert "I've forgotten that: you like dark mode." == res_remove
+
+        # Verify actually deleted from DB and Chroma
+        mems_after = await service.list_by_category("preference")
+        assert not any("dark mode" in m.content for m in mems_after)
+    finally:
+        await db.disconnect()
+
+
+

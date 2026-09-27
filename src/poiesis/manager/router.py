@@ -82,6 +82,7 @@ RE_SYSTEM_TOOL = re.compile(
 
 RE_MEMORY = re.compile(
     r"\b(?:remember|memories|memory|preference|preferences|forget|myself|my\s+self)\b|"
+    r"\b(?:remove|delete|erase|add)\s+that\b|"
     r"\b(?:update|change)\s+(?:my\s+)?(?:preference|schedule|work\s+schedule|routine|profile)\b",
     re.IGNORECASE,
 )
