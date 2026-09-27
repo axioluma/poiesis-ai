@@ -5,7 +5,12 @@ Exports task CRUD tools and registration helper.
 from typing import Optional
 from poiesis.core.tool_registry import ToolRegistry
 from poiesis.database.connection import Database
-from poiesis.tools.tasks.common import InvalidTaskError, TaskNotFoundError, ToolError
+from poiesis.tools.tasks.common import (
+    InvalidTaskError,
+    TaskNotFoundError,
+    ToolError,
+    compute_deadline_flag,
+)
 from poiesis.tools.tasks.complete import CompleteTaskTool, complete_task
 from poiesis.tools.tasks.create import CreateTaskTool, create_task
 from poiesis.tools.tasks.delete import BulkDeleteTasksTool, DeleteTaskTool, bulk_delete_tasks, delete_task
@@ -18,6 +23,7 @@ __all__ = [
     "create_task",
     "get_task",
     "list_tasks",
+    "compute_deadline_flag",
     "update_task",
     "complete_task",
     "set_priority",

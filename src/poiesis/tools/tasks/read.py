@@ -10,7 +10,12 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
-from poiesis.tools.tasks.common import get_db, parse_due_date, resolve_task_by_id_or_title
+from poiesis.tools.tasks.common import (
+    compute_deadline_flag,
+    get_db,
+    parse_due_date,
+    resolve_task_by_id_or_title,
+)
 
 logger = get_logger("tools.tasks.read")
 
@@ -100,9 +105,12 @@ class GetTaskTool(BaseTool):
                     status="error",
                     error_message=f"Task not found (query: id='{task_id}', title='{title}').",
                 )
+            task_dict = task.model_dump(mode="json")
+            flag = compute_deadline_flag(task.due_at, is_done=(task.status == TaskStatus.DONE))
+            task_dict["flag"] = flag
             return ToolResult(
                 status="success",
-                data={"task": task.model_dump(mode="json"), "id": task.id, "title": task.title},
+                data={"task": task_dict, "id": task.id, "title": task.title, "flag": flag},
             )
         except Exception as exc:
             logger.error("Error retrieving task", error=str(exc))
@@ -163,12 +171,34 @@ class ListTasksTool(BaseTool):
                 limit=limit,
                 db=self.db,
             )
+            task_dicts = []
+            overdue_count = 0
+            due_today_count = 0
+            for t in tasks:
+                t_dict = t.model_dump(mode="json")
+                flag = compute_deadline_flag(t.due_at, is_done=(t.status == TaskStatus.DONE))
+                t_dict["flag"] = flag
+                if flag == "overdue":
+                    overdue_count += 1
+                elif flag == "due_today":
+                    due_today_count += 1
+                task_dicts.append(t_dict)
+
+            status_notes = []
+            if overdue_count > 0:
+                status_notes.append(f"{overdue_count} overdue")
+            if due_today_count > 0:
+                status_notes.append(f"{due_today_count} due today")
+            note_str = f" ({', '.join(status_notes)})" if status_notes else ""
+
             return ToolResult(
                 status="success",
                 data={
-                    "tasks": [t.model_dump(mode="json") for t in tasks],
+                    "tasks": task_dicts,
                     "count": len(tasks),
-                    "message": f"Found {len(tasks)} tasks.",
+                    "overdue_count": overdue_count,
+                    "due_today_count": due_today_count,
+                    "message": f"Found {len(tasks)} tasks{note_str}.",
                 },
             )
         except Exception as exc:

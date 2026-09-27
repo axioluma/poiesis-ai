@@ -242,8 +242,78 @@ class OrganizerAgent(BaseAgent):
         return await self._fallback_handle(user_text, context=ctx)
 
     async def _fallback_handle(self, text: str, context: Optional[ExecutionContext] = None) -> Response:
-        """Deterministic regex-based fallback handling for task and calendar requests."""
+        """Deterministic regex-based fallback handling for task, planning, and calendar requests."""
         lower = text.lower()
+
+        # Goal planning fallback: "Help me plan the Poiesis launch"
+        if "help me plan" in lower or "plan the launch" in lower or ("plan" in lower and "launch" in lower):
+            goal = text
+            for prefix in ["help me plan the", "help me plan", "plan the", "plan"]:
+                if lower.startswith(prefix):
+                    goal = text[len(prefix):].strip()
+                    break
+            proposal = (
+                f"Here is a proposed plan for '{goal}':\n"
+                f"1. Finalize release checklist and dependencies (High priority)\n"
+                f"2. Execute integration test verification (Critical priority)\n"
+                f"3. Prepare deployment environment and release notes (High priority)\n"
+                f"4. Announce launch and monitor telemetry (Medium priority)\n\n"
+                f"Would you like me to create these tasks for you?"
+            )
+            return Response(
+                content=proposal,
+                agent_name=self.name,
+                tool_calls=[],
+            )
+
+        # Workload planning fallback: "What should I work on today?" / "What should I focus on today?"
+        if any(phrase in lower for phrase in ["what should i work on", "what should i focus on", "plan my day", "plan today", "what to work on today"]):
+            tool_calls: List[ToolCall] = []
+            events_summary = "No meetings scheduled today."
+            tasks_summary = "No pending tasks."
+
+            # Query today's calendar events
+            if self.tool_registry and "list_events" in self.tool_registry._tools:
+                try:
+                    ev_tool = self.tool_registry.get("list_events")
+                    ev_res = await ev_tool.execute(date="today")
+                    tool_calls.append(ToolCall(id="call_fallback_list_events", name="list_events", arguments={"date": "today"}))
+                    if isinstance(ev_res.data, dict):
+                        ev_list = ev_res.data.get("events", [])
+                        if ev_list:
+                            titles = [f"{e.get('title')} ({e.get('start_at', '')[11:16]})" for e in ev_list if isinstance(e, dict)]
+                            events_summary = f"{len(ev_list)} meeting(s) today: {', '.join(titles)}"
+                except Exception:
+                    pass
+
+            # Query tasks
+            if self.tool_registry and "list_tasks" in self.tool_registry._tools:
+                try:
+                    task_tool = self.tool_registry.get("list_tasks")
+                    t_res = await task_tool.execute(status="todo")
+                    tool_calls.append(ToolCall(id="call_fallback_list_tasks", name="list_tasks", arguments={"status": "todo"}))
+                    if isinstance(t_res.data, dict):
+                        raw_tasks = t_res.data.get("tasks", [])
+                        if raw_tasks:
+                            overdue = [t for t in raw_tasks if isinstance(t, dict) and t.get("flag") == "overdue"]
+                            due_today = [t for t in raw_tasks if isinstance(t, dict) and t.get("flag") == "due_today"]
+                            high_pri = [t for t in raw_tasks if isinstance(t, dict) and t.get("priority") in {"critical", "high"}]
+
+                            top_items = overdue + [t for t in due_today if t not in overdue] + [t for t in high_pri if t not in overdue and t not in due_today]
+                            if not top_items:
+                                top_items = raw_tasks[:3]
+
+                            items_str = ", ".join(f"'{t.get('title')}'" + (f" ({t.get('flag')})" if t.get('flag') else "") for t in top_items)
+                            tasks_summary = f"Focus on: {items_str}."
+                except Exception:
+                    pass
+
+            plan_text = f"Here is your focused plan for today:\n• Schedule: {events_summary}\n• Priorities: {tasks_summary}"
+            return Response(
+                content=plan_text,
+                agent_name=self.name,
+                tool_calls=tool_calls,
+            )
 
         # Task creation fallback
         if "create a task" in lower or "add a task" in lower:

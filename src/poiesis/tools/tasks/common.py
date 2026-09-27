@@ -91,6 +91,41 @@ def parse_due_date(val: Optional[Union[str, datetime]]) -> Optional[datetime]:
     return None
 
 
+def compute_deadline_flag(
+    due_at: Optional[Union[datetime, str]],
+    is_done: bool = False,
+    now: Optional[datetime] = None,
+) -> Optional[str]:
+    """
+    Compute deadline status flag for a task:
+    - 'overdue': due_at is before now (and not done)
+    - 'due_today': due_at is within today's date
+    - 'due_soon': due_at is within the next 48 hours
+    - 'upcoming': due_at is further in the future
+    - None: no due_at specified or task already completed
+    """
+    if not due_at or is_done:
+        return None
+
+    dt = parse_due_date(due_at) if isinstance(due_at, str) else due_at
+    if not dt:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+
+    current_now = now or datetime.now(timezone.utc)
+    if current_now.tzinfo is None:
+        current_now = current_now.replace(tzinfo=timezone.utc)
+
+    if dt < current_now:
+        return "overdue"
+    if dt.date() == current_now.date():
+        return "due_today"
+    if dt <= current_now + timedelta(hours=48):
+        return "due_soon"
+    return "upcoming"
+
+
 async def resolve_task_by_id_or_title(
     conn: aiosqlite.Connection,
     task_id: Optional[str] = None,

@@ -4,7 +4,7 @@ Shared utilities, exceptions, datetime parsing, and database helpers for calenda
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import re
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 import aiosqlite
 from pydantic import BaseModel, Field
 
@@ -151,3 +151,27 @@ async def resolve_event_by_id_or_title(
             return dict(row)
 
     return None
+
+
+async def check_event_conflicts(
+    conn: aiosqlite.Connection,
+    start_at: datetime,
+    end_at: datetime,
+    exclude_event_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Find existing calendar events overlapping with the requested [start_at, end_at] window."""
+    start_iso = start_at.isoformat()
+    end_iso = end_at.isoformat()
+    sql = """
+        SELECT * FROM calendar_events
+        WHERE start_at < ? AND end_at > ?
+    """
+    params: List[Any] = [end_iso, start_iso]
+    if exclude_event_id:
+        sql += " AND id != ?"
+        params.append(exclude_event_id)
+    sql += " ORDER BY start_at ASC;"
+
+    cursor = await conn.execute(sql, params)
+    rows = await cursor.fetchall()
+    return [dict(r) for r in rows]

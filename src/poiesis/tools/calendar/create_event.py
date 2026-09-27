@@ -12,7 +12,12 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import CalendarEventModel
 from poiesis.observability.logging import get_logger
-from poiesis.tools.calendar.common import InvalidEventError, get_db, parse_datetime_or_relative
+from poiesis.tools.calendar.common import (
+    InvalidEventError,
+    check_event_conflicts,
+    get_db,
+    parse_datetime_or_relative,
+)
 
 logger = get_logger("tools.calendar.create")
 
@@ -146,6 +151,17 @@ class CreateEventTool(BaseTool):
                 location=location,
                 is_all_day=is_all_day,
             )
+
+            # Check for scheduling conflicts before creating
+            active_db = await get_db(self.db)
+            parsed_start = parse_datetime_or_relative(validated.start_at)
+            parsed_end = parse_datetime_or_relative(validated.end_at) if validated.end_at else (parsed_start + timedelta(hours=1) if parsed_start else None)
+
+            conflicts: List[Dict[str, Any]] = []
+            if parsed_start and parsed_end:
+                async with active_db.transaction() as conn:
+                    conflicts = await check_event_conflicts(conn, start_at=parsed_start, end_at=parsed_end)
+
             event = await create_event(
                 title=validated.title,
                 start_at=validated.start_at,
@@ -156,6 +172,12 @@ class CreateEventTool(BaseTool):
                 db=self.db,
             )
             time_str = event.start_at.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
+
+            conflict_warning: Optional[str] = None
+            if conflicts:
+                conflict_names = ", ".join(f"'{c['title']}' ({c['start_at']} to {c['end_at']})" for c in conflicts)
+                conflict_warning = f"Conflict warning: This event overlaps with existing event(s): {conflict_names}."
+
             return ToolResult(
                 status="success",
                 data={
@@ -164,7 +186,10 @@ class CreateEventTool(BaseTool):
                     "title": event.title,
                     "start_at": event.start_at.isoformat(),
                     "end_at": event.end_at.isoformat(),
-                    "message": f"Event '{event.title}' scheduled for {time_str}.",
+                    "has_conflict": bool(conflicts),
+                    "conflicts": conflicts,
+                    "conflict_warning": conflict_warning,
+                    "message": f"Event '{event.title}' scheduled for {time_str}." + (f" {conflict_warning}" if conflict_warning else ""),
                 },
             )
         except Exception as exc:
