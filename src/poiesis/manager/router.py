@@ -75,7 +75,7 @@ ROUTER_SYSTEM_PROMPT = (
 
 # Heuristic patterns for deterministic fallback
 RE_SYSTEM_TOOL = re.compile(
-    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute)\b|"
+    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute|system\s+status|system\s+info|hardware\s+status|status)\b|"
     r"\b(?:open|launch|close|quit|start)\s+(?:app|application|spotify|terminal|browser|chrome|firefox)\b",
     re.IGNORECASE,
 )
@@ -159,12 +159,19 @@ class ManagerRouter:
                 reasoning="Empty input defaulted to direct response.",
             )
 
-        # Fast-path for unambiguous hardware controls and memory commands
+        # Fast-path for unambiguous hardware controls, organizer tasks, and memory commands
         if RE_SYSTEM_TOOL.search(content_clean):
             return RoutingDecision(
                 intent=RouteIntent.SYSTEM_TOOL,
                 confidence=1.0,
                 reasoning="Fast-path matched system tool keyword.",
+            )
+
+        if RE_ORGANIZER.search(content_clean):
+            return RoutingDecision(
+                intent=RouteIntent.ORGANIZER_DELEGATE,
+                confidence=1.0,
+                reasoning="Fast-path matched organizer keyword.",
             )
 
         if RE_MEMORY.search(content_clean):

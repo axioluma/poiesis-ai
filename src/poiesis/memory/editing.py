@@ -16,12 +16,35 @@ logger = get_logger("memory.editing")
 
 # --- Intent Matching Patterns ---
 RE_LIST_MEMORIES = re.compile(
-    r"(?i)^(?:what\s+do\s+you\s+(?:remember|know)\s+about\s+(?:me|my\s+(\w+))|"
+    r"(?i)^(?:what\s+do\s+you\s+(?:remember|know)\s+about\s+(?:me|my\s+(\w+)|(.+?))|"
     r"(?:(?:tell\s+me|what\s+do\s+you\s+(?:know|remember))\s+)?about\s+my\s*self|"
     r"list\s+(?:my\s+)?(?:all\s+)?(\w+\s+)?memories|"
     r"show\s+(?:my\s+)?(?:all\s+)?(\w+\s+)?memories|"
-    r"what\s+(?:are|is)\s+(?:my\s+)?(\w+))\??$"
+    r"what\s+(?:are|is)\s+(?:my\s+)?(preferences?|facts?|projects?|people|persons?|events?|knowledge|memories))\??$"
 )
+
+def format_memory_confirmation(fact: str) -> str:
+    """Format memory confirmation naturally by converting first-person pronouns to second-person."""
+    words = fact.strip().split()
+    converted_words = []
+    pronoun_map = {
+        "my": "your",
+        "i": "you",
+        "me": "you",
+        "mine": "yours",
+        "myself": "yourself",
+        "am": "are",
+    }
+    for w in words:
+        lower_w = w.lower().rstrip(".,!?")
+        punct = w[len(lower_w):]
+        if lower_w in pronoun_map:
+            rep = pronoun_map[lower_w]
+            converted_words.append(rep + punct)
+        else:
+            converted_words.append(w)
+    natural_fact = " ".join(converted_words)
+    return f"I'll remember that {natural_fact}."
 
 RE_REMEMBER_MEMORY = re.compile(
     r"(?i)^(?:please\s+)?(?:remember\s+(?:that|about)?|keep\s+in\s+mind\s+that|save\s+(?:the\s+)?memory\s+that)\s+(.+)$"
@@ -113,7 +136,7 @@ class MemoryCommandHandler:
                 metadata={"source": "user_explicit", "confidence": 1.0},
             )
             logger.info("Memory saved via command", content=fact, memory_id=saved.id, category=cat.value)
-            return f"I'll remember that: {fact}."
+            return format_memory_confirmation(fact)
 
         # 1. Delete / Forget Memory Command
         m_forget = RE_FORGET_MEMORY.match(normalized)

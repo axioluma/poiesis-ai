@@ -93,6 +93,13 @@ class OrganizerAgent(BaseAgent):
         user_text = message.content.strip()
         logger.info("Organizer processing request", request=user_text[:80])
 
+        # Direct identity inquiry response (prevents invoking random tools like read_email)
+        if re.search(r"(?i)\b(?:who\s+(?:are\s+you|am\s+i\s+(?:speaking|talking)\s+with|is\s+this)|what\s+is\s+your\s+name|who's\s+this)\b", user_text):
+            return Response(
+                content="I'm Kooki, your voice-first Organizer Specialist in Poiesis. I manage your tasks, daily routines, calendar schedules, reminders, and emails.",
+                agent_name=self.name,
+            )
+
         if self.llm:
             try:
                 # 1. Retrieve memory context

@@ -4,6 +4,7 @@ Coordinates context retrieval, prompt assembly, direct reasoning, system tool ex
 and specialist delegation (TASK-026).
 """
 import re
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from poiesis.core.agent import BaseAgent
@@ -27,6 +28,10 @@ RE_SWITCH_TO_ORGANIZER = re.compile(
     r"\b(?:switch|talk|connect|speak)\s+(?:to|with)\s+(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organizer|kooki)\b|"
     r"\b(?:i\s+want\s+to\s+talk\s+to\s+(?:my\s+)?(?:the\s+)?(organizer|kooki))\b",
     re.IGNORECASE,
+)
+
+RE_IDENTITY_INQUIRY = re.compile(
+    r"(?i)\b(?:who\s+(?:are\s+you|am\s+i\s+(?:speaking|talking)\s+with|is\s+this)|what\s+is\s+your\s+name|who's\s+this)\b"
 )
 
 DELEGATE_ORGANIZER_TOOL = ToolSchema(
@@ -252,7 +257,19 @@ class ManagerAgent(BaseAgent):
                     tool_calls=organizer_resp.tool_calls,
                 )
 
-        # 3. Check for explicit switch to specialist command (TASK-027)
+        # 3. Check for direct identity inquiry (e.g. "Who am I speaking with right now?")
+        if RE_IDENTITY_INQUIRY.search(user_text):
+            reply = (
+                "I'm Kairo, your executive Manager Agent in Poiesis. "
+                "I coordinate your system, oversee your memory and preferences, and work closely with specialists like Kooki (Organizer) to manage your tasks and schedule."
+            )
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=reply)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+            return Response(content=reply, agent_name=self.agent_type)
+
+        # 4. Check for explicit switch to specialist command (TASK-027)
         if RE_SWITCH_TO_ORGANIZER.search(user_text):
             self.current_mode = "organizer"
             ctx.current_agent = "organizer"
@@ -264,7 +281,37 @@ class ManagerAgent(BaseAgent):
                 await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
             return Response(content=reply, agent_name="kooki")
 
-        # 4. Retrieve memory context and recent conversation turns
+        # 5. Check routing decision (TASK-028)
+        decision: Optional[RoutingDecision] = None
+        if hasattr(self, "router") and self.router:
+            decision = await self.router.route(user_text, context=ctx)
+            if decision.intent == RouteIntent.ORGANIZER_DELEGATE:
+                organizer = self.get_organizer()
+                if organizer:
+                    logger.info("Manager delegating directly to Organizer", instruction=user_text)
+                    tc = ToolCall(
+                        id=f"call_{uuid.uuid4().hex[:8]}",
+                        name="delegate_to_organizer",
+                        arguments={"instruction": user_text},
+                    )
+                    organizer_resp = await organizer.run(
+                        Message(role=Role.USER, content=user_text),
+                        context=ctx,
+                    )
+                    final_content = organizer_resp.content
+                    if self.conversation_store:
+                        await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                        await self.conversation_store.save_turn(
+                            Message(role=Role.ASSISTANT, content=final_content),
+                            session_id=ctx.session_id,
+                        )
+                    return Response(
+                        content=final_content,
+                        agent_name=self.agent_type,
+                        tool_calls=[tc] + (organizer_resp.tool_calls or []),
+                    )
+
+        # 6. Retrieve memory context and recent conversation turns
         memory_ctx = ""
         if self.memory_service:
             memory_ctx = await self.memory_service.get_relevant_context(user_text)
@@ -276,7 +323,7 @@ class ManagerAgent(BaseAgent):
                 session_id=ctx.session_id,
             )
 
-        # 5. Assemble prompt
+        # 7. Assemble prompt
         if self.memory_service:
             assembled_messages = self.memory_service.assemble_prompt(
                 system_prompt=self.system_prompt,
@@ -291,10 +338,9 @@ class ManagerAgent(BaseAgent):
                 Message(role=Role.USER, content=user_text),
             ]
 
-        # 6. Gather available tools for the Manager based on Router Intent (TASK-028)
+        # 8. Gather available tools for the Manager based on Router Intent (TASK-028)
         tools: Optional[List[ToolSchema]] = None
-        if hasattr(self, "router") and self.router:
-            decision = await self.router.route(user_text, context=ctx)
+        if decision:
             if decision.intent == RouteIntent.DIRECT_RESPONSE:
                 tools = None
             elif decision.intent == RouteIntent.SYSTEM_TOOL:
@@ -385,6 +431,59 @@ class ManagerAgent(BaseAgent):
                         agent_name=self.agent_type,
                         tool_calls=[tc],
                     )
+
+        # Safety net: If LLM output text pseudo-code "delegate_to_organizer(...)" instead of structured tool call
+        if "delegate_to_organizer" in (llm_response.content or ""):
+            organizer = self.get_organizer()
+            if organizer:
+                logger.info("Manager executing text-based delegate_to_organizer fallback", query=user_text)
+                tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name="delegate_to_organizer", arguments={"instruction": user_text})
+                organizer_resp = await organizer.run(
+                    Message(role=Role.USER, content=user_text),
+                    context=ctx,
+                )
+                final_content = organizer_resp.content
+                if self.conversation_store:
+                    await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                    await self.conversation_store.save_turn(
+                        Message(role=Role.ASSISTANT, content=final_content),
+                        session_id=ctx.session_id,
+                    )
+                return Response(
+                    content=final_content,
+                    agent_name=self.agent_type,
+                    tool_calls=[tc] + (organizer_resp.tool_calls or []),
+                )
+
+        # Fallback for system tool execution if LLM failed to emit a tool call
+        if decision and decision.intent == RouteIntent.SYSTEM_TOOL:
+            tool_to_call = None
+            if re.search(r"\b(?:battery)\b", user_text, re.I) and "get_battery_status" in (self.tool_registry._tools if self.tool_registry else {}):
+                tool_to_call = "get_battery_status"
+            elif re.search(r"\b(?:wifi)\b", user_text, re.I) and "get_wifi_status" in (self.tool_registry._tools if self.tool_registry else {}):
+                tool_to_call = "get_wifi_status"
+            elif re.search(r"\b(?:bluetooth)\b", user_text, re.I) and "get_bluetooth_status" in (self.tool_registry._tools if self.tool_registry else {}):
+                tool_to_call = "get_bluetooth_status"
+            elif "get_system_info" in (self.tool_registry._tools if self.tool_registry else {}):
+                tool_to_call = "get_system_info"
+
+            if tool_to_call:
+                logger.info("Manager auto-executing system tool fallback", tool_name=tool_to_call)
+                tool = self.tool_registry.get(tool_to_call)
+                tool_res = await tool.execute()
+                result_msg = self._format_tool_result_response(tool_to_call, {}, tool_res)
+                tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name=tool_to_call, arguments={})
+                if self.conversation_store:
+                    await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                    await self.conversation_store.save_turn(
+                        Message(role=Role.ASSISTANT, content=result_msg),
+                        session_id=ctx.session_id,
+                    )
+                return Response(
+                    content=result_msg,
+                    agent_name=self.agent_type,
+                    tool_calls=[tc],
+                )
 
         # 8. Direct Response
         response_content = llm_response.content or "I understand."

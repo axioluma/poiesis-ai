@@ -188,6 +188,7 @@ class SystemInfoTool(BaseTool):
                 f"Battery: {bat.get('percentage', 100)}% ({bat.get('status', 'OK')}). "
                 f"WiFi: {'Connected to ' + wifi.get('ssid') if wifi.get('connected') and wifi.get('ssid') else 'Disconnected'}."
             )
+            info["message"] = msg
             return ToolResult(
                 status="success",
                 data=info,

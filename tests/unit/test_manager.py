@@ -391,3 +391,69 @@ async def test_specialist_mode_exit_detection_via_llm(tmp_path: Path):
         await db.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_manager_identity_inquiry(tmp_path: Path):
+    """Verify that Manager introduces Kairo when asked 'Who am I speaking with right now?'."""
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        mock_llm = MockLLMClient()
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        resp = await manager.run(Message(role=Role.USER, content="Who am I speaking with right now?"))
+        assert resp.agent_name == "manager"
+        assert "Kairo" in resp.content
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_system_status_fallback_and_task_queries(tmp_path: Path):
+    """
+    Verify:
+    1. 'What is the current system status?' executes system_info fallback instead of hallucinating.
+    2. 'Add a task to buy groceries by tomorrow' delegates to organizer without plain text code.
+    3. 'What are my tasks?' is not intercepted as a memory query.
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        from poiesis.tools.system.system_info import SystemInfoTool
+        tool_registry.register(SystemInfoTool())
+
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        mock_llm = MockLLMClient(fixed_response=LLMResponse(content="I think battery is 85%."))
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        # 1. System status
+        resp_status = await manager.run(Message(role=Role.USER, content="What is the current system status?"))
+        assert resp_status.agent_name == "manager"
+        assert resp_status.tool_calls is not None
+        assert any(tc.name == "get_system_info" for tc in resp_status.tool_calls)
+        assert "System:" in resp_status.content or "Battery:" in resp_status.content
+
+        # 2. Add task delegation
+        resp_task = await manager.run(Message(role=Role.USER, content="Add a task to buy groceries by tomorrow"))
+        assert resp_task.agent_name == "manager"
+        assert "delegate_to_organizer" not in resp_task.content  # No raw code string in content!
+        assert any(tc.name == "delegate_to_organizer" for tc in resp_task.tool_calls)
+
+        # 3. What are my tasks should not be treated as a memory query
+        assert not manager.memory_handler.is_memory_command("What are my tasks?")
+    finally:
+        await db.disconnect()
+
+
+
