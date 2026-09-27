@@ -22,6 +22,23 @@ logger = get_logger("agents.organizer")
 
 DEFAULT_PROMPT_PATH = Path(__file__).parent / "prompts" / "organizer.txt"
 
+READ_ONLY_TOOLS = {
+    "list_tasks",
+    "get_task",
+    "search_tasks",
+    "list_events",
+    "get_event",
+    "read_calendar",
+    "find_availability",
+    "list_routines",
+    "get_routine",
+    "list_reminders",
+    "get_reminder",
+    "search_emails",
+    "read_email",
+    "list_emails",
+}
+
 
 class OrganizerAgent(BaseAgent):
     """
@@ -127,37 +144,66 @@ class OrganizerAgent(BaseAgent):
                         tools = organizer_schemas
 
                 executed_tool_calls: List[ToolCall] = []
+                executed_signatures: set = set()
+                last_tool_message: Optional[str] = None
+                has_mutating_action: bool = False
 
                 # 4. Multi-step tool execution loop
                 for step in range(self.max_tool_steps):
+                    # Once a mutating action (e.g. create_task) has executed, do not pass tools again to prevent infinite loop
+                    current_tools = None if has_mutating_action else tools
+
                     llm_response = await self.llm.generate(
                         messages=assembled_messages,
-                        tools=tools,
+                        tools=current_tools,
                         context=ctx,
                     )
 
                     # If no tool calls, model provided the final conversational response
                     if not llm_response.tool_calls:
+                        content = llm_response.content or last_tool_message or "I have processed your request."
+                        if re.search(r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b", content):
+                            content = (
+                                last_tool_message
+                                or (f"I've added the task '{executed_tool_calls[-1].arguments.get('title')}' for you." if executed_tool_calls else "I have completed your request.")
+                            )
                         return Response(
-                            content=llm_response.content or "I have processed your request.",
+                            content=content,
                             agent_name=self.name,
                             tool_calls=executed_tool_calls,
                         )
+
+                    # Filter out duplicate tool calls with the exact same arguments
+                    unique_tool_calls: List[ToolCall] = []
+                    for tc in llm_response.tool_calls:
+                        sig = f"{tc.name}:{json.dumps(tc.arguments or {}, sort_keys=True)}"
+                        if sig in executed_signatures:
+                            logger.warning("Organizer skipping duplicate tool call", tool=tc.name, arguments=tc.arguments)
+                            continue
+                        executed_signatures.add(sig)
+                        unique_tool_calls.append(tc)
+
+                    if not unique_tool_calls:
+                        # All tool calls in this step were duplicates; finish loop
+                        break
 
                     # Append assistant message with requested tool calls to trajectory
                     assembled_messages.append(
                         Message(
                             role=Role.ASSISTANT,
                             content=llm_response.content or "",
-                            tool_calls=llm_response.tool_calls,
+                            tool_calls=unique_tool_calls,
                         )
                     )
 
                     # Execute each tool call in this step
-                    for tc in llm_response.tool_calls:
+                    for tc in unique_tool_calls:
                         tool_name = tc.name
                         tool_args = tc.arguments or {}
                         executed_tool_calls.append(tc)
+
+                        if tool_name not in READ_ONLY_TOOLS:
+                            has_mutating_action = True
 
                         tool_instance: Optional[BaseTool] = None
                         if self.tool_registry and tool_name in self.tool_registry._tools:
@@ -223,6 +269,11 @@ class OrganizerAgent(BaseAgent):
                                 logger.info("Organizer executing tool", tool_name=tool_name, arguments=tool_args)
                                 raw_res = await tool_instance.execute(**tool_args)
                                 tool_str = await self._format_tool_output(raw_res)
+                                if isinstance(raw_res, ToolResult) and raw_res.data and isinstance(raw_res.data, dict):
+                                    if "message" in raw_res.data:
+                                        last_tool_message = raw_res.data["message"]
+                                    elif "title" in raw_res.data:
+                                        last_tool_message = f"Task '{raw_res.data['title']}' created successfully."
                             except Exception as exec_err:
                                 logger.error("Tool execution failed", tool=tool_name, error=str(exec_err))
                                 tool_str = json.dumps({"status": "error", "message": str(exec_err)})
@@ -234,10 +285,16 @@ class OrganizerAgent(BaseAgent):
                             Message(role=Role.TOOL, content=tool_str, tool_call_id=tc.id)
                         )
 
-                # If reached max tool steps, do a final synthesis call
+                # If reached max tool steps or broke early, do a final synthesis call
                 final_synth = await self.llm.generate(messages=assembled_messages, context=ctx)
+                synth_content = final_synth.content or last_tool_message or "Completed requested actions."
+                if re.search(r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b", synth_content):
+                    synth_content = (
+                        last_tool_message
+                        or (f"I've added the task '{executed_tool_calls[-1].arguments.get('title')}' for you." if executed_tool_calls else "I have completed your request.")
+                    )
                 return Response(
-                    content=final_synth.content or "Completed requested actions.",
+                    content=synth_content,
                     agent_name=self.name,
                     tool_calls=executed_tool_calls,
                 )

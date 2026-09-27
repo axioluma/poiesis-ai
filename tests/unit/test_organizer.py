@@ -329,3 +329,33 @@ async def test_organizer_deterministic_fallbacks():
     # 3. Schedule fallback
     res_sched = await agent.run(Message(role=Role.USER, content="Schedule 2 hours to work on Poiesis tomorrow"))
     assert "allocated time" in res_sched.content.lower()
+
+
+@pytest.mark.asyncio
+async def test_organizer_prevents_duplicate_tool_calls_and_sanitizes_commentary():
+    """
+    Verify:
+    1. If LLM attempts to emit the exact same tool call twice, it executes only once.
+    2. Meta-commentary hallucination ('The first call is for...') is sanitized.
+    """
+    registry = ToolRegistry()
+    create_task_tool = MockCreateTaskTool()
+    registry.register(create_task_tool)
+
+    tc = ToolCall(id="tc_dup", name="create_task", arguments={"title": "Buy groceries", "due_at": "tomorrow"})
+    # LLM emits duplicate tool call in step 1 and step 2, followed by meta-commentary
+    step1 = LLMResponse(content="", tool_calls=[tc])
+    step2 = LLMResponse(content="", tool_calls=[tc])
+    step3 = LLMResponse(content="The first call is for a task with title 'Buy groceries', due tomorrow.")
+
+    mock_llm = MockLLM([step1, step2, step3])
+    agent = OrganizerAgent(llm=mock_llm, tool_registry=registry)
+
+    res = await agent.run(Message(role=Role.USER, content="Add a task to buy groceries by tomorrow"))
+
+    # Tool should only be executed ONCE
+    assert len(create_task_tool.calls) == 1
+    # Meta commentary should not appear in final output
+    assert "The first call is for" not in res.content
+    assert "Buy groceries" in res.content
+
