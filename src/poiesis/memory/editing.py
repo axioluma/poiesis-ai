@@ -23,17 +23,26 @@ RE_LIST_MEMORIES = re.compile(
     r"what\s+(?:are|is)\s+(?:my\s+)?(preferences?|facts?|projects?|people|persons?|events?|knowledge|memories))\??$"
 )
 
-def format_memory_confirmation(fact: str) -> str:
-    """Format memory confirmation naturally by converting first-person pronouns to second-person."""
-    words = fact.strip().split()
+def convert_to_second_person(text: str) -> str:
+    """Normalize stored facts/preferences to second person for fluent conversational speech."""
+    cleaned = text.strip().rstrip(".,!?")
+
+    words = cleaned.split()
     converted_words = []
     pronoun_map = {
-        "my": "your",
         "i": "you",
-        "me": "you",
+        "i'm": "you're",
+        "im": "you're",
+        "i've": "you've",
+        "ive": "you've",
+        "i'll": "you'll",
+        "ill": "you'll",
+        "my": "your",
         "mine": "yours",
+        "me": "you",
         "myself": "yourself",
         "am": "are",
+        "dont": "don't",
     }
     for w in words:
         lower_w = w.lower().rstrip(".,!?")
@@ -43,7 +52,24 @@ def format_memory_confirmation(fact: str) -> str:
             converted_words.append(rep + punct)
         else:
             converted_words.append(w)
-    natural_fact = " ".join(converted_words)
+    return " ".join(converted_words)
+
+
+def format_memories_conversationally(memories: List[str], header: str) -> str:
+    """Format memory items as a natural, human conversational sentence instead of a robotic bullet list."""
+    if not memories:
+        return ""
+    converted = [convert_to_second_person(m) for m in memories]
+    if len(converted) == 1:
+        return f"{header} {converted[0]}."
+    if len(converted) == 2:
+        return f"{header} {converted[0]}, and {converted[1]}."
+    return f"{header} {', '.join(converted[:-1])}, and {converted[-1]}."
+
+
+def format_memory_confirmation(fact: str) -> str:
+    """Format memory confirmation naturally by converting first-person pronouns to second-person."""
+    natural_fact = convert_to_second_person(fact)
     return f"I'll remember that {natural_fact}."
 
 RE_REMEMBER_MEMORY = re.compile(
@@ -170,15 +196,11 @@ class MemoryCommandHandler:
                 return "I don't have any memories stored about you yet."
 
             if requested_cat:
-                lines = [f"Here are your {requested_cat} memories:"]
-                for mem in memories:
-                    lines.append(f"- {mem.content}")
+                header = f"Here are your {requested_cat} memories:"
+                return format_memories_conversationally([m.content for m in memories], header)
             else:
-                lines = ["Here is what I remember about you:"]
-                for mem in memories:
-                    lines.append(f"- [{mem.category.capitalize()}] {mem.content}")
-
-            return "\n".join(lines)
+                header = "Here is what I remember about you:"
+                return format_memories_conversationally([m.content for m in memories], header)
 
         # 3. Update Memory Command
         m_update = RE_UPDATE_MEMORY.match(normalized)

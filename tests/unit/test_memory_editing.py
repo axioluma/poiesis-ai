@@ -229,3 +229,29 @@ async def test_conversational_memory_queries_and_prefixes(tmp_path: Path):
     finally:
         await db.disconnect()
 
+
+@pytest.mark.asyncio
+async def test_conversational_formatting_for_user_preferences(tmp_path: Path):
+    """
+    Verify that user preferences are formatted conversationally:
+    - No bullet points ('- ')
+    - Natural second-person grammar (you don't like..., your favorite..., you prefer...)
+    """
+    db, vector_store, service, handler = await setup_memory_editing_env(tmp_path)
+    try:
+        await service.store("i dont like yellow color", category="preference")
+        await service.store("my favorite programming language is pyhon", category="preference")
+        await service.store("I prefer dark mode", category="preference")
+
+        resp = await handler.handle_command("what are my preferences")
+        # Ensure no robotic bullet points
+        assert "- " not in resp
+        # Ensure natural conversational phrasing
+        assert "you don't like yellow color" in resp
+        assert "your favorite programming language is pyhon" in resp
+        assert "you prefer dark mode" in resp
+        assert resp.endswith(".")
+    finally:
+        await db.disconnect()
+
+
