@@ -138,3 +138,45 @@ async def test_cloudflare_generate_structured():
     )
     assert extracted.title == "Submit tax report"
     assert extracted.is_urgent is True
+
+
+@pytest.mark.asyncio
+async def test_cloudflare_formats_tool_messages_as_user_observations():
+    """Verify Role.TOOL messages are converted to user observations for Cloudflare Workers AI."""
+    captured_payload = None
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured_payload
+        captured_payload = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "result": {"response": "I see your task."}
+            },
+        )
+
+    transport = httpx.MockTransport(mock_handler)
+    client = CloudflareLLMClient(
+        account_id="acc_123",
+        api_token="mock_token",
+        transport=transport,
+    )
+
+    from poiesis.core.message import ToolCall
+    messages = [
+        Message(role=Role.USER, content="What are my tasks?"),
+        Message(role=Role.ASSISTANT, content="", tool_calls=[ToolCall(id="c1", name="list_tasks", arguments={})]),
+        Message(role=Role.TOOL, content="[{\"title\": \"Buy groceries\"}]", tool_call_id="c1"),
+    ]
+
+    res = await client.generate(messages)
+    assert res.content == "I see your task."
+    assert captured_payload is not None
+    msgs = captured_payload["messages"]
+    assert len(msgs) == 3
+    # Assistant message should have non-empty description
+    assert "list_tasks" in msgs[1]["content"]
+    # Tool result should be formatted as user observation
+    assert msgs[2]["role"] == "user"
+    assert "[Tool Result]" in msgs[2]["content"]
+    assert "Buy groceries" in msgs[2]["content"]

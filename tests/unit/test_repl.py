@@ -2,6 +2,7 @@
 Unit tests for TextREPL interface.
 Verifies message processing, debug mode tracing, and response output formatting.
 """
+import asyncio
 import pytest
 from poiesis.core.context import ExecutionContext
 from poiesis.core.message import Message, Response, ToolCall
@@ -61,3 +62,77 @@ async def test_repl_session_id_persists_across_turns():
     assert captured_sessions[0] == captured_sessions[1] == captured_sessions[2]
     # Fresh request_id per turn
     assert len(set(captured_requests)) == 3
+
+
+@pytest.mark.asyncio
+async def test_repl_interactive_confirmation(monkeypatch):
+    """Verify TextREPL prompts user on ConfirmationRequired and resolves verdict."""
+    from poiesis.core.event_bus import EventBus
+    from poiesis.core.events import ConfirmationRequired
+    from poiesis.policy.confirmation_manager import ConfirmationManager
+
+    event_bus = EventBus()
+    confirmation_manager = ConfirmationManager(event_bus=event_bus)
+
+    repl = TextREPL(
+        handler=None,
+        event_bus=event_bus,
+        confirmation_manager=confirmation_manager,
+    )
+
+    # Simulate user entering 'y' to confirm
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+
+    # Simulate requesting confirmation
+    ctx = ExecutionContext()
+    event_bus.subscribe(ConfirmationRequired, repl._on_confirmation_required)
+
+    conf_task = asyncio.create_task(
+        confirmation_manager.request_confirmation(
+            action="delete_task",
+            details={"title": "Buy groceries"},
+            context=ctx,
+            prompt="Are you sure you want to delete task 'Buy groceries'?",
+            timeout_s=2.0,
+        )
+    )
+
+    res = await conf_task
+    assert res.confirmed is True
+    assert "Confirmed" in res.response_text
+
+
+@pytest.mark.asyncio
+async def test_repl_interactive_confirmation_rejected(monkeypatch):
+    """Verify TextREPL handles rejection when user types 'n'."""
+    from poiesis.core.event_bus import EventBus
+    from poiesis.core.events import ConfirmationRequired
+    from poiesis.policy.confirmation_manager import ConfirmationManager
+
+    event_bus = EventBus()
+    confirmation_manager = ConfirmationManager(event_bus=event_bus)
+
+    repl = TextREPL(
+        handler=None,
+        event_bus=event_bus,
+        confirmation_manager=confirmation_manager,
+    )
+
+    # Simulate user entering 'n' to reject
+    monkeypatch.setattr("builtins.input", lambda prompt="": "n")
+
+    ctx = ExecutionContext()
+    event_bus.subscribe(ConfirmationRequired, repl._on_confirmation_required)
+
+    conf_task = asyncio.create_task(
+        confirmation_manager.request_confirmation(
+            action="delete_task",
+            details={"title": "Buy groceries"},
+            context=ctx,
+            prompt="Are you sure you want to delete task 'Buy groceries'?",
+            timeout_s=2.0,
+        )
+    )
+
+    res = await conf_task
+    assert res.confirmed is False

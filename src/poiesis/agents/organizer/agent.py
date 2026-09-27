@@ -96,6 +96,36 @@ class OrganizerAgent(BaseAgent):
             return json.dumps(result)
         return str(result)
 
+    def _clean_conversational_content(
+        self,
+        raw_content: Optional[str],
+        last_tool_message: Optional[str] = None,
+        executed_tool_calls: Optional[List[ToolCall]] = None,
+    ) -> str:
+        """Sanitize any residual function-calling benchmark commentary into natural assistant speech."""
+        content = (raw_content or "").strip()
+        if not content:
+            return last_tool_message or "I have completed your request."
+
+        benchmark_patterns = [
+            r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b",
+            r"(?i)\bthe\s+function\s+call\s+that\s+best\b",
+            r"(?i)\bto\s+get\s+the\s+list\s+of\s+tasks,\s+the\s+function\s+call\b",
+            r"(?i)\bthe\s+previous\s+response\s+was\s+incorrect\b",
+            r'^\s*\{\s*"name"\s*:\s*".*?"\s*,\s*"parameters"\s*:',
+        ]
+        if any(re.search(pat, content) for pat in benchmark_patterns):
+            if last_tool_message:
+                return last_tool_message
+            if executed_tool_calls:
+                last_tc = executed_tool_calls[-1]
+                title = (last_tc.arguments or {}).get("title")
+                if title:
+                    return f"I've processed '{title}' for you."
+            return "I have completed your request."
+
+        return content
+
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
         """
         Process a task, calendar, routine, or productivity request:
@@ -161,17 +191,21 @@ class OrganizerAgent(BaseAgent):
 
                     # If no tool calls, model provided the final conversational response
                     if not llm_response.tool_calls:
-                        content = llm_response.content or last_tool_message or "I have processed your request."
-                        if re.search(r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b", content):
-                            content = (
-                                last_tool_message
-                                or (f"I've added the task '{executed_tool_calls[-1].arguments.get('title')}' for you." if executed_tool_calls else "I have completed your request.")
-                            )
+                        content = self._clean_conversational_content(
+                            llm_response.content,
+                            last_tool_message=last_tool_message,
+                            executed_tool_calls=executed_tool_calls,
+                        )
                         return Response(
                             content=content,
                             agent_name=self.name,
                             tool_calls=executed_tool_calls,
                         )
+
+                    # If a mutating action has already executed, do not execute subsequent tool calls
+                    if has_mutating_action and llm_response.tool_calls:
+                        logger.info("Organizer skipping subsequent tool calls after mutating action")
+                        break
 
                     # Filter out duplicate tool calls with the exact same arguments
                     unique_tool_calls: List[ToolCall] = []
@@ -230,12 +264,21 @@ class OrganizerAgent(BaseAgent):
                                         if not c_res.confirmed:
                                             denial_json = json.dumps({
                                                 "status": "cancelled",
-                                                "message": f"Action cancelled by user: {c_res.response_text}",
+                                                "message": f"Action cancelled: {c_res.response_text}",
                                             })
                                             assembled_messages.append(
                                                 Message(role=Role.TOOL, content=denial_json, tool_call_id=tc.id)
                                             )
-                                            continue
+                                            cancel_msg = (
+                                                f"Action '{tool_name}' timed out waiting for confirmation."
+                                                if c_res.timed_out
+                                                else f"Action '{tool_name}' was cancelled."
+                                            )
+                                            return Response(
+                                                content=cancel_msg,
+                                                agent_name=self.name,
+                                                tool_calls=executed_tool_calls,
+                                            )
                                     else:
                                         # No confirmation manager present, return confirmation request directly
                                         prompt_text = (
@@ -285,14 +328,17 @@ class OrganizerAgent(BaseAgent):
                             Message(role=Role.TOOL, content=tool_str, tool_call_id=tc.id)
                         )
 
-                # If reached max tool steps or broke early, do a final synthesis call
-                final_synth = await self.llm.generate(messages=assembled_messages, context=ctx)
-                synth_content = final_synth.content or last_tool_message or "Completed requested actions."
-                if re.search(r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b", synth_content):
-                    synth_content = (
-                        last_tool_message
-                        or (f"I've added the task '{executed_tool_calls[-1].arguments.get('title')}' for you." if executed_tool_calls else "I have completed your request.")
-                    )
+                    # If this step executed a mutating action, stop seeking further tools
+                    if has_mutating_action:
+                        break
+
+                # If reached max tool steps or broke early, do a final synthesis call without tools
+                final_synth = await self.llm.generate(messages=assembled_messages, tools=None, context=ctx)
+                synth_content = self._clean_conversational_content(
+                    final_synth.content,
+                    last_tool_message=last_tool_message,
+                    executed_tool_calls=executed_tool_calls,
+                )
                 return Response(
                     content=synth_content,
                     agent_name=self.name,

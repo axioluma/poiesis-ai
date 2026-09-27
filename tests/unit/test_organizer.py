@@ -359,3 +359,62 @@ async def test_organizer_prevents_duplicate_tool_calls_and_sanitizes_commentary(
     assert "The first call is for" not in res.content
     assert "Buy groceries" in res.content
 
+
+@pytest.mark.asyncio
+async def test_organizer_confirmation_cancellation_terminates_immediately():
+    """Verify that when a tool requires confirmation and user cancels, the agent terminates immediately."""
+    registry = ToolRegistry()
+    delete_tool = BaseTool.__subclasses__()[0] if BaseTool.__subclasses__() else None
+
+    class MockDeleteTool(BaseTool):
+        name: str = "delete_task"
+        description: str = "Delete task"
+        agent_type: str = "organizer"
+        permission_tier: PermissionTier = PermissionTier.HIGH
+
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            return ToolResult(status="success", data={"deleted": True})
+
+    del_tool = MockDeleteTool()
+    registry.register(del_tool)
+
+    # LLM requests delete_task in step 1
+    tc = ToolCall(id="tc_del", name="delete_task", arguments={"task_id": "123"})
+    step1 = LLMResponse(content="", tool_calls=[tc])
+    # LLM should NOT be invoked for subsequent steps if cancelled
+    step2 = LLMResponse(content="Should not be called")
+
+    mock_llm = MockLLM([step1, step2])
+
+    class MockPolicyEngine(PolicyEngine):
+        def __init__(self):
+            pass
+
+        async def evaluate_tool_call(self, tool, args, context=None):
+            return PolicyResult(
+                allowed=False,
+                requires_confirmation=True,
+                tier=3,
+                confirmation_prompt="Are you sure you want to delete task 123?",
+            )
+
+    class RejectingConfirmationManager(ConfirmationManager):
+        def __init__(self):
+            pass
+
+        async def request_confirmation(self, action, details, context, prompt=None, timeout_s=None):
+            return ConfirmationResult(confirmed=False, response_text="Cancelled by user.", timed_out=False)
+
+    agent = OrganizerAgent(
+        llm=mock_llm,
+        tool_registry=registry,
+        policy_engine=MockPolicyEngine(),
+        confirmation_manager=RejectingConfirmationManager(),
+    )
+
+    res = await agent.run(Message(role=Role.USER, content="Delete task 123"))
+
+    assert "cancelled" in res.content.lower()
+    # LLM should have only been invoked for step 1, never looped to step 2
+    assert len(mock_llm.call_history) == 1
+

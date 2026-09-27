@@ -11,7 +11,7 @@ from poiesis.config import settings
 from poiesis.core.context import ExecutionContext
 from poiesis.core.credentials import CredentialStore, get_credential_store
 from poiesis.core.exceptions import LLMError, OperationCancelled, PolicyViolation
-from poiesis.core.message import Message, ToolCall
+from poiesis.core.message import Message, Role, ToolCall
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse, TokenUsage
@@ -76,7 +76,15 @@ class CloudflareLLMClient(BaseLLMClient):
         scrubbed = self.privacy_evaluator.scrub_messages(messages)
         formatted = []
         for msg in scrubbed:
-            item: Dict[str, Any] = {"role": msg.role.value, "content": msg.content}
+            if msg.role == Role.TOOL:
+                # Cloudflare Workers AI drops role="tool". Format as user observation message so context is preserved.
+                formatted.append({
+                    "role": "user",
+                    "content": f"[Tool Result]: {msg.content}",
+                })
+                continue
+
+            item: Dict[str, Any] = {"role": msg.role.value, "content": msg.content or ""}
             if msg.tool_calls:
                 item["tool_calls"] = [
                     {
@@ -86,6 +94,8 @@ class CloudflareLLMClient(BaseLLMClient):
                     }
                     for tc in msg.tool_calls
                 ]
+                if not item["content"]:
+                    item["content"] = f"Invoked tool: {', '.join(tc.name for tc in msg.tool_calls)}"
             if msg.tool_call_id:
                 item["tool_call_id"] = msg.tool_call_id
             formatted.append(item)

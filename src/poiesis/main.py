@@ -21,7 +21,12 @@ async def run_app(args: argparse.Namespace) -> None:
         # Start database and LLM, but skip microphone in text mode
         await app.start(enable_voice=False)
         try:
-            repl = TextREPL(handler=app.process_text, debug=args.debug)
+            repl = TextREPL(
+                handler=app.process_text,
+                debug=args.debug,
+                event_bus=app.event_bus,
+                confirmation_manager=app.confirmation_manager,
+            )
             await repl.run()
         finally:
             await app.shutdown()

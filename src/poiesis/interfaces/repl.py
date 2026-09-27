@@ -7,8 +7,11 @@ import sys
 from typing import Any, Callable, Coroutine, Optional
 from uuid import uuid4
 from poiesis.core.context import ExecutionContext
+from poiesis.core.event_bus import EventBus
+from poiesis.core.events import ConfirmationRequired
 from poiesis.core.message import Message, Response, Role
 from poiesis.observability.logging import get_logger
+from poiesis.policy.confirmation_manager import ConfirmationManager
 
 logger = get_logger("interfaces.repl")
 
@@ -23,10 +26,32 @@ class TextREPL:
         handler: Optional[HandlerType] = None,
         debug: bool = False,
         session_id: Optional[str] = None,
+        event_bus: Optional[EventBus] = None,
+        confirmation_manager: Optional[ConfirmationManager] = None,
     ) -> None:
         self.handler = handler
         self.debug = debug
         self.session_id = session_id or str(uuid4())
+        self.event_bus = event_bus
+        self.confirmation_manager = confirmation_manager
+
+    async def _on_confirmation_required(self, event: ConfirmationRequired) -> None:
+        """Prompt user interactively in the terminal when an action requires confirmation."""
+        prompt_text = event.prompt or f"Are you sure you want to perform '{event.action}'?"
+        print(f"\n⚠️  [CONFIRMATION REQUIRED] {prompt_text}")
+        loop = asyncio.get_running_loop()
+        try:
+            user_choice = await loop.run_in_executor(None, input, "Confirm? [y/N]: ")
+            confirmed = user_choice.strip().lower() in {"y", "yes", "true", "1"}
+        except (EOFError, KeyboardInterrupt):
+            confirmed = False
+
+        if self.confirmation_manager:
+            self.confirmation_manager.handle_verdict(
+                request_id=event.request_id,
+                confirmed=confirmed,
+                response_text="Confirmed by user in terminal" if confirmed else "Cancelled by user in terminal",
+            )
 
     async def run(self) -> None:
         """Start the interactive REPL terminal loop."""
@@ -36,30 +61,37 @@ class TextREPL:
         print("  Type 'exit', 'quit', or Ctrl+C to stop.")
         print("=" * 50 + "\n")
 
-        while True:
-            try:
-                # Use standard asyncio executor to avoid blocking on input()
-                loop = asyncio.get_running_loop()
-                user_input = await loop.run_in_executor(None, input, "You > ")
-                cleaned = user_input.strip()
+        if self.event_bus and self.confirmation_manager:
+            self.event_bus.subscribe(ConfirmationRequired, self._on_confirmation_required)
 
-                if not cleaned:
-                    continue
+        try:
+            while True:
+                try:
+                    # Use standard asyncio executor to avoid blocking on input()
+                    loop = asyncio.get_running_loop()
+                    user_input = await loop.run_in_executor(None, input, "You > ")
+                    cleaned = user_input.strip()
 
-                if cleaned.lower() in {"exit", "quit"}:
-                    print("\n👋 Goodbye!")
+                    if not cleaned:
+                        continue
+
+                    if cleaned.lower() in {"exit", "quit"}:
+                        print("\n👋 Goodbye!")
+                        break
+
+                    # Execute interaction turn
+                    await self.process_turn(cleaned)
+
+                except (KeyboardInterrupt, EOFError):
+                    print("\n👋 Session ended.")
                     break
-
-                # Execute interaction turn
-                await self.process_turn(cleaned)
-
-            except (KeyboardInterrupt, EOFError):
-                print("\n👋 Session ended.")
-                break
-            except Exception as exc:
-                print(f"\n❌ Error processing input: {exc}\n")
-                if self.debug:
-                    logger.error("REPL turn failure", error=str(exc), exc_info=True)
+                except Exception as exc:
+                    print(f"\n❌ Error processing input: {exc}\n")
+                    if self.debug:
+                        logger.error("REPL turn failure", error=str(exc), exc_info=True)
+        finally:
+            if self.event_bus and self.confirmation_manager:
+                self.event_bus.unsubscribe(ConfirmationRequired, self._on_confirmation_required)
 
     async def process_turn(self, text: str) -> Optional[Response]:
         """Process a single text input through execution context and handler."""
