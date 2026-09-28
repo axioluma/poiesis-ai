@@ -418,3 +418,51 @@ async def test_organizer_confirmation_cancellation_terminates_immediately():
     # LLM should have only been invoked for step 1, never looped to step 2
     assert len(mock_llm.call_history) == 1
 
+
+@pytest.mark.asyncio
+async def test_organizer_sanitizes_calendar_empty_benchmark_leakage():
+    """
+    Verify that when list_events returns no events, and the LLM responds with benchmark
+    leakage / raw JSON, the response is cleanly sanitized to natural speech.
+    """
+    registry = ToolRegistry()
+
+    class MockListEventsTool(BaseTool):
+        name: str = "list_events"
+        description: str = "List events"
+        agent_type: str = "organizer"
+        permission_tier: PermissionTier = PermissionTier.LOW
+
+        async def execute(self, **kwargs: Any) -> ToolResult:
+            return ToolResult(
+                status="success",
+                data={
+                    "events": [],
+                    "count": 0,
+                    "summary": "No events scheduled.",
+                    "message": "You don't have any events scheduled for tomorrow.",
+                },
+            )
+
+    registry.register(MockListEventsTool())
+
+    tc = ToolCall(id="tc_ev", name="list_events", arguments={"start": "tomorrow"})
+    step1 = LLMResponse(content="", tool_calls=[tc])
+    step2 = LLMResponse(
+        content=(
+            "Since you don't have any events scheduled, I'll rephrase the question to better fit the available tools."
+            "To find calendar events, I'll need to call the find_availability tool. Here is the JSON for the tool call:"
+            '{"name": "find_availability", "parameters": {"date": "tomorrow", "duration_minutes": "60", "count": "3"}}'
+        )
+    )
+
+    mock_llm = MockLLM([step1, step2])
+    agent = OrganizerAgent(llm=mock_llm, tool_registry=registry)
+
+    res = await agent.run(Message(role=Role.USER, content="What meetings do I have tomorrow?"))
+
+    assert "rephrase the question" not in res.content
+    assert "find_availability" not in res.content
+    assert "{" not in res.content
+    assert "events scheduled" in res.content.lower()
+

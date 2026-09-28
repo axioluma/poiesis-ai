@@ -9,6 +9,7 @@ from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import CalendarEventModel
+from poiesis.core.time_service import get_time_service
 from poiesis.observability.logging import get_logger
 from poiesis.tools.calendar.common import (
     get_db,
@@ -49,14 +50,15 @@ async def list_events(
     start_dt: Optional[datetime] = None
     end_dt: Optional[datetime] = None
 
+    ts = get_time_service()
     if isinstance(start, str) and start.lower().strip() in {"tomorrow"}:
-        t_date = (now + timedelta(days=1)).date()
-        start_dt = datetime.combine(t_date, time(0, 0, 0), tzinfo=timezone.utc)
-        end_dt = datetime.combine(t_date, time(23, 59, 59), tzinfo=timezone.utc)
+        t_date = ts.today() + timedelta(days=1)
+        start_dt = ts.to_utc(datetime.combine(t_date, time(0, 0, 0)))
+        end_dt = ts.to_utc(datetime.combine(t_date, time(23, 59, 59)))
     elif isinstance(start, str) and start.lower().strip() in {"today"}:
-        t_date = now.date()
-        start_dt = datetime.combine(t_date, time(0, 0, 0), tzinfo=timezone.utc)
-        end_dt = datetime.combine(t_date, time(23, 59, 59), tzinfo=timezone.utc)
+        t_date = ts.today()
+        start_dt = ts.to_utc(datetime.combine(t_date, time(0, 0, 0)))
+        end_dt = ts.to_utc(datetime.combine(t_date, time(23, 59, 59)))
     else:
         if start:
             start_dt = parse_datetime_or_relative(start)
@@ -160,20 +162,29 @@ class ListEventsTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            ts = get_time_service()
             events = await list_events(start=start, end=end, query=query, db=self.db)
-            formatted_list = []
-            for ev in events:
-                time_str = ev.start_at.strftime("%I:%M %p").lstrip("0")
-                formatted_list.append(f"{ev.title} at {time_str}")
+            if events:
+                formatted_list = []
+                for ev in events:
+                    local_start = ts.from_utc(ev.start_at)
+                    time_str = local_start.strftime("%I:%M %p").lstrip("0")
+                    formatted_list.append(f"{ev.title} at {time_str}")
+                summary = ", ".join(formatted_list)
+                event_word = "event" if len(events) == 1 else "events"
+                msg = f"You have {len(events)} {event_word} scheduled: {summary}."
+            else:
+                summary = "No events scheduled."
+                day_word = start.strip().lower() if isinstance(start, str) and start.strip().lower() in {"today", "tomorrow"} else "that time"
+                msg = f"You don't have any events scheduled for {day_word}."
 
-            summary = ", ".join(formatted_list) if formatted_list else "No events scheduled."
             return ToolResult(
                 status="success",
                 data={
                     "events": [e.model_dump(mode="json") for e in events],
                     "count": len(events),
                     "summary": summary,
-                    "message": f"Found {len(events)} events: {summary}",
+                    "message": msg,
                 },
             )
         except Exception as exc:

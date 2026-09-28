@@ -40,6 +40,11 @@ READ_ONLY_TOOLS = {
     "list_emails",
 }
 
+RE_MUTATING_INTENT = re.compile(
+    r"\b(?:add|create|make|schedule|book|move|reschedule|postpone|delete|remove|clear|mark|complete|update|change|prioritize|send|draft)\b",
+    re.IGNORECASE,
+)
+
 
 class OrganizerAgent(BaseAgent):
     """
@@ -97,6 +102,35 @@ class OrganizerAgent(BaseAgent):
             return json.dumps(result)
         return str(result)
 
+    def _format_fallback_tool_message(
+        self,
+        last_tool_message: Optional[str] = None,
+        executed_tool_calls: Optional[List[ToolCall]] = None,
+    ) -> str:
+        """Format raw tool messages into natural human conversational speech."""
+        if last_tool_message:
+            msg = last_tool_message.strip()
+            if "0 events" in msg or "no events" in msg.lower():
+                return "You don't have any events scheduled."
+            if "0 tasks" in msg or "no tasks" in msg.lower():
+                return "You don't have any tasks scheduled."
+            m = re.match(r"^Found\s+\d+\s+events:\s*(.+)$", msg, re.IGNORECASE)
+            if m:
+                return f"You have {m.group(1)}."
+            return msg
+
+        if executed_tool_calls:
+            last_tc = executed_tool_calls[-1]
+            title = (last_tc.arguments or {}).get("title")
+            if title:
+                return f"I've processed '{title}' for you."
+            if last_tc.name in {"list_events", "read_calendar"}:
+                return "You don't have any events scheduled."
+            if last_tc.name in {"list_tasks", "get_task"}:
+                return "You don't have any tasks scheduled."
+
+        return "I have completed your request."
+
     def _clean_conversational_content(
         self,
         raw_content: Optional[str],
@@ -106,24 +140,21 @@ class OrganizerAgent(BaseAgent):
         """Sanitize any residual function-calling benchmark commentary into natural assistant speech."""
         content = (raw_content or "").strip()
         if not content:
-            return last_tool_message or "I have completed your request."
+            return self._format_fallback_tool_message(last_tool_message, executed_tool_calls)
 
         benchmark_patterns = [
             r"(?i)\bthe\s+(?:first|second|tool)\s+call\s+is\b",
             r"(?i)\bthe\s+function\s+call\s+that\s+best\b",
             r"(?i)\bto\s+get\s+the\s+list\s+of\s+tasks,\s+the\s+function\s+call\b",
             r"(?i)\bthe\s+previous\s+response\s+was\s+incorrect\b",
-            r'^\s*\{\s*"name"\s*:\s*".*?"\s*,\s*"parameters"\s*:',
+            r"(?i)\brephrase\s+the\s+question\b",
+            r"(?i)\b(?:here\s+is\s+the\s+json|json\s+for\s+the\s+tool\s+call)\b",
+            r"(?i)\bto\s+find\s+calendar\s+events,\s+I'll\s+need\s+to\s+call\b",
+            r"(?i)\bI'll\s+need\s+to\s+call\s+(?:the\s+)?\w+\s+tool\b",
+            r'\{\s*"name"\s*:\s*".*?"\s*,\s*"(?:parameters|arguments)"\s*:',
         ]
         if any(re.search(pat, content) for pat in benchmark_patterns):
-            if last_tool_message:
-                return last_tool_message
-            if executed_tool_calls:
-                last_tc = executed_tool_calls[-1]
-                title = (last_tc.arguments or {}).get("title")
-                if title:
-                    return f"I've processed '{title}' for you."
-            return "I have completed your request."
+            return self._format_fallback_tool_message(last_tool_message, executed_tool_calls)
 
         # Strip markdown bolding for spoken voice / natural conversational speech
         content = re.sub(r"\*\*(.*?)\*\*", r"\1", content)
@@ -187,8 +218,11 @@ class OrganizerAgent(BaseAgent):
                 # 4. Multi-step tool execution loop
                 for step in range(self.max_tool_steps):
                     # Once a mutating action (e.g. create_task) has executed, do not pass tools again.
+                    # If a query tool has already executed for a read-only request, do not pass tools again.
                     # Also exclude already executed tools so the agent does not repeat the same query tool.
                     if has_mutating_action or not tools:
+                        current_tools = None
+                    elif executed_tool_calls and not RE_MUTATING_INTENT.search(user_text):
                         current_tools = None
                     else:
                         executed_tool_names = {tc.name for tc in executed_tool_calls}
