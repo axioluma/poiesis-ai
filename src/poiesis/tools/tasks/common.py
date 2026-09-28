@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Union
 import aiosqlite
 
 from poiesis.config import settings
+from poiesis.core.time_service import TimeService, get_time_service
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 
@@ -38,13 +39,17 @@ async def get_db(db: Optional[Database] = None) -> Database:
     return default_db
 
 
-def parse_due_date(val: Optional[Union[str, datetime]]) -> Optional[datetime]:
-    """Parse string or datetime into UTC datetime object."""
+def parse_due_date(
+    val: Optional[Union[str, datetime]],
+    time_service: Optional[TimeService] = None,
+) -> Optional[datetime]:
+    """Parse string or datetime into UTC datetime object using user's timezone."""
     if val is None:
         return None
+    ts = time_service or get_time_service()
     if isinstance(val, datetime):
         if val.tzinfo is None:
-            return val.replace(tzinfo=timezone.utc)
+            return val.replace(tzinfo=ts.user_timezone).astimezone(timezone.utc)
         return val.astimezone(timezone.utc)
 
     val_str = str(val).strip()
@@ -56,37 +61,16 @@ def parse_due_date(val: Optional[Union[str, datetime]]) -> Optional[datetime]:
         # Handles 2026-09-28, 2026-09-28T17:00:00, etc.
         dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            dt = dt.replace(tzinfo=ts.user_timezone)
         return dt.astimezone(timezone.utc)
     except Exception:
         pass
 
-    # Relative day calculations
-    now = datetime.now(timezone.utc)
-    lower = val_str.lower().strip()
-    clean_lower = re.sub(r"^(by|on|at|due)\s+", "", lower).strip()
-
-    if clean_lower in {"today", "tonight"}:
-        return datetime.combine(now.date(), time(23, 59, 59), tzinfo=timezone.utc)
-    elif clean_lower in {"tomorrow"}:
-        return datetime.combine((now + timedelta(days=1)).date(), time(23, 59, 59), tzinfo=timezone.utc)
-
-    weekdays = {
-        "monday": 0,
-        "tuesday": 1,
-        "wednesday": 2,
-        "thursday": 3,
-        "friday": 4,
-        "saturday": 5,
-        "sunday": 6,
-    }
-    for day_name, day_idx in weekdays.items():
-        if day_name in clean_lower:
-            days_ahead = (day_idx - now.weekday()) % 7
-            if days_ahead == 0:
-                days_ahead = 7  # Next week's day
-            target_date = now.date() + timedelta(days=days_ahead)
-            return datetime.combine(target_date, time(18, 0, 0), tzinfo=timezone.utc)
+    # Relative day calculations via TimeService
+    clean_lower = re.sub(r"^(by|on|at|due)\s+", "", val_str.lower().strip()).strip()
+    parsed = ts.parse_user_time(clean_lower)
+    if parsed:
+        return parsed
 
     return None
 
@@ -95,11 +79,12 @@ def compute_deadline_flag(
     due_at: Optional[Union[datetime, str]],
     is_done: bool = False,
     now: Optional[datetime] = None,
+    time_service: Optional[TimeService] = None,
 ) -> Optional[str]:
     """
-    Compute deadline status flag for a task:
+    Compute deadline status flag for a task relative to user's local timezone:
     - 'overdue': due_at is before now (and not done)
-    - 'due_today': due_at is within today's date
+    - 'due_today': due_at is within today's local date
     - 'due_soon': due_at is within the next 48 hours
     - 'upcoming': due_at is further in the future
     - None: no due_at specified or task already completed
@@ -107,21 +92,27 @@ def compute_deadline_flag(
     if not due_at or is_done:
         return None
 
-    dt = parse_due_date(due_at) if isinstance(due_at, str) else due_at
+    ts = time_service or get_time_service()
+    dt = parse_due_date(due_at, time_service=ts) if isinstance(due_at, str) else due_at
     if not dt:
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
 
-    current_now = now or datetime.now(timezone.utc)
-    if current_now.tzinfo is None:
-        current_now = current_now.replace(tzinfo=timezone.utc)
+    # Convert UTC dt and now to user's local timezone
+    local_due = ts.from_utc(dt)
+    if now:
+        local_now = ts.from_utc(now) if now.tzinfo else now.replace(tzinfo=ts.user_timezone)
+    else:
+        local_now = ts.local_now()
 
-    if dt < current_now:
+    if local_due < local_now:
         return "overdue"
-    if dt.date() == current_now.date():
+    if local_due.date() == local_now.date():
         return "due_today"
-    if dt <= current_now + timedelta(hours=48):
+    if now and dt.date() == now.date():
+        return "due_today"
+    if local_due <= local_now + timedelta(hours=48):
         return "due_soon"
     return "upcoming"
 

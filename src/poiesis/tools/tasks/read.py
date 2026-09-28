@@ -10,6 +10,7 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
+from poiesis.core.time_service import get_time_service
 from poiesis.tools.tasks.common import (
     compute_deadline_flag,
     get_db,
@@ -106,11 +107,19 @@ class GetTaskTool(BaseTool):
                     error_message=f"Task not found (query: id='{task_id}', title='{title}').",
                 )
             task_dict = task.model_dump(mode="json")
-            flag = compute_deadline_flag(task.due_at, is_done=(task.status == TaskStatus.DONE))
+            ts = get_time_service()
+            flag = compute_deadline_flag(task.due_at, is_done=(task.status == TaskStatus.DONE), time_service=ts)
             task_dict["flag"] = flag
+            task_dict["due_date_local"] = ts.from_utc(task.due_at).strftime("%A, %b %d, %Y %I:%M %p") if task.due_at else None
             return ToolResult(
                 status="success",
-                data={"task": task_dict, "id": task.id, "title": task.title, "flag": flag},
+                data={
+                    "task": task_dict,
+                    "id": task.id,
+                    "title": task.title,
+                    "flag": flag,
+                    "due_date_local": task_dict["due_date_local"],
+                },
             )
         except Exception as exc:
             logger.error("Error retrieving task", error=str(exc))
@@ -174,10 +183,12 @@ class ListTasksTool(BaseTool):
             task_dicts = []
             overdue_count = 0
             due_today_count = 0
+            ts = get_time_service()
             for t in tasks:
                 t_dict = t.model_dump(mode="json")
-                flag = compute_deadline_flag(t.due_at, is_done=(t.status == TaskStatus.DONE))
+                flag = compute_deadline_flag(t.due_at, is_done=(t.status == TaskStatus.DONE), time_service=ts)
                 t_dict["flag"] = flag
+                t_dict["due_date_local"] = ts.from_utc(t.due_at).strftime("%A, %b %d, %Y %I:%M %p") if t.due_at else None
                 if flag == "overdue":
                     overdue_count += 1
                 elif flag == "due_today":

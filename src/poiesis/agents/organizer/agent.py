@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Union
 from poiesis.core.agent import BaseAgent
 from poiesis.core.context import ExecutionContext
 from poiesis.core.message import Message, Response, Role, ToolCall
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, ToolResult
 from poiesis.core.tool_registry import ToolRegistry, ToolSchema
 from poiesis.llm.client import BaseLLMClient
@@ -163,6 +164,8 @@ class OrganizerAgent(BaseAgent):
                 # 2. Assemble prompt
                 assembled_messages: List[Message] = []
                 system_content = self.system_prompt
+                temporal_ctx = get_time_service().get_temporal_context_prompt()
+                system_content += f"\n\n{temporal_ctx}"
                 if memory_ctx:
                     system_content += f"\n\nRelevant Context:\n{memory_ctx}"
 

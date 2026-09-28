@@ -18,6 +18,7 @@ from poiesis.memory.conversation.store import ConversationStore
 from poiesis.memory.editing import MemoryCommandHandler
 from poiesis.memory.service import MemoryService
 from poiesis.manager.router import ManagerRouter, RouteIntent
+from poiesis.core.time_service import get_time_service
 from poiesis.observability.logging import get_logger
 
 logger = get_logger("manager.agent")
@@ -324,16 +325,18 @@ class ManagerAgent(BaseAgent):
             )
 
         # 7. Assemble prompt
+        temporal_ctx = get_time_service().get_temporal_context_prompt()
+        base_system_prompt = f"{self.system_prompt}\n\n{temporal_ctx}"
         if self.memory_service:
             assembled_messages = self.memory_service.assemble_prompt(
-                system_prompt=self.system_prompt,
+                system_prompt=base_system_prompt,
                 recent_turns=recent_turns,
                 memory_context=memory_ctx,
                 user_message=user_text,
             )
         else:
             assembled_messages = [
-                Message(role=Role.SYSTEM, content=self.system_prompt),
+                Message(role=Role.SYSTEM, content=base_system_prompt),
                 *recent_turns,
                 Message(role=Role.USER, content=user_text),
             ]

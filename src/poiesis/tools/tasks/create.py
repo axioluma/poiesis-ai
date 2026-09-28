@@ -12,6 +12,7 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
+from poiesis.core.time_service import get_time_service
 from poiesis.tools.tasks.common import InvalidTaskError, get_db, parse_due_date
 
 logger = get_logger("tools.tasks.create")
@@ -135,13 +136,18 @@ class CreateTaskTool(BaseTool):
                 due_at=validated.due_at,
                 db=self.db,
             )
-            due_str = f" due {task.due_at.strftime('%Y-%m-%d %H:%M')}" if task.due_at else ""
+            ts = get_time_service()
+            due_local_str = ts.from_utc(task.due_at).strftime("%A, %b %d, %Y %I:%M %p") if task.due_at else None
+            due_str = f" due {due_local_str}" if due_local_str else ""
+            task_dict = task.model_dump(mode="json")
+            task_dict["due_date_local"] = due_local_str
             return ToolResult(
                 status="success",
                 data={
-                    "task": task.model_dump(mode="json"),
+                    "task": task_dict,
                     "id": task.id,
                     "title": task.title,
+                    "due_date_local": due_local_str,
                     "message": f"Task '{task.title}'{due_str} created successfully.",
                 },
             )
