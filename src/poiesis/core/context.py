@@ -4,7 +4,7 @@ Execution context and cancellation primitive for managing request lifecycle and 
 import asyncio
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 from uuid import uuid4
 from pydantic import BaseModel, Field
 from poiesis.config import PrivacyMode
@@ -71,6 +71,18 @@ class ExecutionContext(BaseModel):
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     cancellation_token: CancellationToken = Field(default_factory=CancellationToken)
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+
+    def record_tokens(self, prompt: int = 0, completion: int = 0, total: Optional[int] = None) -> None:
+        """Accumulate token consumption across operations in this execution turn."""
+        self.prompt_tokens += prompt
+        self.completion_tokens += completion
+        if total is not None and total > 0:
+            self.total_tokens += total
+        else:
+            self.total_tokens += (prompt + completion)
 
     model_config = {
         "arbitrary_types_allowed": True  # Allows CancellationToken object inside Pydantic

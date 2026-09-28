@@ -4,6 +4,7 @@ Routes through the same agent and execution pipeline as voice.
 """
 import asyncio
 import sys
+import time
 from typing import Any, Callable, Coroutine, Optional
 from uuid import uuid4
 from poiesis.core.context import ExecutionContext
@@ -108,16 +109,32 @@ class TextREPL:
             print(f"\nPoiesis > Echo: {text}\n")
             return None
 
+        start_time = time.perf_counter()
         try:
             response = await self.handler(msg, ctx)
+            elapsed_s = time.perf_counter() - start_time
 
             if self.debug and response.tool_calls:
                 for tc in response.tool_calls:
                     print(f"[DEBUG] Tool Invocation: {tc.name}({tc.arguments})")
 
+            if self.debug:
+                print(f"[DEBUG] Time Taken: {elapsed_s:.2f}s ({elapsed_s * 1000:.0f} ms)")
+                print(f"[DEBUG] Tokens: {ctx.total_tokens:,} total (Prompt: {ctx.prompt_tokens:,}, Completion: {ctx.completion_tokens:,})")
+
+            if response:
+                response.metadata["elapsed_s"] = elapsed_s
+                response.metadata["prompt_tokens"] = ctx.prompt_tokens
+                response.metadata["completion_tokens"] = ctx.completion_tokens
+                response.metadata["total_tokens"] = ctx.total_tokens
+
             print(f"\n{response.agent_name.capitalize()} > {response.content}\n")
             return response
 
         except Exception as exc:
+            elapsed_s = time.perf_counter() - start_time
+            if self.debug:
+                print(f"[DEBUG] Time Taken: {elapsed_s:.2f}s ({elapsed_s * 1000:.0f} ms)")
+                print(f"[DEBUG] Tokens: {ctx.total_tokens:,} total (Prompt: {ctx.prompt_tokens:,}, Completion: {ctx.completion_tokens:,})")
             print(f"\n❌ Error: {exc}\n")
             raise

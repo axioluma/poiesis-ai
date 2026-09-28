@@ -29,16 +29,20 @@ async def test_repl_process_turn_standard():
 async def test_repl_process_turn_with_debug(capsys):
     """Verify debug mode prints request ID and tool calls."""
     async def mock_handler(msg: Message, ctx: ExecutionContext) -> Response:
+        ctx.record_tokens(prompt=120, completion=30)
         tc = ToolCall(id="c1", name="get_calendar_events", arguments={"day": "today"})
         return Response(content="Calendar loaded.", agent_name="kooki", tool_calls=[tc])
 
     repl = TextREPL(handler=mock_handler, debug=True)
-    await repl.process_turn("Check calendar")
+    resp = await repl.process_turn("Check calendar")
 
     captured = capsys.readouterr().out
     assert "[DEBUG] Request ID:" in captured
     assert "[DEBUG] Tool Invocation: get_calendar_events" in captured
+    assert "[DEBUG] Time Taken:" in captured
+    assert "[DEBUG] Tokens: 150 total (Prompt: 120, Completion: 30)" in captured
     assert "Kooki > Calendar loaded." in captured
+    assert resp.metadata["total_tokens"] == 150
 
 
 @pytest.mark.asyncio

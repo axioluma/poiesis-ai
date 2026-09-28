@@ -15,6 +15,7 @@ from poiesis.core.message import Message, ToolCall
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse, TokenUsage
+from poiesis.memory.budget import estimate_tokens
 from poiesis.observability.logging import get_logger
 
 logger = get_logger("llm.local")
@@ -149,11 +150,30 @@ class LocalLLMClient(BaseLLMClient):
             )
 
         usage_data = data.get("usage", {})
+        prompt_toks = usage_data.get("prompt_tokens", 0)
+        completion_toks = usage_data.get("completion_tokens", 0)
+        total_toks = usage_data.get("total_tokens", 0)
+
+        # Fallback estimation if provider API does not return usage metrics
+        if total_toks == 0:
+            prompt_text = " ".join(m.content or "" for m in messages)
+            if tools:
+                prompt_text += " " + json.dumps([t.model_dump() for t in tools])
+            prompt_toks = estimate_tokens(prompt_text)
+            completion_text = content or ""
+            if tool_calls:
+                completion_text += " " + json.dumps([tc.model_dump() for tc in tool_calls])
+            completion_toks = estimate_tokens(completion_text)
+            total_toks = prompt_toks + completion_toks
+
         usage = TokenUsage(
-            prompt_tokens=usage_data.get("prompt_tokens", 0),
-            completion_tokens=usage_data.get("completion_tokens", 0),
-            total_tokens=usage_data.get("total_tokens", 0),
+            prompt_tokens=prompt_toks,
+            completion_tokens=completion_toks,
+            total_tokens=total_toks,
         )
+
+        if context is not None and hasattr(context, "record_tokens"):
+            context.record_tokens(prompt=prompt_toks, completion=completion_toks, total=total_toks)
 
         return LLMResponse(
             content=content,
