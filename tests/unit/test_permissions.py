@@ -75,6 +75,12 @@ def test_single_delete_task_executes_immediately_with_verbal_undo(evaluator: Per
     assert assessment.feedback_mode == FeedbackMode.VOICE_FEEDBACK
     assert "undo" in assessment.verbal_response.lower()
 
+    # Deleting by title should also be evaluated as single task deletion (Tier 2)
+    assessment_title = evaluator.evaluate("delete_task", {"title": "review security patch"})
+    assert assessment_title.allowed is True
+    assert assessment_title.requires_confirmation is False
+    assert assessment_title.tier == PermissionTier.TIER_2
+
 
 def test_bulk_delete_tasks_blocked_until_confirmation(evaluator: PermissionEvaluator):
     """Verify bulk delete_task ('delete all tasks') is blocked requiring Tier 3 confirmation."""

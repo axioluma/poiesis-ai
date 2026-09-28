@@ -223,6 +223,7 @@ class PermissionEvaluator:
         """
         task_id = args.get("task_id")
         task_ids = args.get("task_ids")
+        title = args.get("title")
         is_all = args.get("all", False)
 
         is_bulk = False
@@ -232,8 +233,8 @@ class PermissionEvaluator:
             is_bulk = True
         elif isinstance(task_ids, list) and len(task_ids) > 1:
             is_bulk = True
-        elif task_id is None and not task_ids:
-            # Empty ID filter implies delete all
+        elif task_id is None and not task_ids and not title:
+            # Empty filter with neither ID nor title implies delete all
             is_bulk = True
 
         if is_bulk:

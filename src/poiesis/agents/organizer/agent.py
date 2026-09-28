@@ -124,6 +124,9 @@ class OrganizerAgent(BaseAgent):
                     return f"I've processed '{title}' for you."
             return "I have completed your request."
 
+        # Strip markdown bolding for spoken voice / natural conversational speech
+        content = re.sub(r"\*\*(.*?)\*\*", r"\1", content)
+
         return content
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
@@ -180,8 +183,14 @@ class OrganizerAgent(BaseAgent):
 
                 # 4. Multi-step tool execution loop
                 for step in range(self.max_tool_steps):
-                    # Once a mutating action (e.g. create_task) has executed, do not pass tools again to prevent infinite loop
-                    current_tools = None if has_mutating_action else tools
+                    # Once a mutating action (e.g. create_task) has executed, do not pass tools again.
+                    # Also exclude already executed tools so the agent does not repeat the same query tool.
+                    if has_mutating_action or not tools:
+                        current_tools = None
+                    else:
+                        executed_tool_names = {tc.name for tc in executed_tool_calls}
+                        filtered_tools = [t for t in tools if t.name not in executed_tool_names]
+                        current_tools = filtered_tools if filtered_tools else None
 
                     llm_response = await self.llm.generate(
                         messages=assembled_messages,
@@ -333,7 +342,14 @@ class OrganizerAgent(BaseAgent):
                         break
 
                 # If reached max tool steps or broke early, do a final synthesis call without tools
-                final_synth = await self.llm.generate(messages=assembled_messages, tools=None, context=ctx)
+                synth_messages = list(assembled_messages)
+                synth_messages.append(
+                    Message(
+                        role=Role.USER,
+                        content="Respond naturally in 1-2 spoken sentences as Kooki. Do not use markdown bolding, bullet points, or lists.",
+                    )
+                )
+                final_synth = await self.llm.generate(messages=synth_messages, tools=None, context=ctx)
                 synth_content = self._clean_conversational_content(
                     final_synth.content,
                     last_tool_message=last_tool_message,

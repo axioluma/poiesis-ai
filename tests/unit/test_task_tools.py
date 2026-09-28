@@ -131,6 +131,26 @@ async def test_find_by_title_and_complete(tmp_path: Path):
 
 
 @pytest.mark.asyncio
+async def test_delete_task_by_title_cleans_up_duplicates(tmp_path: Path):
+    """Verify that delete_task by title cleans up duplicate rows with matching title."""
+    db = await setup_task_env(tmp_path)
+    try:
+        t1 = await create_task(title="Review security patch", priority="high", db=db)
+        t2 = await create_task(title="Review security patch", priority="high", db=db)
+        t3 = await create_task(title="Buy groceries", priority="medium", db=db)
+
+        # Delete by title should remove both duplicate security patch tasks
+        await delete_task(title="review security patch", db=db)
+
+        remaining = await list_tasks(db=db)
+        assert len(remaining) == 1
+        assert remaining[0].id == t3.id
+        assert remaining[0].title == "Buy groceries"
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_list_tasks_filtering(tmp_path: Path):
     """Verify list_tasks with status, priority, due_before, and query filters."""
     db = await setup_task_env(tmp_path)

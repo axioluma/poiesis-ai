@@ -19,18 +19,47 @@ async def delete_task(
     title: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> None:
-    """Delete a single task from SQLite by ID or title search."""
+    """Delete a task from SQLite by ID or title search. Cleans up duplicate entries matching the title."""
     active_db = await get_db(db)
 
     async with active_db.transaction() as conn:
-        existing = await resolve_task_by_id_or_title(conn, task_id=task_id, title=title)
-        if not existing:
-            raise TaskNotFoundError(f"Task not found to delete (id='{task_id}', title='{title}').")
+        if task_id:
+            cursor = await conn.execute("SELECT id, title FROM tasks WHERE id = ?;", (task_id,))
+            row = await cursor.fetchone()
+            if not row:
+                raise TaskNotFoundError(f"Task with ID '{task_id}' not found to delete.")
+            target_id, deleted_title = row[0], row[1]
+            await conn.execute("DELETE FROM tasks WHERE id = ?;", (task_id,))
+            count = 1
+        elif title:
+            clean_title = title.strip()
+            # 1. Exact match
+            cursor = await conn.execute(
+                "SELECT id, title FROM tasks WHERE LOWER(title) = LOWER(?);",
+                (clean_title,),
+            )
+            rows = await cursor.fetchall()
+            if not rows:
+                # 2. Substring match fallback
+                cursor = await conn.execute(
+                    "SELECT id, title FROM tasks WHERE LOWER(title) LIKE ?;",
+                    (f"%{clean_title.lower()}%",),
+                )
+                rows = await cursor.fetchall()
 
-        target_id = existing["id"]
-        await conn.execute("DELETE FROM tasks WHERE id = ?;", (target_id,))
+            if not rows:
+                raise TaskNotFoundError(f"Task not found to delete (title='{title}').")
 
-    logger.info("Task deleted successfully", task_id=target_id, title=existing["title"])
+            matched_ids = [r[0] for r in rows]
+            placeholders = ",".join("?" for _ in matched_ids)
+            await conn.execute(f"DELETE FROM tasks WHERE id IN ({placeholders});", tuple(matched_ids))
+            target_id = matched_ids[0]
+            deleted_title = rows[0][1]
+            count = len(matched_ids)
+        else:
+            raise TaskNotFoundError("Must provide task_id or title to delete.")
+
+    logger.info("Task deleted successfully", task_id=target_id, title=deleted_title, count=count)
 
 
 async def bulk_delete_tasks(
