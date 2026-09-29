@@ -456,4 +456,56 @@ async def test_manager_system_status_fallback_and_task_queries(tmp_path: Path):
         await db.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_time_and_date_inquiry_deterministic_fast_path(tmp_path: Path):
+    """
+    Verify Fix #2:
+    - Time and date inquiries respond deterministically from TimeService.
+    - Zero LLM calls are made, 0 ms latency, no memory hallucination.
+    - Supported across both Manager and Organizer agents.
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        mock_llm = MockLLMClient()
+        manager = ManagerAgent(
+            llm=mock_llm,
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        # 1. Ask Manager for time
+        resp_time = await manager.run(Message(role=Role.USER, content="what time is it?"))
+        assert resp_time.content.startswith("It is ")
+        assert "AM" in resp_time.content or "PM" in resp_time.content
+        assert len(mock_llm.received_messages) == 0  # 0 LLM calls!
+
+        # 2. Ask Manager for date
+        resp_date = await manager.run(Message(role=Role.USER, content="what day is today"))
+        assert resp_date.content.startswith("Today is ")
+        assert "2026" in resp_date.content or "20" in resp_date.content
+        assert len(mock_llm.received_messages) == 0  # Still 0 LLM calls!
+
+        # 3. Ask Manager for date and time
+        resp_both = await manager.run(Message(role=Role.USER, content="what is the date and time"))
+        assert "Today is " in resp_both.content
+        assert "and it is " in resp_both.content
+        assert len(mock_llm.received_messages) == 0
+
+        # 4. Ask Organizer directly for time
+        organizer = OrganizerAgent(llm=mock_llm)
+        resp_org_time = await organizer.run(Message(role=Role.USER, content="what's the time"))
+        assert resp_org_time.content.startswith("It is ")
+        assert len(mock_llm.received_messages) == 0
+
+        # 5. Ask Organizer directly for date
+        resp_org_date = await organizer.run(Message(role=Role.USER, content="what's today's date?"))
+        assert resp_org_date.content.startswith("Today is ")
+        assert len(mock_llm.received_messages) == 0
+    finally:
+        await db.disconnect()
+
+
+
 

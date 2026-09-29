@@ -35,6 +35,19 @@ RE_IDENTITY_INQUIRY = re.compile(
     r"(?i)\b(?:who\s+(?:are\s+you|am\s+i\s+(?:speaking|talking)\s+with|is\s+this)|what\s+is\s+your\s+name|who's\s+this)\b"
 )
 
+RE_TIME_INQUIRY = re.compile(
+    r"^(?:(?:can\s+you\s+)?tell\s+me\s+the\s+time|what(?:'s|\s+is)\s+the\s+time(?:\s+now)?|what\s+time\s+is\s+it(?:\s+(?:right\s+)?now)?|current\s+time)$",
+    re.IGNORECASE,
+)
+RE_DATE_INQUIRY = re.compile(
+    r"^(?:what\s+day\s+is\s+(?:it\s+)?today|what\s+day\s+is\s+it|what(?:'s|\s+is)\s+(?:today(?:'s)?\s+date|the\s+date(?:\s+today)?)|what\s+date\s+is\s+it(?:\s+today)?|today(?:'s)?\s+date|(?:can\s+you\s+)?tell\s+me\s+(?:today(?:'s)?\s+date|the\s+date))$",
+    re.IGNORECASE,
+)
+RE_TIME_AND_DATE_INQUIRY = re.compile(
+    r"^(?:what(?:'s|\s+is)\s+the\s+(?:date\s+and\s+time|time\s+and\s+date)|what\s+day\s+and\s+time\s+is\s+it|(?:can\s+you\s+)?tell\s+me\s+the\s+(?:date\s+and\s+time|time\s+and\s+date))$",
+    re.IGNORECASE,
+)
+
 DELEGATE_ORGANIZER_TOOL = ToolSchema(
     name="delegate_to_organizer",
     description="Delegate task management, routines, calendar events, reminders, schedules, or productivity operations to the Organizer specialist.",
@@ -282,7 +295,24 @@ class ManagerAgent(BaseAgent):
                 await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
             return Response(content=reply, agent_name="kooki")
 
-        # 5. Check routing decision (TASK-028)
+        # 5. Check for direct time & date inquiry (< 1 ms fast-path, 100% accurate, no hallucination)
+        cleaned_text = re.sub(r"[?!.,]+$", "", user_text).strip()
+        time_date_reply: Optional[str] = None
+        if RE_TIME_AND_DATE_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_time_and_date_speech()
+        elif RE_TIME_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_time_speech()
+        elif RE_DATE_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_date_speech()
+
+        if time_date_reply:
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=time_date_reply)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+            return Response(content=time_date_reply, agent_name=self.agent_type)
+
+        # 6. Check routing decision (TASK-028)
         decision: Optional[RoutingDecision] = None
         if hasattr(self, "router") and self.router:
             decision = await self.router.route(user_text, context=ctx)

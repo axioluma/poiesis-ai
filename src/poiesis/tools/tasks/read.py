@@ -38,6 +38,7 @@ async def get_task(
 async def list_tasks(
     status: Optional[str] = None,
     priority: Optional[str] = None,
+    due_date: Optional[str] = None,
     due_before: Optional[str] = None,
     query: Optional[str] = None,
     limit: int = 50,
@@ -56,8 +57,16 @@ async def list_tasks(
         sql += " AND priority = ?"
         params.append(priority.lower())
 
-    if due_before:
-        parsed_before = parse_due_date(due_before)
+    ts = get_time_service()
+
+    if due_date:
+        day_range = ts.parse_user_day_range(due_date)
+        if day_range:
+            start_utc, end_utc = day_range
+            sql += " AND due_at IS NOT NULL AND due_at >= ? AND due_at <= ?"
+            params.extend([start_utc.isoformat(), end_utc.isoformat()])
+    elif due_before:
+        parsed_before = parse_due_date(due_before, time_service=ts)
         if parsed_before:
             sql += " AND due_at IS NOT NULL AND due_at <= ?"
             params.append(parsed_before.isoformat())
@@ -149,9 +158,13 @@ class ListTasksTool(BaseTool):
                     "enum": ["low", "medium", "high", "critical"],
                     "description": "Filter by priority.",
                 },
+                "due_date": {
+                    "type": "string",
+                    "description": "Filter tasks due on a specific day (e.g. 'today', 'tomorrow', '2026-09-30'). Recommended for queries like 'what tasks are due tomorrow' or 'tasks for today'.",
+                },
                 "due_before": {
                     "type": "string",
-                    "description": "Filter tasks due on or before date (e.g. 'today', '2026-09-30').",
+                    "description": "Filter tasks due on or before date/time (e.g. '2026-09-30'). Only use when user explicitly asks for tasks due up until a deadline.",
                 },
                 "query": {"type": "string", "description": "Search keyword in task title or description."},
                 "limit": {"type": "integer", "description": "Max number of tasks to return (default 50)."},
@@ -166,6 +179,7 @@ class ListTasksTool(BaseTool):
         self,
         status: Optional[str] = None,
         priority: Optional[str] = None,
+        due_date: Optional[str] = None,
         due_before: Optional[str] = None,
         query: Optional[str] = None,
         limit: int = 50,
@@ -175,6 +189,7 @@ class ListTasksTool(BaseTool):
             tasks = await list_tasks(
                 status=status,
                 priority=priority,
+                due_date=due_date,
                 due_before=due_before,
                 query=query,
                 limit=limit,

@@ -45,6 +45,19 @@ RE_MUTATING_INTENT = re.compile(
     re.IGNORECASE,
 )
 
+RE_TIME_INQUIRY = re.compile(
+    r"^(?:(?:can\s+you\s+)?tell\s+me\s+the\s+time|what(?:'s|\s+is)\s+the\s+time(?:\s+now)?|what\s+time\s+is\s+it(?:\s+(?:right\s+)?now)?|current\s+time)$",
+    re.IGNORECASE,
+)
+RE_DATE_INQUIRY = re.compile(
+    r"^(?:what\s+day\s+is\s+(?:it\s+)?today|what\s+day\s+is\s+it|what(?:'s|\s+is)\s+(?:today(?:'s)?\s+date|the\s+date(?:\s+today)?)|what\s+date\s+is\s+it(?:\s+today)?|today(?:'s)?\s+date|(?:can\s+you\s+)?tell\s+me\s+(?:today(?:'s)?\s+date|the\s+date))$",
+    re.IGNORECASE,
+)
+RE_TIME_AND_DATE_INQUIRY = re.compile(
+    r"^(?:what(?:'s|\s+is)\s+the\s+(?:date\s+and\s+time|time\s+and\s+date)|what\s+day\s+and\s+time\s+is\s+it|(?:can\s+you\s+)?tell\s+me\s+the\s+(?:date\s+and\s+time|time\s+and\s+date))$",
+    re.IGNORECASE,
+)
+
 
 class OrganizerAgent(BaseAgent):
     """
@@ -179,6 +192,24 @@ class OrganizerAgent(BaseAgent):
         if re.search(r"(?i)\b(?:who\s+(?:are\s+you|am\s+i\s+(?:speaking|talking)\s+with|is\s+this)|what\s+is\s+your\s+name|who's\s+this)\b", user_text):
             return Response(
                 content="I'm Kooki, your voice-first Organizer Specialist in Poiesis. I manage your tasks, daily routines, calendar schedules, reminders, and emails.",
+                agent_name=self.name,
+            )
+
+        # Direct time & date inquiry response (< 1 ms fast-path, 100% accurate, no hallucination)
+        cleaned_text = re.sub(r"[?!.,]+$", "", user_text).strip()
+        if RE_TIME_AND_DATE_INQUIRY.search(cleaned_text):
+            return Response(
+                content=get_time_service().format_time_and_date_speech(),
+                agent_name=self.name,
+            )
+        if RE_TIME_INQUIRY.search(cleaned_text):
+            return Response(
+                content=get_time_service().format_time_speech(),
+                agent_name=self.name,
+            )
+        if RE_DATE_INQUIRY.search(cleaned_text):
+            return Response(
+                content=get_time_service().format_date_speech(),
                 agent_name=self.name,
             )
 

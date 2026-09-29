@@ -180,3 +180,113 @@ async def test_tasks_with_local_due_date_formatting(tmp_path: Path):
         assert "due_date_local" in get_res.data
     finally:
         await db.disconnect()
+
+
+def test_parse_user_day_range_and_start_of_day():
+    """Verify start_of_day_utc and parse_user_day_range across relative and ISO dates."""
+    ts = TimeService(timezone_str="Asia/Kolkata")
+    ref = datetime(2026, 9, 29, 10, 0, 0, tzinfo=timezone.utc)  # Sept 29 15:30 IST
+
+    # Today
+    today_range = ts.parse_user_day_range("today", reference=ref)
+    assert today_range is not None
+    start_utc, end_utc = today_range
+    start_local = ts.from_utc(start_utc)
+    end_local = ts.from_utc(end_utc)
+    assert start_local.date() == date(2026, 9, 29)
+    assert start_local.hour == 0 and start_local.minute == 0 and start_local.second == 0
+    assert end_local.date() == date(2026, 9, 29)
+    assert end_local.hour == 23 and end_local.minute == 59 and end_local.second == 59
+
+    # Tomorrow
+    tomorrow_range = ts.parse_user_day_range("tomorrow", reference=ref)
+    assert tomorrow_range is not None
+    t_start_utc, t_end_utc = tomorrow_range
+    t_start_local = ts.from_utc(t_start_utc)
+    t_end_local = ts.from_utc(t_end_utc)
+    assert t_start_local.date() == date(2026, 9, 30)
+    assert t_end_local.date() == date(2026, 9, 30)
+
+    # Yesterday
+    yesterday_range = ts.parse_user_day_range("yesterday", reference=ref)
+    assert yesterday_range is not None
+    y_start_local = ts.from_utc(yesterday_range[0])
+    assert y_start_local.date() == date(2026, 9, 28)
+
+    # ISO date string
+    iso_range = ts.parse_user_day_range("2026-10-05", reference=ref)
+    assert iso_range is not None
+    iso_start_local = ts.from_utc(iso_range[0])
+    assert iso_start_local.date() == date(2026, 10, 5)
+
+
+def test_speech_formatting_methods():
+    """Verify natural spoken formatting for time and date."""
+    ts = TimeService(timezone_str="Asia/Kolkata")
+    time_speech = ts.format_time_speech()
+    assert time_speech.startswith("It is ")
+    assert ("AM" in time_speech or "PM" in time_speech)
+
+    date_speech = ts.format_date_speech()
+    assert date_speech.startswith("Today is ")
+    assert "2026" in date_speech or "20" in date_speech
+
+    both_speech = ts.format_time_and_date_speech()
+    assert "Today is " in both_speech
+    assert "and it is " in both_speech
+
+
+@pytest.mark.asyncio
+async def test_list_tasks_exact_due_date_filtering(tmp_path: Path):
+    """
+    Verify exact day filtering with due_date in list_tasks and ListTasksTool.
+    Ensure yesterday's overdue tasks are NOT returned when querying due_date='tomorrow'.
+    """
+    db_file = tmp_path / "test_due_date_filter.db"
+    run_migrations(db_file)
+    db = Database(db_file)
+    await db.connect()
+
+    try:
+        ts = TimeService(timezone_str="Asia/Kolkata")
+        today = ts.today()
+        yesterday = today - timedelta(days=1)
+        tomorrow = today + timedelta(days=1)
+
+        # 1. Overdue task from yesterday
+        await create_task(
+            title="Overdue task from yesterday",
+            due_at=ts.end_of_day_utc(yesterday).isoformat(),
+            db=db,
+        )
+        # 2. Task due today
+        await create_task(
+            title="Task due today",
+            due_at=ts.end_of_day_utc(today).isoformat(),
+            db=db,
+        )
+        # 3. Task due tomorrow
+        await create_task(
+            title="Task due tomorrow",
+            due_at=ts.end_of_day_utc(tomorrow).isoformat(),
+            db=db,
+        )
+
+        list_tool = ListTasksTool(db=db)
+
+        # Query due_date='tomorrow' -> must ONLY return Task due tomorrow
+        res_tomorrow = await list_tool.execute(due_date="tomorrow")
+        assert res_tomorrow.status == "success"
+        tasks_tomorrow = res_tomorrow.data["tasks"]
+        assert len(tasks_tomorrow) == 1
+        assert tasks_tomorrow[0]["title"] == "Task due tomorrow"
+
+        # Query due_date='today' -> must ONLY return Task due today
+        res_today = await list_tool.execute(due_date="today")
+        assert res_today.status == "success"
+        tasks_today = res_today.data["tasks"]
+        assert len(tasks_today) == 1
+        assert tasks_today[0]["title"] == "Task due today"
+    finally:
+        await db.disconnect()
+

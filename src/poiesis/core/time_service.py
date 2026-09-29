@@ -4,7 +4,8 @@ Ensures all time calculations, relative phrases, and deadline comparisons
 occur in the user's configured local timezone while persisted as UTC.
 """
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Optional, Union
+import re
+from typing import Optional, Union, Tuple
 from zoneinfo import ZoneInfo
 
 from poiesis.config import settings
@@ -73,6 +74,11 @@ class TimeService:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(self.user_timezone)
 
+    def start_of_day_utc(self, target_date: date) -> datetime:
+        """Return the UTC datetime corresponding to 00:00:00 at the start of the given date in local time."""
+        local_sod = datetime.combine(target_date, time(0, 0, 0), tzinfo=self.user_timezone)
+        return local_sod.astimezone(timezone.utc)
+
     def end_of_day_utc(self, target_date: date) -> datetime:
         """Return the UTC datetime corresponding to 23:59:59 at the end of the given date in local time."""
         local_eod = datetime.combine(target_date, time(23, 59, 59), tzinfo=self.user_timezone)
@@ -118,6 +124,76 @@ class TimeService:
                 return local_time.astimezone(timezone.utc)
 
         return None
+
+    def parse_user_day_range(
+        self,
+        text: str,
+        reference: Optional[datetime] = None,
+    ) -> Optional[Tuple[datetime, datetime]]:
+        """
+        Parse natural language or ISO date expression into (start_utc, end_utc) for that entire 24h day.
+        Examples: 'today', 'tonight', 'tomorrow', 'yesterday', '2026-09-30', 'friday'.
+        """
+        ref_local = self.from_utc(reference) if reference else self.local_now()
+        clean = text.lower().strip()
+        clean = re.sub(r"^(by|on|at|due|for)\s+", "", clean).strip()
+
+        target_date: Optional[date] = None
+        if clean in {"today", "tonight"}:
+            target_date = ref_local.date()
+        elif clean in {"tomorrow"}:
+            target_date = ref_local.date() + timedelta(days=1)
+        elif clean in {"yesterday"}:
+            target_date = ref_local.date() - timedelta(days=1)
+        else:
+            try:
+                target_date = datetime.fromisoformat(clean.split("T")[0]).date()
+            except Exception:
+                pass
+
+        if target_date is None:
+            weekdays = {
+                "monday": 0,
+                "tuesday": 1,
+                "wednesday": 2,
+                "thursday": 3,
+                "friday": 4,
+                "saturday": 5,
+                "sunday": 6,
+            }
+            for day_name, day_idx in weekdays.items():
+                if day_name in clean:
+                    days_ahead = (day_idx - ref_local.weekday()) % 7
+                    if days_ahead == 0:
+                        days_ahead = 7
+                    target_date = ref_local.date() + timedelta(days=days_ahead)
+                    break
+
+        if target_date is not None:
+            return (self.start_of_day_utc(target_date), self.end_of_day_utc(target_date))
+
+        return None
+
+    def format_time_speech(self) -> str:
+        """Format current local time as natural spoken sentence, e.g. 'It is 10:35 AM.'"""
+        l_now = self.local_now()
+        time_str = l_now.strftime("%I:%M %p").lstrip("0")
+        return f"It is {time_str}."
+
+    def format_date_speech(self) -> str:
+        """Format current local date as natural spoken sentence, e.g. 'Today is Tuesday, September 29, 2026.'"""
+        l_now = self.local_now()
+        day_name = l_now.strftime("%A")
+        date_str = l_now.strftime("%B %d, %Y")
+        return f"Today is {day_name}, {date_str}."
+
+    def format_time_and_date_speech(self) -> str:
+        """Format current local date and time as natural spoken sentence."""
+        l_now = self.local_now()
+        day_name = l_now.strftime("%A")
+        date_str = l_now.strftime("%B %d, %Y")
+        time_str = l_now.strftime("%I:%M %p").lstrip("0")
+        return f"Today is {day_name}, {date_str}, and it is {time_str}."
 
     def get_temporal_context_prompt(self) -> str:
         """Generate human-readable temporal ground truth for LLM prompts."""
