@@ -179,3 +179,32 @@ async def test_router_fallback_resilience_when_llm_fails():
 
     res_direct = await router.route("Hello assistant")
     assert res_direct.intent == RouteIntent.DIRECT_RESPONSE
+
+
+@pytest.mark.asyncio
+async def test_router_task_priority_and_reschedule_queries():
+    """Verify that priority, rescheduling, and task deletion variations route to ORGANIZER_DELEGATE."""
+    class EchoLLM(BaseLLMClient):
+        async def generate(self, messages, tools=None, context=None):
+            return LLMResponse(content="mock")
+
+        async def stream(self, messages, context=None):
+            yield ""
+
+        async def generate_structured(self, messages, schema, context=None):
+            return schema()
+
+    router = ManagerRouter(llm=EchoLLM())
+
+    queries = [
+        "Change priority of buy groceries to high",
+        "Reschedule grocery shopping to Friday",
+        "Delete all my tasks",
+        "Delete the grocery task",
+        "prioritize security patch",
+    ]
+
+    for q in queries:
+        decision = await router.route(q)
+        assert decision.intent == RouteIntent.ORGANIZER_DELEGATE, f"Query '{q}' routed to {decision.intent}"
+

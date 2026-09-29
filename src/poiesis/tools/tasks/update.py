@@ -11,7 +11,13 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
-from poiesis.tools.tasks.common import TaskNotFoundError, get_db, parse_due_date, resolve_task_by_id_or_title
+from poiesis.tools.tasks.common import (
+    TaskNotFoundError,
+    format_task_due_local,
+    get_db,
+    parse_due_date,
+    resolve_task_by_id_or_title,
+)
 
 logger = get_logger("tools.tasks.update")
 
@@ -30,14 +36,20 @@ async def update_task(
     active_db = await get_db(db)
 
     async with active_db.transaction() as conn:
-        existing = await resolve_task_by_id_or_title(conn, task_id=task_id, title=title_query)
+        existing = await resolve_task_by_id_or_title(conn, task_id=task_id, title=title_query or title)
         if not existing:
-            raise TaskNotFoundError(f"Task not found (id='{task_id}', search='{title_query}').")
+            raise TaskNotFoundError(f"Task not found (id='{task_id}', search='{title_query or title}').")
 
         target_id = existing["id"]
         now = datetime.now(timezone.utc)
 
-        new_title = title.strip() if title and title.strip() else existing["title"]
+        if title and title.strip():
+            if title_query or (task_id and task_id == existing["id"]):
+                new_title = title.strip()
+            else:
+                new_title = existing["title"]
+        else:
+            new_title = existing["title"]
         new_desc = description.strip() if description is not None else existing.get("description")
 
         if priority is not None:
@@ -101,16 +113,16 @@ class UpdateTaskTool(BaseTool):
         parameters={
             "type": "object",
             "properties": {
-                "task_id": {"type": "string", "description": "The unique ID of the task to update."},
-                "title_query": {"type": "string", "description": "Search task by title if ID is not known."},
-                "title": {"type": "string", "description": "New title for the task."},
+                "task_id": {"type": "string", "description": "The unique ID or task name/title of the task to update."},
+                "title_query": {"type": "string", "description": "Search keyword or task name if ID is not known."},
+                "title": {"type": "string", "description": "New title for the task (if renaming)."},
                 "description": {"type": "string", "description": "New description or notes."},
                 "priority": {
                     "type": "string",
                     "enum": ["low", "medium", "high", "critical"],
                     "description": "New priority level.",
                 },
-                "due_at": {"type": "string", "description": "New due date or time."},
+                "due_at": {"type": "string", "description": "New due date or time (e.g. 'Friday', 'tomorrow', '2026-10-02')."},
                 "status": {
                     "type": "string",
                     "enum": ["todo", "in_progress", "done"],
@@ -145,12 +157,17 @@ class UpdateTaskTool(BaseTool):
                 status=status,
                 db=self.db,
             )
+            ts = get_time_service()
+            due_local = format_task_due_local(task.due_at, time_service=ts)
+            task_dict = task.model_dump(mode="json")
+            task_dict["due_date_local"] = due_local
             return ToolResult(
                 status="success",
                 data={
-                    "task": task.model_dump(mode="json"),
+                    "task": task_dict,
                     "id": task.id,
                     "title": task.title,
+                    "due_date_local": due_local,
                     "message": f"Task '{task.title}' updated successfully.",
                 },
             )

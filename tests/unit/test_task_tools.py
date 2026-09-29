@@ -42,6 +42,7 @@ from poiesis.tools.tasks import (
     set_priority,
     update_task,
 )
+from poiesis.tools.tasks.common import format_task_due_local, resolve_task_by_id_or_title
 
 
 async def setup_task_env(tmp_path: Path) -> Database:
@@ -321,3 +322,100 @@ async def test_task_tools_via_organizer_agent(tmp_path: Path):
         assert tasks[0].priority == Priority.HIGH
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_resolve_task_stemmed_and_voice_variations(tmp_path: Path):
+    """
+    Verify voice variation and stem resolution:
+    - 'grocery shopping' matches 'Buy groceries'
+    - 'grocery' matches 'Buy groceries'
+    - 'security patch' matches 'Review security patch'
+    - task_id passed as text name falls back cleanly to title lookup
+    """
+    db = await setup_task_env(tmp_path)
+    try:
+        t1 = await create_task(title="Buy groceries", priority="medium", db=db)
+        t2 = await create_task(title="Review security patch", priority="high", db=db)
+
+        async with db.transaction() as conn:
+            # 1. 'grocery shopping' -> 'Buy groceries'
+            m1 = await resolve_task_by_id_or_title(conn, title="grocery shopping")
+            assert m1 is not None
+            assert m1["id"] == t1.id
+
+            # 2. 'grocery' -> 'Buy groceries'
+            m2 = await resolve_task_by_id_or_title(conn, title="grocery")
+            assert m2 is not None
+            assert m2["id"] == t1.id
+
+            # 3. 'security patch' -> 'Review security patch'
+            m3 = await resolve_task_by_id_or_title(conn, title="security patch")
+            assert m3 is not None
+            assert m3["id"] == t2.id
+
+            # 4. Fallback when model passes task_id="grocery shopping"
+            m4 = await resolve_task_by_id_or_title(conn, task_id="grocery shopping")
+            assert m4 is not None
+            assert m4["id"] == t1.id
+
+        # 5. Delete by voice variation 'grocery'
+        await delete_task(title="grocery", db=db)
+        remaining = await list_tasks(db=db)
+        assert len(remaining) == 1
+        assert remaining[0].id == t2.id
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_tasks_string_coercion_and_all_flag(tmp_path: Path):
+    """
+    Verify bulk delete handles LLM string coercion:
+    - all_tasks='true' as string
+    - status='all_tasks' as string
+    - ids='[]' as string representation
+    """
+    db = await setup_task_env(tmp_path)
+    try:
+        await create_task(title="Task A", db=db)
+        await create_task(title="Task B", db=db)
+        await create_task(title="Task C", db=db)
+        tasks = await list_tasks(db=db)
+        assert len(tasks) == 3
+
+        # Exactly simulates LLM function calling arguments from live test:
+        # arguments={'status': 'all_tasks', 'ids': '[]', 'all_tasks': 'true'}
+        tool = BulkDeleteTasksTool(db=db)
+        res = await tool.execute(status="all_tasks", ids="[]", all_tasks="true")
+        assert res.status == "success"
+        assert res.data["deleted_count"] == 3
+
+        after = await list_tasks(db=db)
+        assert len(after) == 0
+    finally:
+        await db.disconnect()
+
+
+def test_format_task_due_local_suppresses_1159_pm():
+    """Verify that end-of-day sentinels (23:59:59) suppress artificial '11:59 PM' timestamps."""
+    from poiesis.core.time_service import TimeService
+    ts = TimeService(timezone_str="Asia/Kolkata")
+
+    # EOD datetime (e.g. 23:59:59 local)
+    target_d = datetime(2026, 9, 30, 23, 59, 59, tzinfo=ts.user_timezone)
+    target_utc = ts.to_utc(target_d)
+
+    formatted = format_task_due_local(target_utc, time_service=ts)
+    assert formatted is not None
+    assert "11:59" not in formatted
+    assert "Wednesday, Sep 30, 2026" in formatted
+
+    # Timed datetime (e.g. 5:00 PM local)
+    timed_d = datetime(2026, 9, 30, 17, 0, 0, tzinfo=ts.user_timezone)
+    timed_utc = ts.to_utc(timed_d)
+    formatted_timed = format_task_due_local(timed_utc, time_service=ts)
+    assert formatted_timed is not None
+    assert "5:00 PM" in formatted_timed
+    assert "Wednesday, Sep 30, 2026 at 5:00 PM" in formatted_timed
+

@@ -13,6 +13,7 @@ from poiesis.observability.logging import get_logger
 from poiesis.core.time_service import get_time_service
 from poiesis.tools.tasks.common import (
     compute_deadline_flag,
+    format_task_due_local,
     get_db,
     parse_due_date,
     resolve_task_by_id_or_title,
@@ -119,7 +120,7 @@ class GetTaskTool(BaseTool):
             ts = get_time_service()
             flag = compute_deadline_flag(task.due_at, is_done=(task.status == TaskStatus.DONE), time_service=ts)
             task_dict["flag"] = flag
-            task_dict["due_date_local"] = ts.from_utc(task.due_at).strftime("%A, %b %d, %Y %I:%M %p") if task.due_at else None
+            task_dict["due_date_local"] = format_task_due_local(task.due_at, time_service=ts)
             return ToolResult(
                 status="success",
                 data={
@@ -203,7 +204,7 @@ class ListTasksTool(BaseTool):
                 t_dict = t.model_dump(mode="json")
                 flag = compute_deadline_flag(t.due_at, is_done=(t.status == TaskStatus.DONE), time_service=ts)
                 t_dict["flag"] = flag
-                t_dict["due_date_local"] = ts.from_utc(t.due_at).strftime("%A, %b %d, %Y %I:%M %p") if t.due_at else None
+                t_dict["due_date_local"] = format_task_due_local(t.due_at, time_service=ts)
                 if flag == "overdue":
                     overdue_count += 1
                 elif flag == "due_today":

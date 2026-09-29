@@ -53,12 +53,12 @@ ROUTER_SYSTEM_PROMPT = (
     "   - Factual, mathematical, scientific, or reasoning inquiries ('what is 2+2', 'explain gravity', 'what is the weather').\n"
     "   - General chit-chat, greetings, identity questions ('hello', 'who are you', 'how are you').\n\n"
     "2. ORGANIZER_DELEGATE:\n"
-    "   - Task operations: creating, modifying, completing, prioritizing, deleting tasks ('add a task to call John', 'remind me to buy milk at 10 AM', 'mark database task done', 'move task to Friday').\n"
+    "   - Task operations: creating, modifying, completing, prioritizing, rescheduling, deleting tasks ('add a task to call John', 'remind me to buy milk at 10 AM', 'mark database task done', 'move task to Friday', 'change priority of buy groceries to high', 'reschedule grocery shopping to Friday', 'delete the grocery task', 'delete all my tasks').\n"
     "   - Routines, scheduling, calendar meetings ('add cycling at 6 PM every day', 'what meetings do I have tomorrow', 'find me an hour to work on Poiesis').\n"
     "   - Email reading, drafting, or search ('find email from Rahul', 'draft email to professor').\n\n"
     "3. SYSTEM_TOOL:\n"
     "   - ONLY physical OS/hardware control on the local computer: audio volume ('lower the volume', 'mute', 'turn up volume'), screen brightness ('set brightness to 50%'), screenshots ('take a screenshot'), opening/closing apps ('open Spotify', 'close browser'), system status ('battery level', 'wifi status').\n"
-    "   - NEVER choose SYSTEM_TOOL for conceptual, technical, algorithmic, coding, or educational questions.\n\n"
+    "   - NEVER choose SYSTEM_TOOL for conceptual, technical, algorithmic, coding, educational, or task priority/scheduling questions.\n\n"
     "4. MEMORY_MANAGEMENT:\n"
     "   - ONLY viewing, recalling, updating, or deleting user preferences, personal profile, or saved facts about the user ('what do you remember about me', 'remember that I like coffee', 'forget that I like dark mode', 'update my schedule to 9 to 6').\n"
     "   - NEVER choose MEMORY_MANAGEMENT for computer memory, RAM, data structures, or algorithms.\n\n"
@@ -69,13 +69,23 @@ ROUTER_SYSTEM_PROMPT = (
     "- 'Turn down the volume' -> {\"intent\": \"SYSTEM_TOOL\", \"confidence\": 1.0, \"reasoning\": \"Hardware volume control\"}\n"
     "- 'Take a screenshot' -> {\"intent\": \"SYSTEM_TOOL\", \"confidence\": 1.0, \"reasoning\": \"Desktop screenshot capture\"}\n"
     "- 'Add a task to buy groceries' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task management\"}\n"
+    "- 'Change priority of buy groceries to high' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task prioritization\"}\n"
+    "- 'Reschedule grocery shopping to Friday' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task rescheduling\"}\n"
+    "- 'Delete all my tasks' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task deletion\"}\n"
     "- 'Remember that I live in Bangalore' -> {\"intent\": \"MEMORY_MANAGEMENT\", \"confidence\": 1.0, \"reasoning\": \"User memory storage\"}\n\n"
     "Output must conform strictly to the RoutingDecision JSON schema."
 )
 
 # Heuristic patterns for deterministic fallback
+RE_ORGANIZER = re.compile(
+    r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft)\b|"
+    r"\b(?:find\s+me\s+an\s+hour|find\s+the\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
+    r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b",
+    re.IGNORECASE,
+)
+
 RE_SYSTEM_TOOL = re.compile(
-    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute|system\s+status|system\s+info|hardware\s+status|status)\b|"
+    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute|system\s+status|system\s+info|hardware\s+status)\b|"
     r"\b(?:open|launch|close|quit|start)\s+(?:app|application|spotify|terminal|browser|chrome|firefox)\b",
     re.IGNORECASE,
 )
@@ -84,12 +94,6 @@ RE_MEMORY = re.compile(
     r"\b(?:remember|memories|memory|preference|preferences|forget|myself|my\s+self)\b|"
     r"\b(?:remove|delete|erase|add)\s+that\b|"
     r"\b(?:update|change)\s+(?:my\s+)?(?:preference|schedule|work\s+schedule|routine|profile)\b",
-    re.IGNORECASE,
-)
-
-RE_ORGANIZER = re.compile(
-    r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft)\b|"
-    r"\b(?:find\s+me\s+an\s+hour|find\s+the\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b",
     re.IGNORECASE,
 )
 
@@ -160,19 +164,19 @@ class ManagerRouter:
                 reasoning="Empty input defaulted to direct response.",
             )
 
-        # Fast-path for unambiguous hardware controls, organizer tasks, and memory commands
-        if RE_SYSTEM_TOOL.search(content_clean):
-            return RoutingDecision(
-                intent=RouteIntent.SYSTEM_TOOL,
-                confidence=1.0,
-                reasoning="Fast-path matched system tool keyword.",
-            )
-
+        # Fast-path for unambiguous organizer tasks, hardware controls, and memory commands
         if RE_ORGANIZER.search(content_clean):
             return RoutingDecision(
                 intent=RouteIntent.ORGANIZER_DELEGATE,
                 confidence=1.0,
                 reasoning="Fast-path matched organizer keyword.",
+            )
+
+        if RE_SYSTEM_TOOL.search(content_clean):
+            return RoutingDecision(
+                intent=RouteIntent.SYSTEM_TOOL,
+                confidence=1.0,
+                reasoning="Fast-path matched system tool keyword.",
             )
 
         if RE_MEMORY.search(content_clean):

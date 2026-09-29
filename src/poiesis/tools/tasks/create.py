@@ -13,7 +13,7 @@ from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
 from poiesis.core.time_service import get_time_service
-from poiesis.tools.tasks.common import InvalidTaskError, get_db, parse_due_date
+from poiesis.tools.tasks.common import InvalidTaskError, format_task_due_local, get_db, parse_due_date
 
 logger = get_logger("tools.tasks.create")
 
@@ -137,7 +137,7 @@ class CreateTaskTool(BaseTool):
                 db=self.db,
             )
             ts = get_time_service()
-            due_local_str = ts.from_utc(task.due_at).strftime("%A, %b %d, %Y %I:%M %p") if task.due_at else None
+            due_local_str = format_task_due_local(task.due_at, time_service=ts)
             due_str = f" due {due_local_str}" if due_local_str else ""
             task_dict = task.model_dump(mode="json")
             task_dict["due_date_local"] = due_local_str

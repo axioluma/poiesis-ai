@@ -2,7 +2,8 @@
 Task deletion tools for Organizer agent (TASK-031).
 Provides single task deletion (Tier 3) and bulk deletion (Tier 4 with confirmation).
 """
-from typing import Any, Dict, List, Optional
+import json
+from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
@@ -23,66 +24,76 @@ async def delete_task(
     active_db = await get_db(db)
 
     async with active_db.transaction() as conn:
-        if task_id:
-            cursor = await conn.execute("SELECT id, title FROM tasks WHERE id = ?;", (task_id,))
-            row = await cursor.fetchone()
-            if not row:
-                raise TaskNotFoundError(f"Task with ID '{task_id}' not found to delete.")
-            target_id, deleted_title = row[0], row[1]
-            await conn.execute("DELETE FROM tasks WHERE id = ?;", (task_id,))
-            count = 1
-        elif title:
-            clean_title = title.strip()
-            # 1. Exact match
-            cursor = await conn.execute(
-                "SELECT id, title FROM tasks WHERE LOWER(title) = LOWER(?);",
-                (clean_title,),
-            )
-            rows = await cursor.fetchall()
-            if not rows:
-                # 2. Substring match fallback
-                cursor = await conn.execute(
-                    "SELECT id, title FROM tasks WHERE LOWER(title) LIKE ?;",
-                    (f"%{clean_title.lower()}%",),
-                )
-                rows = await cursor.fetchall()
+        existing = await resolve_task_by_id_or_title(conn, task_id=task_id, title=title)
+        if not existing:
+            query_desc = f"id='{task_id}'" if task_id else f"title='{title}'"
+            raise TaskNotFoundError(f"Task not found to delete ({query_desc}).")
 
-            if not rows:
-                raise TaskNotFoundError(f"Task not found to delete (title='{title}').")
+        target_id = existing["id"]
+        deleted_title = existing["title"]
 
-            matched_ids = [r[0] for r in rows]
-            placeholders = ",".join("?" for _ in matched_ids)
-            await conn.execute(f"DELETE FROM tasks WHERE id IN ({placeholders});", tuple(matched_ids))
-            target_id = matched_ids[0]
-            deleted_title = rows[0][1]
-            count = len(matched_ids)
+        if task_id and not title:
+            cursor = await conn.execute("DELETE FROM tasks WHERE id = ?;", (target_id,))
+            count = cursor.rowcount
         else:
-            raise TaskNotFoundError("Must provide task_id or title to delete.")
+            cursor = await conn.execute("DELETE FROM tasks WHERE LOWER(title) = LOWER(?);", (deleted_title,))
+            count = cursor.rowcount
 
     logger.info("Task deleted successfully", task_id=target_id, title=deleted_title, count=count)
 
 
 async def bulk_delete_tasks(
-    ids: Optional[List[str]] = None,
+    ids: Optional[Union[List[str], str]] = None,
     status: Optional[str] = None,
-    all_tasks: bool = False,
+    all_tasks: Union[bool, str] = False,
     db: Optional[Database] = None,
 ) -> int:
     """Bulk delete tasks from SQLite. Returns count of deleted rows."""
     active_db = await get_db(db)
     deleted_count = 0
 
+    # 1. Normalize all_tasks boolean / status='all'
+    is_all = False
+    if isinstance(all_tasks, str):
+        is_all = all_tasks.lower().strip() in {"true", "1", "yes"}
+    elif bool(all_tasks) is True:
+        is_all = True
+
+    if status and isinstance(status, str) and status.lower().strip() in {"all", "all_tasks", "everything"}:
+        is_all = True
+
+    # 2. Normalize and sanitize ids list
+    valid_ids: List[str] = []
+    if ids:
+        if isinstance(ids, str):
+            try:
+                parsed = json.loads(ids)
+                if isinstance(parsed, list):
+                    valid_ids = [str(x).strip() for x in parsed if str(x).strip()]
+                elif str(parsed).strip() and str(parsed).strip() not in ("[]", "{}"):
+                    valid_ids = [str(parsed).strip()]
+            except Exception:
+                cleaned = ids.strip("[]'\" ")
+                valid_ids = [x.strip(" '\"") for x in cleaned.split(",") if x.strip(" '\"")]
+        elif isinstance(ids, list):
+            valid_ids = [str(x).strip() for x in ids if str(x).strip()]
+
     async with active_db.transaction() as conn:
-        if ids:
-            placeholders = ",".join("?" for _ in ids)
-            cursor = await conn.execute(f"DELETE FROM tasks WHERE id IN ({placeholders});", tuple(ids))
-            deleted_count = cursor.rowcount
-        elif status:
-            cursor = await conn.execute("DELETE FROM tasks WHERE status = ?;", (status.lower(),))
-            deleted_count = cursor.rowcount
-        elif all_tasks:
+        if is_all:
             cursor = await conn.execute("DELETE FROM tasks;")
             deleted_count = cursor.rowcount
+        elif valid_ids:
+            placeholders = ",".join("?" for _ in valid_ids)
+            cursor = await conn.execute(f"DELETE FROM tasks WHERE id IN ({placeholders});", tuple(valid_ids))
+            deleted_count = cursor.rowcount
+        elif status:
+            clean_status = status.lower().strip()
+            if clean_status in {"todo", "in_progress", "done"}:
+                cursor = await conn.execute("DELETE FROM tasks WHERE status = ?;", (clean_status,))
+                deleted_count = cursor.rowcount
+            else:
+                logger.warning("Unrecognized status for bulk deletion, no tasks deleted", status=status)
+                deleted_count = 0
 
     logger.info("Bulk deleted tasks", count=deleted_count)
     return deleted_count
@@ -167,9 +178,9 @@ class BulkDeleteTasksTool(BaseTool):
 
     async def execute(
         self,
-        ids: Optional[List[str]] = None,
+        ids: Optional[Union[List[str], str]] = None,
         status: Optional[str] = None,
-        all_tasks: bool = False,
+        all_tasks: Union[bool, str] = False,
         **kwargs: Any,
     ) -> ToolResult:
         try:

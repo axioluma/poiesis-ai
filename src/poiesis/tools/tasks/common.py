@@ -4,7 +4,7 @@ Shared utilities, exceptions, and database helpers for task tools (TASK-031).
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import re
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional, Set, Union
 import aiosqlite
 
 from poiesis.config import settings
@@ -117,36 +117,136 @@ def compute_deadline_flag(
     return "upcoming"
 
 
+def format_task_due_local(dt: Optional[Union[datetime, str]], time_service: Optional[TimeService] = None) -> Optional[str]:
+    """
+    Format due datetime for human speech.
+    If the deadline was set to end-of-day (23:59:59) or start-of-day (00:00:00),
+    suppress the artificial 11:59 PM timestamp and display just the date.
+    """
+    if not dt:
+        return None
+    ts = time_service or get_time_service()
+    if isinstance(dt, str):
+        parsed = parse_due_date(dt, time_service=ts)
+        if not parsed:
+            return None
+        dt_obj = parsed
+    else:
+        dt_obj = dt
+
+    local_dt = ts.from_utc(dt_obj)
+    if (local_dt.hour == 23 and local_dt.minute == 59) or (local_dt.hour == 0 and local_dt.minute == 0):
+        return local_dt.strftime("%A, %b %d, %Y")
+    time_str = local_dt.strftime("%I:%M %p").lstrip("0")
+    return f"{local_dt.strftime('%A, %b %d, %Y')} at {time_str}"
+
+
+def stem_word(w: str) -> str:
+    """Normalize simple English plurals, gerunds, and past tense suffixes."""
+    w = re.sub(r"[^\w]", "", w.lower().strip())
+    if not w:
+        return ""
+    if w.endswith("ies") and len(w) > 4:  # groceries -> grocer
+        return w[:-3]
+    if w.endswith("ing") and len(w) > 4:  # shopping -> shop
+        if w.endswith("ping") or w.endswith("ting") or w.endswith("ning") or w.endswith("ming"):
+            return w[:-4]
+        return w[:-3]
+    if w.endswith("ed") and len(w) > 3:
+        return w[:-2]
+    if w.endswith("es") and len(w) > 4:
+        return w[:-2]
+    if w.endswith("s") and len(w) > 3 and not w.endswith("ss"):
+        return w[:-1]
+    if w.endswith("y") and len(w) > 3:   # grocery -> grocer
+        return w[:-1]
+    return w
+
+
+TASK_STOPWORDS = {
+    "the", "a", "an", "my", "to", "task", "tasks", "for", "of", "and", "in", "on", "at",
+    "please", "me", "our", "this", "that", "it", "item"
+}
+
+
+def tokenize_and_stem(text: str) -> Set[str]:
+    """Extract content words stemmed to their base form."""
+    words = re.findall(r"\b\w+\b", text.lower())
+    stems = set()
+    for w in words:
+        if w not in TASK_STOPWORDS:
+            st = stem_word(w)
+            if st:
+                stems.add(st)
+    return stems
+
+
 async def resolve_task_by_id_or_title(
     conn: aiosqlite.Connection,
     task_id: Optional[str] = None,
     title: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Find a task row by ID or case-insensitive title search.
-    Enables commands like 'Mark the Poiesis review task as done' by finding the task by title.
+    Find a task row by ID, title, substring, or token-overlap search.
+    Handles voice variations like 'grocery shopping' or 'grocery' matching 'Buy groceries'.
     """
+    # 1. Try exact ID lookup
     if task_id:
         cursor = await conn.execute("SELECT * FROM tasks WHERE id = ?;", (task_id,))
         row = await cursor.fetchone()
         if row:
             return dict(row)
 
-    if title:
-        clean_title = title.strip()
-        # 1. Exact match
-        cursor = await conn.execute("SELECT * FROM tasks WHERE LOWER(title) = LOWER(?);", (clean_title,))
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+    # 2. Determine search query (either title, or task_id if it was passed as a name string)
+    search_query = (title or "").strip()
+    if not search_query and task_id:
+        search_query = task_id.strip()
 
-        # 2. Substring match
-        cursor = await conn.execute(
-            "SELECT * FROM tasks WHERE LOWER(title) LIKE ? ORDER BY updated_at DESC LIMIT 1;",
-            (f"%{clean_title.lower()}%",),
-        )
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+    if not search_query:
+        return None
+
+    # 3. Exact title match (case-insensitive)
+    cursor = await conn.execute("SELECT * FROM tasks WHERE LOWER(title) = LOWER(?);", (search_query,))
+    row = await cursor.fetchone()
+    if row:
+        return dict(row)
+
+    # 4. Substring match in title or description
+    cursor = await conn.execute(
+        "SELECT * FROM tasks WHERE LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ? ORDER BY updated_at DESC LIMIT 1;",
+        (f"%{search_query.lower()}%", f"%{search_query.lower()}%"),
+    )
+    row = await cursor.fetchone()
+    if row:
+        return dict(row)
+
+    # 5. Reverse substring: check if task title is contained within query
+    cursor = await conn.execute("SELECT * FROM tasks ORDER BY updated_at DESC;")
+    all_rows = [dict(r) for r in await cursor.fetchall()]
+
+    query_lower = search_query.lower()
+    for r in all_rows:
+        t_lower = (r.get("title") or "").lower()
+        if t_lower and t_lower in query_lower:
+            return r
+
+    # 6. Stemmed token-overlap match (e.g. 'grocery shopping' / 'grocery' matching 'Buy groceries')
+    query_stems = tokenize_and_stem(search_query)
+    if query_stems:
+        best_match = None
+        best_overlap = 0
+
+        for r in all_rows:
+            title_stems = tokenize_and_stem(r.get("title") or "")
+            desc_stems = tokenize_and_stem(r.get("description") or "")
+            target_stems = title_stems | desc_stems
+
+            overlap = len(query_stems & target_stems)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_match = r
+
+        if best_match and best_overlap > 0:
+            return best_match
 
     return None
