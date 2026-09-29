@@ -16,15 +16,19 @@ logger = get_logger("tools.routines.delete")
 async def delete_routine(
     routine_id: Optional[str] = None,
     title: Optional[str] = None,
+    title_query: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> None:
     """Delete a routine and cancel its scheduler job in SQLite."""
     active_db = await get_db(db)
 
+    search_title = (title_query or title or "").strip() or None
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+
     async with active_db.transaction() as conn:
-        existing = await resolve_routine_by_id_or_title(conn, routine_id=routine_id, title=title)
+        existing = await resolve_routine_by_id_or_title(conn, routine_id=clean_id, title=search_title)
         if not existing:
-            raise RoutineNotFoundError(f"Routine not found to delete (id='{routine_id}', title='{title}').")
+            raise RoutineNotFoundError(f"Routine not found to delete (id='{routine_id}', title='{search_title}').")
 
         target_id = existing["id"]
         # Delete from routines
@@ -50,6 +54,7 @@ class DeleteRoutineTool(BaseTool):
             "properties": {
                 "routine_id": {"type": "string", "description": "The unique ID of the routine to delete."},
                 "title": {"type": "string", "description": "Search routine by title to delete."},
+                "title_query": {"type": "string", "description": "Alternative search query parameter for routine title."},
             },
         },
     )
@@ -61,15 +66,18 @@ class DeleteRoutineTool(BaseTool):
         self,
         routine_id: Optional[str] = None,
         title: Optional[str] = None,
+        title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
+        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
+        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            await delete_routine(routine_id=routine_id, title=title, db=self.db)
+            await delete_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
             return ToolResult(
                 status="success",
                 data={
-                    "routine_id": routine_id,
-                    "title": title,
+                    "routine_id": clean_id,
+                    "title": search_title,
                     "message": "Routine deleted successfully.",
                 },
             )

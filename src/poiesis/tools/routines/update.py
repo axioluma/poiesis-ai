@@ -30,14 +30,28 @@ async def update_routine(
     recurrence_rule: Optional[str] = None,
     is_active: Optional[bool] = None,
     db: Optional[Database] = None,
+    **kwargs: Any,
 ) -> RoutineModel:
     """Update fields on an existing routine and sync scheduler job."""
     active_db = await get_db(db)
 
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+    search_query = (title_query or "").strip() or None
+
     async with active_db.transaction() as conn:
-        existing = await resolve_routine_by_id_or_title(conn, routine_id=routine_id, title=title_query)
+        existing = None
+        if clean_id or search_query:
+            existing = await resolve_routine_by_id_or_title(conn, routine_id=clean_id, title=search_query)
+        elif title:
+            # If only title is provided without title_query, try finding routine by title first
+            existing = await resolve_routine_by_id_or_title(conn, routine_id=None, title=title)
+            if existing and not kwargs.get("new_title"):
+                # Title was used as the lookup phrase; preserve existing title unless new_title was specified
+                title = None
+
         if not existing:
-            raise RoutineNotFoundError(f"Routine not found (id='{routine_id}', search='{title_query}').")
+            err_target = search_query or title or clean_id
+            raise RoutineNotFoundError(f"Routine not found (id='{routine_id}', search='{err_target}').")
 
         target_id = existing["id"]
         now = datetime.now(timezone.utc)
@@ -118,15 +132,18 @@ class UpdateRoutineTool(BaseTool):
         is_active: Optional[bool] = None,
         **kwargs: Any,
     ) -> ToolResult:
+        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+        search_query = title_query or kwargs.get("name") or kwargs.get("routine_name")
         try:
             routine = await update_routine(
-                routine_id=routine_id,
-                title_query=title_query,
+                routine_id=clean_id,
+                title_query=search_query,
                 title=title,
                 description=description,
                 recurrence_rule=recurrence_rule,
                 is_active=is_active,
                 db=self.db,
+                **kwargs,
             )
             return ToolResult(
                 status="success",

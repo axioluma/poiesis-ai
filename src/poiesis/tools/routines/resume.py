@@ -24,15 +24,19 @@ logger = get_logger("tools.routines.resume")
 async def resume_routine(
     routine_id: Optional[str] = None,
     title: Optional[str] = None,
+    title_query: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> RoutineModel:
     """Re-activate a paused routine and reschedule its next run."""
     active_db = await get_db(db)
 
+    search_title = (title_query or title or "").strip() or None
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+
     async with active_db.transaction() as conn:
-        existing = await resolve_routine_by_id_or_title(conn, routine_id=routine_id, title=title)
+        existing = await resolve_routine_by_id_or_title(conn, routine_id=clean_id, title=search_title)
         if not existing:
-            raise RoutineNotFoundError(f"Routine not found to resume (id='{routine_id}', title='{title}').")
+            raise RoutineNotFoundError(f"Routine not found to resume (id='{routine_id}', title='{search_title}').")
 
         target_id = existing["id"]
         now = datetime.now(timezone.utc)
@@ -71,6 +75,7 @@ class ResumeRoutineTool(BaseTool):
             "properties": {
                 "routine_id": {"type": "string", "description": "The unique ID of the routine to resume."},
                 "title": {"type": "string", "description": "Search routine by title to resume."},
+                "title_query": {"type": "string", "description": "Alternative title query parameter to resume."},
             },
         },
     )
@@ -82,10 +87,13 @@ class ResumeRoutineTool(BaseTool):
         self,
         routine_id: Optional[str] = None,
         title: Optional[str] = None,
+        title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
+        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
+        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await resume_routine(routine_id=routine_id, title=title, db=self.db)
+            routine = await resume_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
             next_str = routine.next_run_at.strftime("%Y-%m-%d %H:%M UTC") if routine.next_run_at else "scheduled"
             return ToolResult(
                 status="success",

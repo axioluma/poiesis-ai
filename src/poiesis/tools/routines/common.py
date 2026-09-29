@@ -4,7 +4,7 @@ Shared utilities, exceptions, RRULE parsing, and database helpers for routine to
 from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 from uuid import uuid4
 import aiosqlite
 
@@ -102,32 +102,126 @@ def compute_next_run(rrule_str: str, from_dt: Optional[datetime] = None) -> date
     return candidate
 
 
+ROUTINE_STOPWORDS = {
+    "routine", "routines", "my", "the", "a", "an", "daily", "habit", "habits",
+    "our", "this", "that", "for", "at", "every", "day", "please", "me", "item"
+}
+
+
+def stem_routine_word(w: str) -> str:
+    """Normalize simple English plurals, gerunds, and verbal suffixes for routines."""
+    w = re.sub(r"[^\w]", "", w.lower().strip())
+    if not w:
+        return ""
+    if w.endswith("ies") and len(w) > 4:
+        return w[:-3]
+    if w.endswith("ing") and len(w) > 4:
+        if w.endswith("ping") or w.endswith("ting") or w.endswith("ning") or w.endswith("ming"):
+            return w[:-4]
+        return w[:-3]
+    if w.endswith("ation") and len(w) > 5:
+        return w[:-5]
+    if w.endswith("ed") and len(w) > 3:
+        return w[:-2]
+    if w.endswith("es") and len(w) > 4:
+        return w[:-2]
+    if w.endswith("s") and len(w) > 3 and not w.endswith("ss"):
+        return w[:-1]
+    if w.endswith("y") and len(w) > 3:
+        return w[:-1]
+    return w
+
+
+def tokenize_and_stem_routine(text: str) -> Set[str]:
+    """Extract content words stemmed to their base form for routines."""
+    words = re.findall(r"\b\w+\b", text.lower())
+    stems = set()
+    for w in words:
+        if w not in ROUTINE_STOPWORDS:
+            st = stem_routine_word(w)
+            if st:
+                stems.add(st)
+    return stems
+
+
 async def resolve_routine_by_id_or_title(
     conn: aiosqlite.Connection,
     routine_id: Optional[str] = None,
     title: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Find routine row by ID or case-insensitive title search."""
-    if routine_id:
-        cursor = await conn.execute("SELECT * FROM routines WHERE id = ?;", (routine_id,))
+    """
+    Find routine row by ID, title, substring, or token-overlap search.
+    Handles voice variations like 'cycling routine' matching 'Cycling at 6 PM'
+    or 'meditation routine' matching 'Morning Meditation'.
+    """
+    # 1. Clean routine_id (ignore empty strings or 'None')
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+    if clean_id:
+        cursor = await conn.execute("SELECT * FROM routines WHERE id = ?;", (clean_id,))
         row = await cursor.fetchone()
         if row:
             return dict(row)
 
-    if title:
-        clean_title = title.strip()
-        cursor = await conn.execute("SELECT * FROM routines WHERE LOWER(title) = LOWER(?);", (clean_title,))
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+    # 2. Determine search query (either title, or routine_id if it was passed as a name string)
+    search_query = (title or "").strip()
+    if not search_query and clean_id:
+        search_query = clean_id
 
-        cursor = await conn.execute(
-            "SELECT * FROM routines WHERE LOWER(title) LIKE ? ORDER BY updated_at DESC LIMIT 1;",
-            (f"%{clean_title.lower()}%",),
-        )
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+    if not search_query or search_query.lower() == "none":
+        return None
+
+    # 3. Exact title match (case-insensitive)
+    cursor = await conn.execute("SELECT * FROM routines WHERE LOWER(title) = LOWER(?);", (search_query,))
+    row = await cursor.fetchone()
+    if row:
+        return dict(row)
+
+    # 4. Substring match in title or description
+    cursor = await conn.execute(
+        "SELECT * FROM routines WHERE LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ? ORDER BY updated_at DESC LIMIT 1;",
+        (f"%{search_query.lower()}%", f"%{search_query.lower()}%"),
+    )
+    row = await cursor.fetchone()
+    if row:
+        return dict(row)
+
+    # 5. Reverse substring: check if routine title is contained within query
+    cursor = await conn.execute("SELECT * FROM routines ORDER BY updated_at DESC;")
+    all_rows = [dict(r) for r in await cursor.fetchall()]
+
+    query_lower = search_query.lower()
+    for r in all_rows:
+        t_lower = (r.get("title") or "").lower()
+        if t_lower and t_lower in query_lower:
+            return r
+
+    # 6. Stopwords-stripped query match (e.g. 'cycling routine' -> 'cycling')
+    stripped_words = [w for w in re.findall(r"\b\w+\b", query_lower) if w not in ROUTINE_STOPWORDS]
+    if stripped_words:
+        stripped_phrase = " ".join(stripped_words)
+        for r in all_rows:
+            t_lower = (r.get("title") or "").lower()
+            if stripped_phrase in t_lower or any(sw in t_lower for sw in stripped_words):
+                return r
+
+    # 7. Stemmed token-overlap match (e.g. 'cycling' matches 'Cycling at 6 PM', 'meditation' matches 'Morning Meditation')
+    query_stems = tokenize_and_stem_routine(search_query)
+    if query_stems:
+        best_match = None
+        best_overlap = 0
+
+        for r in all_rows:
+            title_stems = tokenize_and_stem_routine(r.get("title") or "")
+            desc_stems = tokenize_and_stem_routine(r.get("description") or "")
+            target_stems = title_stems | desc_stems
+
+            overlap = len(query_stems & target_stems)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_match = r
+
+        if best_match and best_overlap > 0:
+            return best_match
 
     return None
 

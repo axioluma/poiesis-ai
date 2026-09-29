@@ -309,3 +309,76 @@ async def test_routine_tools_via_organizer_agent(tmp_path: Path):
         assert "BYHOUR=7" in routines[0].recurrence_rule
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_routine_voice_resolution_and_empty_id_handling(tmp_path: Path):
+    """
+    Verify voice query resilience:
+    1. 'cycling routine' matches 'Cycling at 6 PM'
+    2. 'meditation routine' matches 'Morning Meditation'
+    3. Handles empty string routine_id='' and title_query parameter
+    """
+    db = await setup_routine_db(tmp_path)
+    try:
+        # Create two routines as saved by the LLM in real usage
+        r1 = await create_routine(
+            title="Cycling at 6 PM",
+            description="Daily cycling routine",
+            recurrence_rule="FREQ=DAILY;BYHOUR=18",
+            db=db,
+        )
+        r2 = await create_routine(
+            title="Morning Meditation",
+            description="Daily mindfulness practice",
+            recurrence_rule="FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=7;BYMINUTE=0",
+            db=db,
+        )
+
+        # 1. Pause cycling routine via PauseRoutineTool with voice variation title='cycling routine'
+        pause_tool = PauseRoutineTool(db=db)
+        pause_res = await pause_tool.execute(title="cycling routine")
+        assert pause_res.status == "success"
+        assert pause_res.data["title"] == "Cycling at 6 PM"
+        assert pause_res.data["is_active"] is False
+
+        # Verify in DB
+        paused_r1 = await get_routine(routine_id=r1.id, db=db)
+        assert paused_r1.is_active is False
+
+        # 2. Resume cycling routine via ResumeRoutineTool with title_query='cycling' and routine_id=''
+        resume_tool = ResumeRoutineTool(db=db)
+        resume_res = await resume_tool.execute(routine_id="", title_query="cycling")
+        assert resume_res.status == "success"
+        assert resume_res.data["title"] == "Cycling at 6 PM"
+        assert resume_res.data["is_active"] is True
+
+        # 3. List routines with voice query 'cycling routine'
+        list_tool = ListRoutinesTool(db=db)
+        list_res = await list_tool.execute(query="cycling routine")
+        assert list_res.status == "success"
+        assert list_res.data["count"] == 1
+        assert list_res.data["routines"][0]["title"] == "Cycling at 6 PM"
+
+        # 4. Get routine with title_query='meditation routine' and routine_id=''
+        get_tool = GetRoutineTool(db=db)
+        get_res = await get_tool.execute(routine_id="", title_query="meditation routine")
+        assert get_res.status == "success"
+        assert get_res.data["title"] == "Morning Meditation"
+
+        # 5. Delete routine with title_query='meditation routine' and routine_id=''
+        delete_tool = DeleteRoutineTool(db=db)
+        del_res = await delete_tool.execute(routine_id="", title_query="meditation routine")
+        assert del_res.status == "success"
+
+        # Verify Morning Meditation is deleted
+        check_r2 = await get_routine(routine_id=r2.id, db=db)
+        assert check_r2 is None
+
+        # Verify Cycling at 6 PM is still present
+        check_r1 = await get_routine(routine_id=r1.id, db=db)
+        assert check_r1 is not None
+        assert check_r1.title == "Cycling at 6 PM"
+    finally:
+        await db.disconnect()
+

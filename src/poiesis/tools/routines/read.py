@@ -2,6 +2,7 @@
 Routine reading and listing tools for Organizer agent (TASK-032).
 Retrieves routines by ID, title, active status, or search query.
 """
+import re
 from typing import Any, Dict, List, Optional
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
@@ -9,7 +10,7 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import RoutineModel
 from poiesis.observability.logging import get_logger
-from poiesis.tools.routines.common import get_db, resolve_routine_by_id_or_title
+from poiesis.tools.routines.common import ROUTINE_STOPWORDS, get_db, resolve_routine_by_id_or_title
 
 logger = get_logger("tools.routines.read")
 
@@ -17,12 +18,16 @@ logger = get_logger("tools.routines.read")
 async def get_routine(
     routine_id: Optional[str] = None,
     title: Optional[str] = None,
+    title_query: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> Optional[RoutineModel]:
     """Retrieve a single routine by ID or title search."""
     active_db = await get_db(db)
+    search_title = (title_query or title or "").strip() or None
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+
     async with active_db.transaction() as conn:
-        row = await resolve_routine_by_id_or_title(conn, routine_id=routine_id, title=title)
+        row = await resolve_routine_by_id_or_title(conn, routine_id=clean_id, title=search_title)
         if row:
             return RoutineModel.from_row(row)
     return None
@@ -41,7 +46,7 @@ async def list_routines(
     if active_only:
         sql += " AND is_active = 1"
 
-    if query:
+    if query and query.strip():
         sql += " AND (LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ?)"
         pattern = f"%{query.lower().strip()}%"
         params.extend([pattern, pattern])
@@ -51,7 +56,28 @@ async def list_routines(
     async with active_db.transaction() as conn:
         cursor = await conn.execute(sql, params)
         rows = await cursor.fetchall()
-        return [RoutineModel.from_row(dict(r)) for r in rows]
+        results = [RoutineModel.from_row(dict(r)) for r in rows]
+
+        # If direct substring match yields nothing, attempt content word matching
+        if not results and query and query.strip():
+            stripped_words = [w for w in re.findall(r"\b\w+\b", query.lower()) if w not in ROUTINE_STOPWORDS]
+            if stripped_words:
+                fallback_sql = "SELECT * FROM routines WHERE 1=1"
+                fallback_params: List[Any] = []
+                if active_only:
+                    fallback_sql += " AND is_active = 1"
+                word_clauses = []
+                for sw in stripped_words:
+                    word_clauses.append("(LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ?)")
+                    p = f"%{sw}%"
+                    fallback_params.extend([p, p])
+                fallback_sql += f" AND ({' OR '.join(word_clauses)})"
+                fallback_sql += " ORDER BY is_active DESC, next_run_at ASC, created_at DESC;"
+                c2 = await conn.execute(fallback_sql, fallback_params)
+                r2 = await c2.fetchall()
+                results = [RoutineModel.from_row(dict(r)) for r in r2]
+
+        return results
 
 
 class GetRoutineTool(BaseTool):
@@ -69,6 +95,7 @@ class GetRoutineTool(BaseTool):
             "properties": {
                 "routine_id": {"type": "string", "description": "The unique ID of the routine."},
                 "title": {"type": "string", "description": "Search routine by title."},
+                "title_query": {"type": "string", "description": "Alternative title query parameter."},
             },
         },
     )
@@ -76,13 +103,21 @@ class GetRoutineTool(BaseTool):
     def __init__(self, db: Optional[Database] = None) -> None:
         self.db = db
 
-    async def execute(self, routine_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
+    async def execute(
+        self,
+        routine_id: Optional[str] = None,
+        title: Optional[str] = None,
+        title_query: Optional[str] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
+        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
+        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await get_routine(routine_id=routine_id, title=title, db=self.db)
+            routine = await get_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
             if not routine:
                 return ToolResult(
                     status="error",
-                    error_message=f"Routine not found (query: id='{routine_id}', title='{title}').",
+                    error_message=f"Routine not found (query: id='{clean_id}', title='{search_title}').",
                 )
             return ToolResult(
                 status="success",

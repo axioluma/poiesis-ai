@@ -23,15 +23,19 @@ logger = get_logger("tools.routines.pause")
 async def pause_routine(
     routine_id: Optional[str] = None,
     title: Optional[str] = None,
+    title_query: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> RoutineModel:
     """Pause a routine and set scheduler job to paused."""
     active_db = await get_db(db)
 
+    search_title = (title_query or title or "").strip() or None
+    clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+
     async with active_db.transaction() as conn:
-        existing = await resolve_routine_by_id_or_title(conn, routine_id=routine_id, title=title)
+        existing = await resolve_routine_by_id_or_title(conn, routine_id=clean_id, title=search_title)
         if not existing:
-            raise RoutineNotFoundError(f"Routine not found to pause (id='{routine_id}', title='{title}').")
+            raise RoutineNotFoundError(f"Routine not found to pause (id='{routine_id}', title='{search_title}').")
 
         target_id = existing["id"]
         now = datetime.now(timezone.utc).isoformat()
@@ -65,6 +69,7 @@ class PauseRoutineTool(BaseTool):
             "properties": {
                 "routine_id": {"type": "string", "description": "The unique ID of the routine to pause."},
                 "title": {"type": "string", "description": "Search routine by title to pause."},
+                "title_query": {"type": "string", "description": "Alternative title query parameter to pause."},
             },
         },
     )
@@ -76,10 +81,13 @@ class PauseRoutineTool(BaseTool):
         self,
         routine_id: Optional[str] = None,
         title: Optional[str] = None,
+        title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
+        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
+        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await pause_routine(routine_id=routine_id, title=title, db=self.db)
+            routine = await pause_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
             return ToolResult(
                 status="success",
                 data={
