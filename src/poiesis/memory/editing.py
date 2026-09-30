@@ -235,9 +235,10 @@ class MemoryCommandHandler:
                 memories = await self.memory_service.list_by_category(category=None)
 
             if not memories:
-                topic_name = specific_topic or requested_cat
-                if topic_name:
-                    return f"I don't have any memories stored about your {topic_name} yet."
+                if specific_topic:
+                    return f"I don't have any memories stored about your {specific_topic} yet."
+                elif requested_cat:
+                    return f"I don't have any {requested_cat} memories stored yet."
                 return "I don't have any memories stored about you yet."
 
             if specific_topic:
