@@ -86,6 +86,7 @@ class PoiesisApp:
                 memory_service=self.memory,
                 policy_engine=self.policy,
                 confirmation_manager=self.confirmation_manager,
+                conversation_store=self.conversation_store,
             )
             self._manager = ManagerAgent(
                 llm=self.llm,

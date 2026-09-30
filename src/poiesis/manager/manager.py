@@ -144,11 +144,15 @@ class ManagerAgent(BaseAgent):
 
     def get_organizer(self) -> Optional[BaseAgent]:
         """Resolve the Organizer specialist agent from registry or explicit instance."""
+        org = None
         if self._explicit_organizer:
-            return self._explicit_organizer
-        if self.agent_registry and self.agent_registry.has("organizer"):
-            return self.agent_registry.get("organizer")
-        return None
+            org = self._explicit_organizer
+        elif self.agent_registry and self.agent_registry.has("organizer"):
+            org = self.agent_registry.get("organizer")
+
+        if org and hasattr(org, "conversation_store") and not org.conversation_store:
+            org.conversation_store = self.conversation_store
+        return org
 
     def _format_tool_result_response(
         self,
@@ -320,6 +324,15 @@ class ManagerAgent(BaseAgent):
                 organizer = self.get_organizer()
                 if organizer:
                     logger.info("Manager delegating directly to Organizer", instruction=user_text)
+                    if self.conversation_store and "recent_turns" not in ctx.metadata:
+                        try:
+                            ctx.metadata["recent_turns"] = await self.conversation_store.get_recent_turns(
+                                max_tokens=800,
+                                session_id=ctx.session_id,
+                            )
+                        except Exception as e:
+                            logger.debug("Could not attach recent turns to context metadata", error=str(e))
+
                     tc = ToolCall(
                         id=f"call_{uuid.uuid4().hex[:8]}",
                         name="delegate_to_organizer",

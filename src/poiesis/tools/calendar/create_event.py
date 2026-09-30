@@ -99,6 +99,20 @@ async def create_event(
     return event
 
 
+def _parse_bool_safe(val: Any, default: bool = False) -> bool:
+    """Safely coerce boolean from bool, int, or string ('true', 'false', '1', '0')."""
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    s = str(val).strip().lower()
+    if s in {"true", "1", "yes", "y"}:
+        return True
+    if s in {"false", "0", "no", "n"}:
+        return False
+    return default
+
+
 class CreateEventTool(BaseTool):
     """Tier 2 tool for creating calendar events."""
     name: str = "create_event"
@@ -154,10 +168,11 @@ class CreateEventTool(BaseTool):
                 end_at=end_at,
                 description=description,
                 location=location,
-                is_all_day=is_all_day,
+                is_all_day=_parse_bool_safe(is_all_day, False),
             )
 
-            force = bool(allow_conflict or kwargs.get("force", False) or kwargs.get("allow_conflict", False))
+            raw_force = allow_conflict if allow_conflict is not False else (kwargs.get("force") or kwargs.get("allow_conflict", False))
+            force = _parse_bool_safe(raw_force, default=False)
 
             # Check for scheduling conflicts before creating
             active_db = await get_db(self.db)

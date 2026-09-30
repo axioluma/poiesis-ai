@@ -79,6 +79,7 @@ class OrganizerAgent(BaseAgent):
         memory_service: Optional[MemoryService] = None,
         policy_engine: Optional[PolicyEngine] = None,
         confirmation_manager: Optional[ConfirmationManager] = None,
+        conversation_store: Optional[Any] = None,
         system_prompt: Optional[str] = None,
         prompt_path: Optional[Path] = None,
         max_tool_steps: int = 5,
@@ -88,6 +89,7 @@ class OrganizerAgent(BaseAgent):
         self.memory_service = memory_service
         self.policy_engine = policy_engine
         self.confirmation_manager = confirmation_manager
+        self.conversation_store = conversation_store
         self.max_tool_steps = max_tool_steps
 
         # Load system prompt
@@ -232,6 +234,26 @@ class OrganizerAgent(BaseAgent):
                     system_content += f"\n\nRelevant Context:\n{memory_ctx}"
 
                 assembled_messages.append(Message(role=Role.SYSTEM, content=system_content))
+
+                # Inject recent conversation turns for multi-turn conversational awareness
+                recent_turns: List[Message] = []
+                if self.conversation_store and ctx and ctx.session_id:
+                    try:
+                        recent_turns = await self.conversation_store.get_recent_turns(
+                            max_tokens=800,
+                            session_id=ctx.session_id,
+                        )
+                    except Exception as conv_err:
+                        logger.debug("Failed retrieving recent turns in Organizer", error=str(conv_err))
+                elif ctx and ctx.metadata and "recent_turns" in ctx.metadata:
+                    recent_turns = ctx.metadata["recent_turns"]
+
+                for turn in recent_turns:
+                    # Avoid duplicate if the last recorded turn matches user_text
+                    if turn.role == Role.USER and (turn.content or "").strip() == user_text:
+                        continue
+                    assembled_messages.append(turn)
+
                 assembled_messages.append(Message(role=Role.USER, content=user_text))
 
                 # 3. Resolve tools

@@ -20,6 +20,9 @@ from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolRegistry, ToolSchema
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse
+from poiesis.database.connection import Database
+from poiesis.database.migrations import run_migrations
+from poiesis.memory.conversation.store import ConversationStore
 from poiesis.policy.confirmation_manager import ConfirmationManager, ConfirmationResult
 from poiesis.policy.models import PolicyResult
 from poiesis.policy.policy_engine import PolicyEngine
@@ -465,4 +468,50 @@ async def test_organizer_sanitizes_calendar_empty_benchmark_leakage():
     assert "find_availability" not in res.content
     assert "{" not in res.content
     assert "events scheduled" in res.content.lower()
+
+
+@pytest.mark.asyncio
+async def test_organizer_multi_turn_context_retention(tmp_path: Path):
+    """
+    Verify that when the user gives a follow-up confirmation like 'yes schedule it',
+    OrganizerAgent loads previous conversation turns so the LLM receives the full context.
+    """
+    db_file = tmp_path / "test_conv.db"
+    run_migrations(db_file)
+    db = Database(db_file)
+    await db.connect()
+
+    try:
+        conv_store = ConversationStore(db=db)
+        session_id = "test-session-123"
+
+        # Seed Turn 1
+        t1_user = Message(role=Role.USER, content="find me an hour to work on poiesis tomorrow between 2 PM and 6 PM")
+        t1_asst = Message(
+            role=Role.ASSISTANT,
+            content="You have an hour available tomorrow from 2 PM to 3 PM. Would you like me to schedule a work block for Poiesis during this time?",
+        )
+        await conv_store.save_turn(t1_user, session_id=session_id)
+        await conv_store.save_turn(t1_asst, session_id=session_id)
+
+        # Turn 2: User says "yes schedule it"
+        mock_llm = MockLLM([LLMResponse(content="Scheduled your work block for Poiesis tomorrow from 2 PM to 3 PM.")])
+        agent = OrganizerAgent(llm=mock_llm, conversation_store=conv_store)
+
+        ctx = ExecutionContext(session_id=session_id)
+        res = await agent.run(Message(role=Role.USER, content="yes schedule it"), context=ctx)
+
+        assert "scheduled" in res.content.lower()
+        # Verify call history passed to LLM
+        assert len(mock_llm.call_history) >= 1
+        sent_messages = mock_llm.call_history[0]
+
+        # Verify previous turns are present in sent_messages
+        msg_contents = [m.content for m in sent_messages]
+        assert any("find me an hour" in c for c in msg_contents)
+        assert any("2 PM to 3 PM" in c for c in msg_contents)
+        assert sent_messages[-1].content == "yes schedule it"
+    finally:
+        await db.disconnect()
+
 
