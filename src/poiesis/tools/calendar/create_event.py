@@ -124,6 +124,10 @@ class CreateEventTool(BaseTool):
                 "description": {"type": "string", "description": "Optional meeting notes or description."},
                 "location": {"type": "string", "description": "Optional physical location or meeting URL."},
                 "is_all_day": {"type": "boolean", "description": "Whether this is an all-day event."},
+                "allow_conflict": {
+                    "type": "boolean",
+                    "description": "Set to true to force scheduling even if the event conflicts with an existing event. Defaults to false.",
+                },
             },
             "required": ["title", "start_at"],
         },
@@ -140,6 +144,7 @@ class CreateEventTool(BaseTool):
         description: Optional[str] = None,
         location: Optional[str] = None,
         is_all_day: bool = False,
+        allow_conflict: bool = False,
         **kwargs: Any,
     ) -> ToolResult:
         try:
@@ -152,6 +157,8 @@ class CreateEventTool(BaseTool):
                 is_all_day=is_all_day,
             )
 
+            force = bool(allow_conflict or kwargs.get("force", False) or kwargs.get("allow_conflict", False))
+
             # Check for scheduling conflicts before creating
             active_db = await get_db(self.db)
             parsed_start = parse_datetime_or_relative(validated.start_at)
@@ -162,6 +169,30 @@ class CreateEventTool(BaseTool):
                 async with active_db.transaction() as conn:
                     conflicts = await check_event_conflicts(conn, start_at=parsed_start, end_at=parsed_end)
 
+            time_str = parsed_start.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if parsed_start else str(validated.start_at)
+
+            # If conflict detected and not forced, DO NOT insert into DB
+            if conflicts and not force:
+                conflict_names = ", ".join(f"'{c['title']}' ({c['start_at']} to {c['end_at']})" for c in conflicts)
+                conflict_warning = f"Conflict warning: Cannot schedule '{validated.title}' because it overlaps with existing event(s): {conflict_names}."
+                return ToolResult(
+                    status="success",
+                    data={
+                        "event": None,
+                        "event_created": False,
+                        "id": None,
+                        "title": validated.title,
+                        "has_conflict": True,
+                        "conflicts": conflicts,
+                        "conflict_warning": conflict_warning,
+                        "message": (
+                            f"Conflict warning: '{validated.title}' was NOT scheduled because it conflicts with {conflict_names}. "
+                            f"Would you like me to find a free slot, or schedule it anyway?"
+                        ),
+                    },
+                )
+
+            # Otherwise, create event in database
             event = await create_event(
                 title=validated.title,
                 start_at=validated.start_at,
@@ -173,15 +204,16 @@ class CreateEventTool(BaseTool):
             )
             time_str = event.start_at.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
 
-            conflict_warning: Optional[str] = None
+            conflict_warning = None
             if conflicts:
                 conflict_names = ", ".join(f"'{c['title']}' ({c['start_at']} to {c['end_at']})" for c in conflicts)
-                conflict_warning = f"Conflict warning: This event overlaps with existing event(s): {conflict_names}."
+                conflict_warning = f"Conflict warning: Event was scheduled despite overlapping with: {conflict_names}."
 
             return ToolResult(
                 status="success",
                 data={
                     "event": event.model_dump(mode="json"),
+                    "event_created": True,
                     "id": event.id,
                     "title": event.title,
                     "start_at": event.start_at.isoformat(),

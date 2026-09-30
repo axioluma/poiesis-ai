@@ -325,3 +325,111 @@ async def test_multi_step_calendar_scheduling_via_organizer_agent(tmp_path: Path
         assert events[0].title == "Work on Poiesis"
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_find_availability_string_coercion_and_time_window(tmp_path: Path):
+    """
+    Verify find_availability handles string durations, string counts, and time window parameters
+    without raising TypeError: '>=' not supported between instances of 'int' and 'str'.
+    """
+    db = await setup_calendar_db(tmp_path)
+    try:
+        tool = FindAvailabilityTool(db=db)
+
+        # 1. Test string duration_minutes='60' and count='1'
+        res1 = await tool.execute(date="tomorrow", duration_minutes="60", count="1")
+        assert res1.status == "success"
+        assert res1.data["count"] == 1
+        assert len(res1.data["slots"]) == 1
+
+        # 2. Test natural language duration '1 hour' and time window 'between 2 pm and 6 pm'
+        res2 = await tool.execute(
+            date="tomorrow",
+            duration_minutes="1 hour",
+            count="2",
+            time_range="between 2 pm and 6 pm",
+        )
+        assert res2.status == "success"
+        for slot_data in res2.data["slots"]:
+            slot_start = datetime.fromisoformat(slot_data["start_at"])
+            slot_end = datetime.fromisoformat(slot_data["end_at"])
+            assert slot_start.hour >= 14
+            assert slot_end.hour <= 18
+
+        # 3. Test time window embedded in date string: 'tomorrow between 2 pm and 6 pm'
+        res3 = await tool.execute(
+            date="tomorrow between 2 pm and 6 pm",
+            duration_minutes="60",
+            count="1",
+        )
+        assert res3.status == "success"
+        assert len(res3.data["slots"]) >= 1
+        start_dt = datetime.fromisoformat(res3.data["slots"][0]["start_at"])
+        assert start_dt.hour >= 14
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_create_event_conflict_prevention(tmp_path: Path):
+    """
+    Verify create_event does NOT persist an event to SQLite when a conflict is detected,
+    unless allow_conflict=True is explicitly specified.
+    """
+    db = await setup_calendar_db(tmp_path)
+    try:
+        now = datetime.now(timezone.utc)
+        meeting_start = datetime.combine((now + timedelta(days=1)).date(), time(15, 0), tzinfo=timezone.utc)
+        meeting_end = meeting_start + timedelta(hours=1)
+
+        # 1. Create initial meeting: 'Meeting with Rahul' from 3 PM to 4 PM
+        await create_event(
+            title="Meeting with Rahul",
+            start_at=meeting_start,
+            end_at=meeting_end,
+            db=db,
+        )
+
+        tool = CreateEventTool(db=db)
+        conflict_start = meeting_start - timedelta(minutes=30)  # 2:30 PM
+        conflict_end = conflict_start + timedelta(hours=1)      # 3:30 PM
+
+        # 2. Attempt to create 'Design Review' from 2:30 PM to 3:30 PM with allow_conflict=False (default)
+        res_conflict = await tool.execute(
+            title="Design Review",
+            start_at=conflict_start.isoformat(),
+            end_at=conflict_end.isoformat(),
+        )
+
+        assert res_conflict.status == "success"
+        assert res_conflict.data["has_conflict"] is True
+        assert res_conflict.data["event_created"] is False
+        assert "Meeting with Rahul" in res_conflict.data["conflict_warning"]
+        assert "not scheduled" in res_conflict.data["message"].lower()
+
+        # Verify 'Design Review' was NOT added to the database
+        all_events = await list_events(db=db)
+        titles = [e.title for e in all_events]
+        assert "Design Review" not in titles
+        assert len(all_events) == 1
+
+        # 3. Explicitly allow conflict (force schedule)
+        res_forced = await tool.execute(
+            title="Design Review",
+            start_at=conflict_start.isoformat(),
+            end_at=conflict_end.isoformat(),
+            allow_conflict=True,
+        )
+        assert res_forced.status == "success"
+        assert res_forced.data["event_created"] is True
+        assert res_forced.data["has_conflict"] is True
+
+        # Verify 'Design Review' is now persisted
+        all_events_after = await list_events(db=db)
+        titles_after = [e.title for e in all_events_after]
+        assert "Design Review" in titles_after
+        assert len(all_events_after) == 2
+    finally:
+        await db.disconnect()
+

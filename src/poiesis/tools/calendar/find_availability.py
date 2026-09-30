@@ -1,7 +1,4 @@
-"""
-Calendar availability finder tool for Organizer agent (TASK-033).
-Scans for open gaps in the local calendar to schedule focused work or meetings.
-"""
+import re
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
@@ -20,40 +17,168 @@ from poiesis.tools.calendar.read_events import list_events
 logger = get_logger("tools.calendar.find_availability")
 
 
+def _parse_int_safe(val: Any, default: int = 60) -> int:
+    """Safely coerce int/str/float or human duration like '1 hour' into minutes integer."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return max(1, int(val))
+    s = str(val).strip()
+    if not s:
+        return default
+    # match hours: e.g. "1 hour", "1.5 hours", "2 hr"
+    m_hour = re.search(r"(\d+(?:\.\d+)?)\s*(?:hour|hr)", s, re.IGNORECASE)
+    if m_hour:
+        return max(1, int(float(m_hour.group(1)) * 60))
+    # match minutes: e.g. "60 min", "30 mins", "45 minutes"
+    m_min = re.search(r"(\d+)\s*(?:min|minute|m)?", s, re.IGNORECASE)
+    if m_min:
+        return max(1, int(m_min.group(1)))
+    try:
+        return max(1, int(float(s)))
+    except (ValueError, TypeError):
+        return default
+
+
+def _parse_count_safe(val: Any, default: int = 3) -> int:
+    """Safely coerce count parameter to positive integer."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return max(1, int(val))
+    try:
+        digits = re.search(r"\d+", str(val))
+        if digits:
+            return max(1, int(digits.group(0)))
+    except Exception:
+        pass
+    return default
+
+
+def _parse_hour_safe(val: Any, default: int) -> int:
+    """Safely parse hour integer from int or strings like '2 PM', '14:00', '9'."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return max(0, min(23, int(val)))
+    s = str(val).strip().lower()
+    is_pm = "pm" in s
+    is_am = "am" in s
+    m = re.search(r"(\d{1,2})", s)
+    if m:
+        h = int(m.group(1))
+        if is_pm and h < 12:
+            h += 12
+        elif is_am and h == 12:
+            h = 0
+        return max(0, min(23, h))
+    return default
+
+
+def _extract_time_window(text: Optional[str]) -> tuple[Optional[int], Optional[int], Optional[str]]:
+    """
+    Extract start and end hours if a window like 'between 2 pm and 6 pm' or 'from 2 to 6 pm' is present.
+    Returns (start_hour, end_hour, cleaned_text).
+    """
+    if not text:
+        return None, None, text
+
+    s = str(text)
+    # Check for "between X and Y"
+    m = re.search(
+        r"between\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+and\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)",
+        s,
+        re.IGNORECASE,
+    )
+    if m:
+        sh_str, eh_str = m.group(1), m.group(2)
+        if ("pm" in eh_str.lower() or "am" in eh_str.lower()) and not ("pm" in sh_str.lower() or "am" in sh_str.lower()):
+            sh_str += " " + ("pm" if "pm" in eh_str.lower() else "am")
+        sh = _parse_hour_safe(sh_str, 9)
+        eh = _parse_hour_safe(eh_str, 18)
+        cleaned = re.sub(
+            r"between\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+and\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?",
+            "",
+            s,
+            flags=re.IGNORECASE,
+        ).strip()
+        return sh, eh, cleaned or None
+
+    # Check for "from X to Y"
+    m2 = re.search(
+        r"from\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+to\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)",
+        s,
+        re.IGNORECASE,
+    )
+    if m2:
+        sh_str, eh_str = m2.group(1), m2.group(2)
+        if ("pm" in eh_str.lower() or "am" in eh_str.lower()) and not ("pm" in sh_str.lower() or "am" in sh_str.lower()):
+            sh_str += " " + ("pm" if "pm" in eh_str.lower() else "am")
+        sh = _parse_hour_safe(sh_str, 9)
+        eh = _parse_hour_safe(eh_str, 18)
+        cleaned = re.sub(
+            r"from\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s+to\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?",
+            "",
+            s,
+            flags=re.IGNORECASE,
+        ).strip()
+        return sh, eh, cleaned or None
+
+    return None, None, text
+
+
 async def find_free_slots(
     date: Optional[Union[str, datetime]] = None,
-    duration_minutes: int = 60,
-    count: int = 3,
-    work_start_hour: int = 9,
-    work_end_hour: int = 18,
+    duration_minutes: Any = 60,
+    count: Any = 3,
+    work_start_hour: Any = 9,
+    work_end_hour: Any = 18,
     days_ahead: int = 7,
     db: Optional[Database] = None,
 ) -> List[TimeSlot]:
     """
     Search calendar for free, unbooked time slots of at least duration_minutes length.
-    Searches during daylight hours (e.g. 9:00 AM to 6:00 PM).
+    Coerces duration and count defensively to prevent type comparison errors.
+    Searches during requested hours (e.g. between 2 PM and 6 PM, or daylight 9:00 AM to 6:00 PM).
     """
+    dur_mins = _parse_int_safe(duration_minutes, default=60)
+    cnt = _parse_count_safe(count, default=3)
+    start_h = _parse_hour_safe(work_start_hour, default=9)
+    end_h = _parse_hour_safe(work_end_hour, default=18)
+
+    # If date string contains a window like "between 2 pm and 6 pm", extract it
+    target_date_str = date
+    if isinstance(date, str):
+        w_sh, w_eh, clean_d = _extract_time_window(date)
+        if w_sh is not None and w_eh is not None:
+            if work_start_hour == 9 and work_end_hour == 18:
+                start_h, end_h = w_sh, w_eh
+            target_date_str = clean_d
+
+    if start_h >= end_h:
+        start_h, end_h = 9, 18
+
     now = datetime.now(timezone.utc)
-    base_dt: datetime = parse_datetime_or_relative(date) if date else now
+    base_dt: datetime = parse_datetime_or_relative(target_date_str) if target_date_str else now
     if base_dt is None:
         base_dt = now
 
     free_slots: List[TimeSlot] = []
 
     # Iterate over consecutive days
-    num_days = 1 if (date and "week" not in str(date).lower()) else days_ahead
+    num_days = 1 if (target_date_str and "week" not in str(target_date_str).lower()) else days_ahead
 
     for d_offset in range(num_days):
         current_date = (base_dt + timedelta(days=d_offset)).date()
 
-        day_start = datetime.combine(current_date, time(work_start_hour, 0), tzinfo=timezone.utc)
-        day_end = datetime.combine(current_date, time(work_end_hour, 0), tzinfo=timezone.utc)
+        day_start = datetime.combine(current_date, time(start_h, 0), tzinfo=timezone.utc)
+        day_end = datetime.combine(current_date, time(end_h, 0), tzinfo=timezone.utc)
 
         # Skip if day_end is already in the past
         if day_end <= now:
             continue
 
-        # Adjust start time if today and already past work_start_hour
+        # Adjust start time if today and already past start_h
         actual_start = max(day_start, now)
         # Round up actual_start to next 30-min boundary
         if actual_start.minute > 0:
@@ -98,32 +223,32 @@ async def find_free_slots(
         for b_start, b_end in merged_busy:
             if b_start > curr_time:
                 gap_mins = int((b_start - curr_time).total_seconds() / 60)
-                if gap_mins >= duration_minutes:
-                    slot_end = curr_time + timedelta(minutes=duration_minutes)
+                if gap_mins >= dur_mins:
+                    slot_end = curr_time + timedelta(minutes=dur_mins)
                     free_slots.append(
                         TimeSlot(
                             start_at=curr_time,
                             end_at=slot_end,
-                            duration_minutes=duration_minutes,
+                            duration_minutes=dur_mins,
                         )
                     )
-                    if len(free_slots) >= count:
+                    if len(free_slots) >= cnt:
                         return free_slots
             curr_time = max(curr_time, b_end)
 
         # Check gap between last busy interval and day_end
         if curr_time < day_end:
             gap_mins = int((day_end - curr_time).total_seconds() / 60)
-            if gap_mins >= duration_minutes:
-                slot_end = curr_time + timedelta(minutes=duration_minutes)
+            if gap_mins >= dur_mins:
+                slot_end = curr_time + timedelta(minutes=dur_mins)
                 free_slots.append(
                     TimeSlot(
                         start_at=curr_time,
                         end_at=slot_end,
-                        duration_minutes=duration_minutes,
+                        duration_minutes=dur_mins,
                     )
                 )
-                if len(free_slots) >= count:
+                if len(free_slots) >= cnt:
                     return free_slots
 
     return free_slots
@@ -148,11 +273,23 @@ class FindAvailabilityTool(BaseTool):
                 },
                 "duration_minutes": {
                     "type": "integer",
-                    "description": "Required slot duration in minutes (e.g. 60, 120). Default: 60.",
+                    "description": "Required slot duration in minutes (e.g. 60, 120, '1 hour'). Default: 60.",
                 },
                 "count": {
                     "type": "integer",
                     "description": "Number of available options to return (default: 3).",
+                },
+                "start_hour": {
+                    "type": "integer",
+                    "description": "Earliest start hour of search window (0-23, e.g. 14 for 2 PM). Default: 9.",
+                },
+                "end_hour": {
+                    "type": "integer",
+                    "description": "Latest end hour of search window (0-23, e.g. 18 for 6 PM). Default: 18.",
+                },
+                "time_range": {
+                    "type": "string",
+                    "description": "Optional time window constraint, e.g. 'between 2 pm and 6 pm'.",
                 },
             },
         },
@@ -164,15 +301,31 @@ class FindAvailabilityTool(BaseTool):
     async def execute(
         self,
         date: Optional[str] = None,
-        duration_minutes: int = 60,
-        count: int = 3,
+        duration_minutes: Any = 60,
+        count: Any = 3,
+        start_hour: Optional[Any] = None,
+        end_hour: Optional[Any] = None,
+        time_range: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            # Parse start_hour and end_hour from direct parameters, time_range, or kwargs
+            w_sh = start_hour if start_hour is not None else kwargs.get("work_start_hour", kwargs.get("start_time"))
+            w_eh = end_hour if end_hour is not None else kwargs.get("work_end_hour", kwargs.get("end_time"))
+
+            if time_range:
+                tr_sh, tr_eh, _ = _extract_time_window(time_range)
+                if tr_sh is not None:
+                    w_sh = tr_sh
+                if tr_eh is not None:
+                    w_eh = tr_eh
+
             slots = await find_free_slots(
                 date=date,
                 duration_minutes=duration_minutes,
                 count=count,
+                work_start_hour=w_sh if w_sh is not None else 9,
+                work_end_hour=w_eh if w_eh is not None else 18,
                 db=self.db,
             )
             formatted = [s.format_slot() for s in slots]
