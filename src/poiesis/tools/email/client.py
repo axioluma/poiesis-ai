@@ -4,7 +4,7 @@ Ensures safe offline fallback, graceful error handling, and testability.
 """
 from abc import ABC, abstractmethod
 import asyncio
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import email
 from email.header import decode_header
 from email.mime.multipart import MIMEMultipart
@@ -398,11 +398,54 @@ class MockEmailBackend(BaseEmailBackend):
         })
 
 
+def _create_seeded_mock_backend() -> MockEmailBackend:
+    """Instantiate a MockEmailBackend with realistic seed emails for development and testing."""
+    backend = MockEmailBackend()
+    now = datetime.now(timezone.utc)
+    backend.add_email(
+        EmailMessage(
+            id="msg_rahul_1",
+            sender="Rahul Sharma <rahul@example.com>",
+            to=["user@example.com"],
+            subject="Poiesis Project Update & Next Steps",
+            body="Hey, following up on the project. Let me know what time works best for you tomorrow or Friday to review the architecture.",
+            date=now - timedelta(hours=2),
+        )
+    )
+    backend.add_email(
+        EmailMessage(
+            id="msg_manager_1",
+            sender="Engineering Manager <manager@example.com>",
+            to=["user@example.com"],
+            subject="Sprint sync and priority roadmap",
+            body="Hi team, please ensure all task updates for this week are logged before our Friday planning session.",
+            date=now - timedelta(hours=4),
+        )
+    )
+    backend.add_email(
+        EmailMessage(
+            id="msg_sarah_1",
+            sender="Sarah Jenkins <sarah@example.com>",
+            to=["user@example.com"],
+            subject="Design review deck",
+            body="Here is the finalized design deck for review.",
+            date=now - timedelta(days=1),
+        )
+    )
+    return backend
+
+
 class EmailClient:
     """Singleton/wrapper holding the active email backend."""
 
     def __init__(self, backend: Optional[BaseEmailBackend] = None) -> None:
-        self.backend: BaseEmailBackend = backend or IMAPSMTPEmailBackend()
+        if backend is not None:
+            self.backend = backend
+        elif settings.EMAIL_IMAP_HOST and settings.EMAIL_USERNAME:
+            self.backend = IMAPSMTPEmailBackend()
+        else:
+            logger.info("Email service using MockEmailBackend (no live EMAIL_IMAP_HOST credentials configured)")
+            self.backend = _create_seeded_mock_backend()
 
     def set_backend(self, backend: BaseEmailBackend) -> None:
         self.backend = backend

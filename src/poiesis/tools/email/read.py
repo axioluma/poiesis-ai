@@ -43,14 +43,32 @@ def _parse_since_filter(since_val: Optional[Union[str, datetime]]) -> Optional[d
 
 
 async def read_email(
-    email_id: str,
+    email_id: Optional[str] = None,
+    from_: Optional[str] = None,
+    sender: Optional[str] = None,
     client: Optional[EmailClient] = None,
 ) -> EmailMessage:
-    """Fetch and return full email message content by ID."""
+    """Fetch and return full email message content by ID or sender."""
     active_client = client or get_email_client()
-    msg = await active_client.get_email(email_id=email_id)
+    target_id = email_id
+
+    # If email_id is missing, or is 'latest', 'recent', or a sender filter was given
+    target_sender = sender or from_
+    if not target_id or target_id.lower() in {"latest", "recent", "newest", "last"} or target_sender:
+        summaries = await active_client.list_emails(from_=target_sender, limit=1)
+        if not summaries:
+            who = f" from '{target_sender}'" if target_sender else ""
+            raise EmailNotFoundError(f"No recent emails found{who}.")
+        target_id = summaries[0].id
+
+    msg = await active_client.get_email(email_id=target_id)
     if not msg:
-        raise EmailNotFoundError(f"Email with ID '{email_id}' was not found.")
+        # Try checking if target_id was passed as a sender name (e.g. email_id='Rahul')
+        summaries = await active_client.list_emails(from_=target_id, limit=1)
+        if summaries:
+            msg = await active_client.get_email(email_id=summaries[0].id)
+        if not msg:
+            raise EmailNotFoundError(f"Email with ID or sender '{target_id}' was not found.")
     return msg
 
 
@@ -73,7 +91,9 @@ async def list_emails(
 
 
 class ReadEmailInput(BaseModel):
-    email_id: str = Field(description="Unique message identifier in mailbox.")
+    email_id: Optional[str] = Field(default=None, description="Unique message identifier in mailbox, or 'latest'.")
+    from_: Optional[str] = Field(default=None, description="Sender name or email address filter.")
+    sender: Optional[str] = Field(default=None, description="Sender name or email address filter.")
 
 
 class ListEmailsInput(BaseModel):
@@ -86,29 +106,44 @@ class ListEmailsInput(BaseModel):
 class ReadEmailTool(BaseTool):
     """Tier 1 tool for reading a full email message."""
     name: str = "read_email"
-    description: str = "Read the full subject, sender, and body of a specific email message."
+    description: str = "Read the full subject, sender, and body of a specific email message, or the latest email from a sender."
     agent_type: str = "organizer"
     permission_tier: PermissionTier = PermissionTier.LOW
 
     schema: ToolSchema = ToolSchema(
         name="read_email",
-        description="Read the full subject, sender, and body of a specific email message.",
+        description="Read the full subject, sender, and body of a specific email message, or the latest email from a sender.",
         parameters={
             "type": "object",
             "properties": {
-                "email_id": {"type": "string", "description": "The unique ID of the email to read."},
+                "email_id": {"type": "string", "description": "The unique ID of the email to read, or 'latest'."},
+                "from_": {"type": "string", "description": "Sender name or email address to read the latest email from (e.g. 'Rahul')."},
             },
-            "required": ["email_id"],
         },
     )
 
     def __init__(self, client: Optional[EmailClient] = None) -> None:
         self.client = client
 
-    async def execute(self, email_id: str, **kwargs: Any) -> ToolResult:
+    async def execute(
+        self,
+        email_id: Optional[str] = None,
+        from_: Optional[str] = None,
+        sender: Optional[str] = None,
+        **kwargs: Any,
+    ) -> ToolResult:
         try:
-            validated = ReadEmailInput(email_id=email_id)
-            email_msg = await read_email(email_id=validated.email_id, client=self.client)
+            validated = ReadEmailInput(
+                email_id=email_id,
+                from_=from_ or kwargs.get("from"),
+                sender=sender,
+            )
+            email_msg = await read_email(
+                email_id=validated.email_id,
+                from_=validated.from_,
+                sender=validated.sender,
+                client=self.client,
+            )
             return ToolResult(
                 status="success",
                 data={
@@ -118,6 +153,7 @@ class ReadEmailTool(BaseTool):
                     "sender": email_msg.sender,
                     "body": email_msg.body,
                     "date": email_msg.date.isoformat(),
+                    "message": f"From: {email_msg.sender} | Subject: '{email_msg.subject}'\n\n{email_msg.body}",
                 },
             )
         except EmailOfflineError as off_err:

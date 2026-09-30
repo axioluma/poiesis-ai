@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Union
+from uuid import uuid4
 
 from poiesis.core.agent import BaseAgent
 from poiesis.core.context import ExecutionContext
@@ -36,6 +37,7 @@ READ_ONLY_TOOLS = {
     "list_reminders",
     "get_reminder",
     "search_emails",
+    "search_email",
     "read_email",
     "list_emails",
 }
@@ -143,8 +145,72 @@ class OrganizerAgent(BaseAgent):
                 return "You don't have any events scheduled."
             if last_tc.name in {"list_tasks", "get_task"}:
                 return "You don't have any tasks scheduled."
+            if last_tc.name in {"list_emails", "search_email", "search_emails"}:
+                return "I've checked your emails."
+            if last_tc.name == "read_email":
+                return "I've retrieved that email for you."
+            if last_tc.name == "send_email":
+                return "I've sent that email for you."
+            if last_tc.name in {"draft_email", "reply_email"}:
+                return "I've prepared that email draft for you."
 
         return "I have completed your request."
+
+    def _extract_text_tool_calls(
+        self,
+        content: str,
+        tools: Optional[List[ToolSchema]] = None,
+    ) -> List[ToolCall]:
+        """Extract tool calls emitted as raw JSON or pseudo-code in text by smaller LLMs."""
+        valid_tool_names = {t.name for t in tools} if tools else set()
+        recovered: List[ToolCall] = []
+
+        # Pattern 1: {"name": "...", "parameters"|"arguments": {...}}
+        json_matches = re.finditer(
+            r'\{\s*"name"\s*:\s*"(?P<name>[a-zA-Z0-9_-]+)"\s*,\s*"(?:parameters|arguments)"\s*:\s*(?P<args>\{.*?\})\s*\}',
+            content,
+            re.DOTALL,
+        )
+        for m in json_matches:
+            tool_name = m.group("name")
+            args_str = m.group("args")
+            if not valid_tool_names or tool_name in valid_tool_names:
+                try:
+                    args = json.loads(args_str)
+                    recovered.append(
+                        ToolCall(
+                            id=f"call_{tool_name}_{uuid4().hex[:6]}",
+                            name=tool_name,
+                            arguments=args if isinstance(args, dict) else {},
+                        )
+                    )
+                except Exception:
+                    pass
+
+        if recovered:
+            return recovered
+
+        # Pattern 2: [{"name": "...", ...}]
+        list_match = re.search(r'\[\s*\{\s*"name"\s*:\s*".*?"\s*,\s*"(?:parameters|arguments)".*?\}\s*\]', content, re.DOTALL)
+        if list_match:
+            try:
+                items = json.loads(list_match.group(0))
+                if isinstance(items, list):
+                    for item in items:
+                        tname = item.get("name")
+                        targs = item.get("parameters") or item.get("arguments") or {}
+                        if not valid_tool_names or tname in valid_tool_names:
+                            recovered.append(
+                                ToolCall(
+                                    id=f"call_{tname}_{uuid4().hex[:6]}",
+                                    name=tname,
+                                    arguments=targs if isinstance(targs, dict) else {},
+                                )
+                            )
+            except Exception:
+                pass
+
+        return recovered
 
     def _clean_conversational_content(
         self,
@@ -288,7 +354,14 @@ class OrganizerAgent(BaseAgent):
                         context=ctx,
                     )
 
-                    # If no tool calls, model provided the final conversational response
+                    # If no tool calls, check if model wrote tool call in text content (common for small models like LLaMA 8B)
+                    if not llm_response.tool_calls and llm_response.content:
+                        recovered_calls = self._extract_text_tool_calls(llm_response.content, tools=current_tools or tools)
+                        if recovered_calls:
+                            logger.info("Organizer recovered tool call from model text content", tool_calls=[tc.name for tc in recovered_calls])
+                            llm_response.tool_calls = recovered_calls
+
+                    # If still no tool calls, model provided the final conversational response
                     if not llm_response.tool_calls:
                         content = self._clean_conversational_content(
                             llm_response.content,

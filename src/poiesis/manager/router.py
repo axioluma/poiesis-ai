@@ -76,10 +76,11 @@ ROUTER_SYSTEM_PROMPT = (
     "Output must conform strictly to the RoutingDecision JSON schema."
 )
 
-# Heuristic patterns for deterministic fallback
 RE_ORGANIZER = re.compile(
     r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft)\b|"
-    r"\b(?:find\s+me\s+an\s+hour|find\s+the\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
+    r"\b(?:find\s+me\s+an\s+hour|find\s+the\s+email|read\s+the\s+email|read\s+my\s+email|read\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
+    r"\b(?:set\s+it|book\s+it|schedule\s+it|make\s+it|send\s+the\s+email|send\s+it)\b|"
+    r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
     r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b",
     re.IGNORECASE,
 )

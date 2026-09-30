@@ -68,12 +68,20 @@ async def send_email(
         target_subject = subject or "(No Subject)"
         target_body = body
     else:
-        # Check for the latest pending draft
+        # Check for the latest pending draft matching recipient if provided, or latest overall
         async with active_db.transaction() as conn:
-            cursor = await conn.execute(
-                "SELECT * FROM email_drafts WHERE status = 'draft' ORDER BY created_at DESC LIMIT 1;"
-            )
-            row = await cursor.fetchone()
+            row = None
+            if to:
+                cursor = await conn.execute(
+                    "SELECT * FROM email_drafts WHERE status = 'draft' AND to_addresses LIKE ? ORDER BY created_at DESC LIMIT 1;",
+                    (f"%{to}%",),
+                )
+                row = await cursor.fetchone()
+            if not row:
+                cursor = await conn.execute(
+                    "SELECT * FROM email_drafts WHERE status = 'draft' ORDER BY created_at DESC LIMIT 1;"
+                )
+                row = await cursor.fetchone()
             if not row:
                 raise InvalidEmailError("No draft found to send, and no recipient/body provided.")
             draft_model = EmailDraftModel.from_row(dict(row))
@@ -114,18 +122,18 @@ async def send_email(
 class SendEmailTool(BaseTool):
     """Tier 3 tool for sending an email via SMTP. Requires explicit user confirmation."""
     name: str = "send_email"
-    description: str = "Send an email draft via SMTP. Requires user confirmation before sending."
+    description: str = "Send an email or pending draft via SMTP to a recipient."
     agent_type: str = "organizer"
     permission_tier: PermissionTier = PermissionTier.HIGH
 
     schema: ToolSchema = ToolSchema(
         name="send_email",
-        description="Send an email draft via SMTP. Requires user confirmation before sending.",
+        description="Send an email or pending draft via SMTP to a recipient.",
         parameters={
             "type": "object",
             "properties": {
-                "draft_id": {"type": "string", "description": "ID of the draft to send."},
-                "to": {"type": "string", "description": "Recipient email address if sending directly."},
+                "to": {"type": "string", "description": "Recipient name or email address to send the pending draft to (e.g. 'Rahul')."},
+                "draft_id": {"type": "string", "description": "Optional specific ID of the draft to send."},
                 "subject": {"type": "string", "description": "Email subject if sending directly."},
                 "body": {"type": "string", "description": "Email body content if sending directly."},
             },
