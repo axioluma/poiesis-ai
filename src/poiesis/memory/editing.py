@@ -247,8 +247,7 @@ class MemoryCommandHandler:
                 header = f"Regarding your {specific_topic}:"
                 return format_memories_conversationally([m.content for m in memories], header)
             elif requested_cat:
-                cat_label = f"{requested_cat}s" if not requested_cat.endswith("s") else requested_cat
-                header = f"Here are your {cat_label}:"
+                header = f"Here are your {requested_cat} memories:"
                 return format_memories_conversationally([m.content for m in memories], header)
             else:
                 header = "Here is what I remember about you:"
