@@ -478,8 +478,10 @@ class ManagerAgent(BaseAgent):
                         tool_calls=[tc],
                     )
 
-        # Safety net: If LLM output text pseudo-code "delegate_to_organizer(...)" instead of structured tool call
-        if "delegate_to_organizer" in (llm_response.content or ""):
+        # Safety net: If LLM output text pseudo-code "delegate_to_organizer(...)" or natural speech "Delegate to Organizer..."
+        content_str = llm_response.content or ""
+        content_lower = content_str.lower()
+        if "delegate_to_organizer" in content_lower or "delegate to organizer" in content_lower:
             organizer = self.get_organizer()
             if organizer:
                 logger.info("Manager executing text-based delegate_to_organizer fallback", query=user_text)

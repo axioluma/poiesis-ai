@@ -205,25 +205,50 @@ class MemoryCommandHandler:
         # 2. List / Query Memories Command
         m_list = RE_LIST_MEMORIES.match(normalized)
         if m_list:
-            # Extract category if present in any of the regex capture groups
+            # Extract category or specific topic if present in any of the regex capture groups
             groups = [g.strip().lower() for g in m_list.groups() if g]
             requested_cat: Optional[str] = None
+            specific_topic: Optional[str] = None
             if groups:
                 raw_cat = groups[0]
                 requested_cat = CATEGORY_SYNONYMS.get(raw_cat, raw_cat)
+                if requested_cat not in {"preference", "fact", "project", "person", "event", "knowledge", "memory", "all"}:
+                    cleaned_topic = re.sub(r"^(?:my|your)\s+", "", raw_cat).strip()
+                    specific_topic = cleaned_topic if cleaned_topic else raw_cat
 
-            memories = await self.memory_service.list_by_category(category=requested_cat)
-            if not memories and requested_cat:
-                # If exact category didn't match, attempt semantic search for the requested topic
-                memories = await self.memory_service.search(requested_cat, limit=5)
+            memories = []
+            if requested_cat in {"preference", "fact", "project", "person", "event", "knowledge"}:
+                memories = await self.memory_service.list_by_category(category=requested_cat)
+            elif specific_topic:
+                raw_memories = await self.memory_service.search(specific_topic, limit=5)
+                # Filter to memories that specifically contain key topic words (e.g. 'coffee')
+                topic_words = set(re.findall(r"\w+", specific_topic.lower()))
+                stop_words = {"my", "your", "preference", "preferences", "fact", "facts", "about", "the"}
+                meaningful_words = topic_words - stop_words
+                filter_words = meaningful_words if meaningful_words else topic_words
+                filtered = [
+                    m for m in raw_memories
+                    if any(w in m.content.lower() for w in filter_words)
+                ]
+                memories = filtered if filtered else (raw_memories[:1] if raw_memories else [])
+            else:
+                memories = await self.memory_service.list_by_category(category=None)
 
             if not memories:
-                if requested_cat:
-                    return f"I don't have any {requested_cat} memories stored yet."
+                topic_name = specific_topic or requested_cat
+                if topic_name:
+                    return f"I don't have any memories stored about your {topic_name} yet."
                 return "I don't have any memories stored about you yet."
 
-            if requested_cat:
-                header = f"Here are your {requested_cat} memories:"
+            if specific_topic:
+                if len(memories) == 1:
+                    content_clean = convert_to_second_person(memories[0].content)
+                    return f"Regarding your {specific_topic}, {content_clean}."
+                header = f"Regarding your {specific_topic}:"
+                return format_memories_conversationally([m.content for m in memories], header)
+            elif requested_cat:
+                cat_label = f"{requested_cat}s" if not requested_cat.endswith("s") else requested_cat
+                header = f"Here are your {cat_label}:"
                 return format_memories_conversationally([m.content for m in memories], header)
             else:
                 header = "Here is what I remember about you:"

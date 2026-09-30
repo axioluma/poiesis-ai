@@ -71,6 +71,7 @@ ROUTER_SYSTEM_PROMPT = (
     "- 'Add a task to buy groceries' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task management\"}\n"
     "- 'Change priority of buy groceries to high' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task prioritization\"}\n"
     "- 'Reschedule grocery shopping to Friday' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task rescheduling\"}\n"
+    "- 'Find an hour for deep work today' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Calendar availability and scheduling\"}\n"
     "- 'Delete all my tasks' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task deletion\"}\n"
     "- 'Remember that I live in Bangalore' -> {\"intent\": \"MEMORY_MANAGEMENT\", \"confidence\": 1.0, \"reasoning\": \"User memory storage\"}\n\n"
     "Output must conform strictly to the RoutingDecision JSON schema."
@@ -78,7 +79,9 @@ ROUTER_SYSTEM_PROMPT = (
 
 RE_ORGANIZER = re.compile(
     r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft)\b|"
-    r"\b(?:find\s+me\s+an\s+hour|find\s+the\s+email|read\s+the\s+email|read\s+my\s+email|read\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
+    r"\b(?:find\s+(?:me\s+)?(?:an?\s+)?(?:hour|time|slot|block)(?:\s+for\s+.*?)?)\b|"
+    r"\b(?:find\s+the\s+email|read\s+the\s+email|read\s+my\s+email|read\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
+    r"\b(?:deep\s+work|focus\s+time|focus\s+block|free\s+time|free\s+slot|availability)\b|"
     r"\b(?:set\s+it|book\s+it|schedule\s+it|make\s+it|send\s+the\s+email|send\s+it)\b|"
     r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
     r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b",
