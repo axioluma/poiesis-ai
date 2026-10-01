@@ -477,13 +477,13 @@ Silero VAD Model:
 | 2 | Database Layer (SQLite, migrations, models) | ✅ Complete |
 | 3 | LLM & Provider Abstraction | ✅ Complete |
 | 4 | Voice Layer (VAD, STT, TTS, pipeline, barge-in) | ✅ Complete + Hardened |
-| 5 | Policy Layer | 🔜 Next |
-| 6 | Memory Layer (ChromaDB, MemoryService) | ⏳ Pending |
-| 7 | Manager Agent (Kairo) | ⏳ Pending |
-| 8 | Organizer Agent (Kooki) + Tools | ⏳ Pending |
-| 9 | Scheduler | ⏳ Pending |
-| 10 | Skin System | ⏳ Pending |
-| 11 | GUI — Floating HUD (Tauri) | ⏳ Pending |
+| 5 | Policy Layer | ✅ Complete |
+| 6 | Memory Layer (ChromaDB, MemoryService) | ✅ Complete |
+| 7 | Manager Agent (Kairo) | ✅ Complete |
+| 8 | Organizer Agent (Kooki) + Tools | ✅ Complete |
+| 9 | Scheduler | ✅ Complete |
+| 10 | Skin System | ✅ Complete |
+| 11 | GUI — Floating HUD (Tauri) | 🔜 Next |
 | 12 | Observability & Testing (full suite) | ⏳ Pending |
 
 ---

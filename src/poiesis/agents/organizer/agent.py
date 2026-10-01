@@ -19,6 +19,7 @@ from poiesis.memory.service import MemoryService
 from poiesis.observability.logging import get_logger
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
+from poiesis.skins import SkinManager, get_skin_manager
 
 logger = get_logger("agents.organizer")
 
@@ -85,6 +86,7 @@ class OrganizerAgent(BaseAgent):
         system_prompt: Optional[str] = None,
         prompt_path: Optional[Path] = None,
         max_tool_steps: int = 5,
+        skin_manager: Optional[SkinManager] = None,
     ) -> None:
         self.llm = llm
         self.tool_registry = tool_registry
@@ -93,6 +95,7 @@ class OrganizerAgent(BaseAgent):
         self.confirmation_manager = confirmation_manager
         self.conversation_store = conversation_store
         self.max_tool_steps = max_tool_steps
+        self.skin_manager = skin_manager or get_skin_manager()
 
         # Load system prompt
         self.prompt_path = prompt_path or DEFAULT_PROMPT_PATH
@@ -301,7 +304,14 @@ class OrganizerAgent(BaseAgent):
 
                 # 2. Assemble prompt
                 assembled_messages: List[Message] = []
-                system_content = self.system_prompt
+                org_skin = self.skin_manager.get_active_skin("organizer") if self.skin_manager else None
+                if org_skin:
+                    ctx.current_skin = org_skin.id
+                    self.name = org_skin.name.lower()
+                    system_content = self.skin_manager.apply_skin_to_prompt(org_skin, self.system_prompt)
+                else:
+                    system_content = self.system_prompt
+
                 temporal_ctx = get_time_service().get_temporal_context_prompt()
                 system_content += f"\n\n{temporal_ctx}"
                 if memory_ctx:

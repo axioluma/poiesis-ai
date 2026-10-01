@@ -27,6 +27,8 @@ from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
 from poiesis.voice.tts.base import BaseTTSProvider
 from poiesis.voice.vad.silero import SileroVAD
 
+from poiesis.skins import SkinManager, get_skin_manager
+
 logger = get_logger("voice.pipeline")
 
 # Punctuation marks indicating natural sentence boundaries for streaming TTS
@@ -51,6 +53,7 @@ class VoicePipeline:
         message_handler: Optional[Callable[[str, ExecutionContext], AsyncIterator[str]]] = None,
         enable_barge_in: bool = True,
         session_id: Optional[str] = None,
+        skin_manager: Optional[SkinManager] = None,
     ) -> None:
         self.capture = capture
         self.vad = vad
@@ -62,6 +65,7 @@ class VoicePipeline:
         self.message_handler = message_handler
         self.enable_barge_in = enable_barge_in
         self.session_id = session_id or str(uuid4())
+        self.skin_manager = skin_manager or get_skin_manager()
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
@@ -209,8 +213,19 @@ class VoicePipeline:
             self._is_speaking_tts = True
             await self.event_bus.publish(TTSStarted())
 
+        voice_id = None
+        if self.skin_manager:
+            skin = self.skin_manager.get_skin(context.current_skin) or self.skin_manager.get_active_skin(context.current_agent)
+            if skin:
+                voice_id = skin.voice_id
+
         try:
-            async for audio_chunk in self.tts.stream_synthesize(sentence, context=context):
+            try:
+                tts_iter = self.tts.stream_synthesize(sentence, voice_id=voice_id, context=context)
+            except TypeError:
+                tts_iter = self.tts.stream_synthesize(sentence, context=context)
+
+            async for audio_chunk in tts_iter:
                 if context.cancellation_token.is_cancelled:
                     break
 

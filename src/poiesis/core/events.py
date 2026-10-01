@@ -56,6 +56,22 @@ class AgentChanged(Event):
     """Fired when active conversational agent changes (e.g. manager -> organizer)."""
     from_agent: str
     to_agent: str
+    skin_id: Optional[str] = None
+    skin_name: Optional[str] = None
+    voice_id: Optional[str] = None
+    accent_color: Optional[str] = None
+    avatar_path: Optional[str] = None
+
+
+class SkinChanged(Event):
+    """Fired when active skin is updated or dynamically switched."""
+    agent_type: str
+    skin_id: str
+    name: str
+    voice_id: str
+    accent_color: str
+    avatar_path: Optional[str] = None
+    personality_prompt: Optional[str] = None
 
 
 # --- Tool Execution Events ---

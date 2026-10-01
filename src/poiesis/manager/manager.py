@@ -20,6 +20,7 @@ from poiesis.memory.service import MemoryService
 from poiesis.manager.router import ManagerRouter, RouteIntent
 from poiesis.core.time_service import get_time_service
 from poiesis.observability.logging import get_logger
+from poiesis.skins import SkinManager, get_skin_manager
 
 logger = get_logger("manager.agent")
 
@@ -104,6 +105,7 @@ class ManagerAgent(BaseAgent):
         prompt_path: Optional[Path] = None,
         organizer: Optional[BaseAgent] = None,
         router: Optional[Any] = None,
+        skin_manager: Optional[SkinManager] = None,
     ) -> None:
         self._llm = llm
         self.memory_service = memory_service
@@ -113,6 +115,7 @@ class ManagerAgent(BaseAgent):
         self.memory_handler = memory_handler or (MemoryCommandHandler(memory_service) if memory_service else None)
         self._explicit_organizer = organizer
         self.router = router or ManagerRouter(llm=self._llm)
+        self.skin_manager = skin_manager or get_skin_manager()
 
         # Specialist mode state (TASK-027 foundation)
         self.current_mode: str = "manager"
@@ -235,6 +238,17 @@ class ManagerAgent(BaseAgent):
         ctx = context or ExecutionContext()
         user_text = message.content.strip()
 
+        # Resolve active skins for identity and context tracking
+        mgr_skin = self.skin_manager.get_active_skin("manager") if self.skin_manager else None
+        org_skin = self.skin_manager.get_active_skin("organizer") if self.skin_manager else None
+        mgr_skin_id = mgr_skin.id if mgr_skin else "kairo"
+        mgr_skin_name = mgr_skin.name if mgr_skin else "Kairo"
+        org_skin_id = org_skin.id if org_skin else "kooki"
+        org_skin_name = org_skin.name if org_skin else "Kooki"
+
+        if ctx.current_agent == "manager":
+            ctx.current_skin = mgr_skin_id
+
         # 1. Direct Memory Command handling (< 1 ms fast path)
         if self.memory_handler and self.memory_handler.is_memory_command(user_text):
             reply = await self.memory_handler.handle_command(user_text)
@@ -251,7 +265,7 @@ class ManagerAgent(BaseAgent):
             if is_exit:
                 self.current_mode = "manager"
                 ctx.current_agent = "manager"
-                ctx.current_skin = "kairo"
+                ctx.current_skin = mgr_skin_id
                 reply = "Switched back to Manager. How can I help?"
                 if self.conversation_store:
                     await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -263,7 +277,7 @@ class ManagerAgent(BaseAgent):
             organizer = self.get_organizer()
             if organizer:
                 ctx.current_agent = "organizer"
-                ctx.current_skin = "kooki"
+                ctx.current_skin = org_skin_id
                 organizer_resp = await organizer.run(message, context=ctx)
                 if self.conversation_store:
                     await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -278,8 +292,8 @@ class ManagerAgent(BaseAgent):
         # 3. Check for direct identity inquiry (e.g. "Who am I speaking with right now?")
         if RE_IDENTITY_INQUIRY.search(user_text):
             reply = (
-                "I'm Kairo, your executive Manager Agent in Poiesis. "
-                "I coordinate your system, oversee your memory and preferences, and work closely with specialists like Kooki (Organizer) to manage your tasks and schedule."
+                f"I'm {mgr_skin_name}, your executive Manager Agent in Poiesis. "
+                f"I coordinate your system, oversee your memory and preferences, and work closely with specialists like {org_skin_name} (Organizer) to manage your tasks and schedule."
             )
             if self.conversation_store:
                 await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -291,13 +305,13 @@ class ManagerAgent(BaseAgent):
         if RE_SWITCH_TO_ORGANIZER.search(user_text):
             self.current_mode = "organizer"
             ctx.current_agent = "organizer"
-            ctx.current_skin = "kooki"
-            reply = "Switched to Organizer (Kooki). How can I help with your tasks or schedule?"
+            ctx.current_skin = org_skin_id
+            reply = f"Switched to Organizer ({org_skin_name}). How can I help with your tasks or schedule?"
             if self.conversation_store:
                 await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                 asst_msg = Message(role=Role.ASSISTANT, content=reply)
                 await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
-            return Response(content=reply, agent_name="kooki")
+            return Response(content=reply, agent_name=org_skin_id)
 
         # 5. Check for direct time & date inquiry (< 1 ms fast-path, 100% accurate, no hallucination)
         cleaned_text = re.sub(r"[?!.,]+$", "", user_text).strip()
@@ -369,7 +383,13 @@ class ManagerAgent(BaseAgent):
 
         # 7. Assemble prompt
         temporal_ctx = get_time_service().get_temporal_context_prompt()
-        base_system_prompt = f"{self.system_prompt}\n\n{temporal_ctx}"
+        if mgr_skin:
+            ctx.current_skin = mgr_skin.id
+            self.name = mgr_skin.name.lower()
+            system_with_skin = self.skin_manager.apply_skin_to_prompt(mgr_skin, self.system_prompt)
+        else:
+            system_with_skin = self.system_prompt
+        base_system_prompt = f"{system_with_skin}\n\n{temporal_ctx}"
         if self.memory_service:
             assembled_messages = self.memory_service.assemble_prompt(
                 system_prompt=base_system_prompt,
@@ -444,10 +464,12 @@ class ManagerAgent(BaseAgent):
                 if tc.name == "switch_to_specialist":
                     specialist = tc.arguments.get("specialist", "organizer")
                     self.current_mode = specialist
-                    skin = "kooki" if specialist == "organizer" else specialist
+                    skin_obj = self.skin_manager.get_active_skin(specialist) if self.skin_manager else None
+                    skin = skin_obj.id if skin_obj else ("kooki" if specialist == "organizer" else specialist)
+                    skin_name = skin_obj.name if skin_obj else skin.capitalize()
                     ctx.current_agent = specialist
                     ctx.current_skin = skin
-                    reply = f"Switched to {specialist.capitalize()} ({skin.capitalize()}). How can I help with your tasks or schedule?"
+                    reply = f"Switched to {specialist.capitalize()} ({skin_name}). How can I help with your tasks or schedule?"
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                         await self.conversation_store.save_turn(

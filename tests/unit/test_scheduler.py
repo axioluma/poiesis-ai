@@ -623,10 +623,10 @@ async def test_voice_pipeline_queues_notification_while_user_speaking():
         def __init__(self):
             self.spoken_texts = []
 
-        async def synthesize(self, text, context=None):
+        async def synthesize(self, text, voice_id=None, context=None, **kwargs):
             return b"mock_audio"
 
-        async def stream_synthesize(self, text, context=None):
+        async def stream_synthesize(self, text, voice_id=None, context=None, **kwargs):
             self.spoken_texts.append(text)
             yield b"mock_chunk"
 

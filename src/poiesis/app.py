@@ -23,6 +23,7 @@ from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
 from poiesis.scheduler.scheduler import PoiesisScheduler
+from poiesis.skins import SkinManager, set_skin_manager
 from poiesis.tools.system import register_system_tools
 from poiesis.tools.tasks import register_task_tools
 from poiesis.tools.routines import register_routine_tools
@@ -74,6 +75,12 @@ class PoiesisApp:
             event_bus=self.event_bus,
             notification_handler=self._handle_scheduled_notification,
         )
+        self.skin_manager = SkinManager(
+            db=self.db,
+            app_settings=self.settings,
+            event_bus=self.event_bus,
+        )
+        set_skin_manager(self.skin_manager)
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -93,6 +100,7 @@ class PoiesisApp:
                 policy_engine=self.policy,
                 confirmation_manager=self.confirmation_manager,
                 conversation_store=self.conversation_store,
+                skin_manager=self.skin_manager,
             )
             self._manager = ManagerAgent(
                 llm=self.llm,
@@ -102,6 +110,7 @@ class PoiesisApp:
                 tool_registry=self.tool_registry,
                 memory_handler=self.memory_handler,
                 organizer=self._organizer,
+                skin_manager=self.skin_manager,
             )
             if not self.agent_registry.has("organizer"):
                 self.agent_registry.register(self._organizer)
@@ -135,6 +144,10 @@ class PoiesisApp:
         run_migrations(self.settings.SQLITE_PATH)
         await self.db.connect()
 
+        # 2.5 Initialize Skins
+        logger.info("Initializing skin manager...")
+        await self.skin_manager.initialize()
+
         # 3. Resolve LLM client from factory
         logger.info("Initializing LLM client...", provider=self.settings.LLM_PROVIDER.value)
         self.llm = get_llm_client()
@@ -167,6 +180,7 @@ class PoiesisApp:
                 event_bus=self.event_bus,
                 message_handler=self.stream_voice_turn,
                 enable_barge_in=barge_in,
+                skin_manager=self.skin_manager,
             )
             await self.voice_pipeline.start()
 
@@ -262,10 +276,13 @@ class PoiesisApp:
         tools = self.tool_registry.get_schemas(context.current_agent)
 
         # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
-        system_prompt = (
+        active_skin = self.skin_manager.get_active_skin(context.current_agent)
+        context.current_skin = active_skin.id
+        base_prompt = (
             "You are Poiesis, a voice-first personal execution assistant. "
             "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
         )
+        system_prompt = self.skin_manager.apply_skin_to_prompt(active_skin, base_prompt)
         recent_turns = await self.conversation_store.get_recent_turns(
             max_tokens=800,
             session_id=context.session_id,
@@ -301,6 +318,9 @@ class PoiesisApp:
         Enforces policy layer evaluation before invoking the LLM.
         """
         ctx = context or ExecutionContext()
+        if not ctx.current_skin or ctx.current_skin == "kairo":
+            active_skin = self.skin_manager.get_active_skin(ctx.current_agent)
+            ctx.current_skin = active_skin.id
         if isinstance(input_data, Message):
             msg = input_data
         else:
