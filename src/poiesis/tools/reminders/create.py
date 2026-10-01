@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional, Union
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -149,7 +150,12 @@ class CreateReminderTool(BaseTool):
                 recurrence_rule=validated.recurrence_rule,
                 db=self.db,
             )
-            time_str = reminder.remind_at.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
+            time_svc = get_time_service()
+            if time_svc.parse_relative_duration(validated.remind_at) is not None:
+                local_dt = time_svc.from_utc(reminder.remind_at)
+            else:
+                local_dt = reminder.remind_at
+            time_str = local_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
             rec_str = " (repeating)" if reminder.is_recurring else ""
             return ToolResult(
                 status="success",

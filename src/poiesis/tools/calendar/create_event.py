@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional, Union
 from uuid import uuid4
 from pydantic import BaseModel, Field
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -219,7 +220,12 @@ class CreateEventTool(BaseTool):
                 is_all_day=validated.is_all_day,
                 db=self.db,
             )
-            time_str = event.start_at.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
+            time_svc = get_time_service()
+            if time_svc.parse_relative_duration(str(validated.start_at)) is not None:
+                local_start_dt = time_svc.from_utc(event.start_at)
+            else:
+                local_start_dt = event.start_at
+            time_str = local_start_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
 
             conflict_warning = None
             if conflicts:

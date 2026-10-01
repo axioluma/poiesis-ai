@@ -290,3 +290,34 @@ async def test_list_tasks_exact_due_date_filtering(tmp_path: Path):
     finally:
         await db.disconnect()
 
+
+def test_parse_relative_duration():
+    """Verify parsing relative duration expressions into timedeltas."""
+    ts = TimeService(timezone_str="Asia/Kolkata")
+
+    # Minutes
+    assert ts.parse_relative_duration("in 3 min") == timedelta(minutes=3)
+    assert ts.parse_relative_duration("in 3 minutes") == timedelta(minutes=3)
+    assert ts.parse_relative_duration("3m") == timedelta(minutes=3)
+
+    # Seconds
+    assert ts.parse_relative_duration("in 30 seconds") == timedelta(seconds=30)
+    assert ts.parse_relative_duration("30s") == timedelta(seconds=30)
+
+    # Hours
+    assert ts.parse_relative_duration("in 2 hours") == timedelta(hours=2)
+    assert ts.parse_relative_duration("1 hr") == timedelta(hours=1)
+
+    # Days
+    assert ts.parse_relative_duration("in 1 day") == timedelta(days=1)
+
+    # Multi-unit
+    assert ts.parse_relative_duration("in 1 hour and 30 minutes") == timedelta(hours=1, minutes=30)
+
+    # Non-durations / clock times must return None
+    assert ts.parse_relative_duration("8 PM") is None
+    assert ts.parse_relative_duration("at 3:00 PM") is None
+    assert ts.parse_relative_duration("tomorrow at 9 AM") is None
+    assert ts.parse_relative_duration("12:30") is None
+
+

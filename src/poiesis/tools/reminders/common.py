@@ -9,6 +9,7 @@ import aiosqlite
 from uuid import uuid4
 
 from poiesis.config import settings
+from poiesis.core.time_service import get_time_service
 from poiesis.database.connection import Database
 from poiesis.database.models import ReminderModel
 
@@ -69,6 +70,12 @@ def parse_remind_time(val: Optional[Union[str, datetime]]) -> Optional[datetime]
 
     now = datetime.now(timezone.utc)
     lower = val_str.lower().strip()
+
+    # Check relative duration (e.g. 'in 3 min', 'in 3 minutes', 'in 30s', 'in 2 hours')
+    time_svc = get_time_service()
+    rel_duration = time_svc.parse_relative_duration(lower)
+    if rel_duration is not None:
+        return now + rel_duration
 
     # Extract time component (e.g. 8 PM, 20:00, 8:30 am)
     hour = 20

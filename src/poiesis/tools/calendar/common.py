@@ -9,6 +9,7 @@ import aiosqlite
 from pydantic import BaseModel, Field
 
 from poiesis.config import settings
+from poiesis.core.time_service import get_time_service
 from poiesis.database.connection import Database
 from poiesis.database.models import CalendarEventModel
 
@@ -82,6 +83,12 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
 
     now = datetime.now(timezone.utc)
     lower = val_str.lower().strip()
+
+    # Check relative duration (e.g. 'in 10 minutes', 'in 1 hour', 'in 30s')
+    time_svc = get_time_service()
+    rel_duration = time_svc.parse_relative_duration(lower)
+    if rel_duration is not None:
+        return now + rel_duration
 
     # Extract time component if present (e.g. 'at 3 PM', 'at 15:30', '10am')
     target_hour = 9

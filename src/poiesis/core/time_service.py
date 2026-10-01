@@ -84,6 +84,45 @@ class TimeService:
         local_eod = datetime.combine(target_date, time(23, 59, 59), tzinfo=self.user_timezone)
         return local_eod.astimezone(timezone.utc)
 
+    def parse_relative_duration(self, text: str) -> Optional[timedelta]:
+        """
+        Parse relative duration expressions into timedelta.
+        Examples:
+        - 'in 3 min', 'in 3 minutes', 'in 3 mins', '3m', '3 minutes'
+        - 'in 30 seconds', 'in 30s', 'in 30 sec', '30s'
+        - 'in 2 hours', 'in 1 hr', 'in 1h', '2 hours'
+        - 'in 1 day', 'in 2 days', 'in 1d'
+        - 'in 1 hour and 30 minutes', '1 hr 30 mins', '1h 30m'
+        """
+        clean = text.lower().strip()
+        if re.search(r"\b(am|pm)\b", clean) or re.search(r"\d{1,2}:\d{2}", clean):
+            return None
+
+        pattern = re.compile(
+            r"(\d+(?:\.\d+)?)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|min|m|seconds?|secs?|sec|s)\b",
+            re.IGNORECASE,
+        )
+        matches = list(pattern.finditer(clean))
+        if not matches:
+            return None
+
+        total_seconds = 0.0
+        for match in matches:
+            qty = float(match.group(1))
+            unit = match.group(2).lower()
+            if unit in {"day", "days", "d"}:
+                total_seconds += qty * 86400
+            elif unit in {"hour", "hours", "hr", "hrs", "h"}:
+                total_seconds += qty * 3600
+            elif unit in {"minute", "minutes", "min", "mins", "m"}:
+                total_seconds += qty * 60
+            elif unit in {"second", "seconds", "sec", "secs", "s"}:
+                total_seconds += qty
+
+        if total_seconds <= 0:
+            return None
+        return timedelta(seconds=total_seconds)
+
     def parse_user_time(
         self,
         text: str,
@@ -91,12 +130,20 @@ class TimeService:
     ) -> Optional[datetime]:
         """
         Parse natural language temporal expressions into UTC datetime:
+        - relative duration ('in 3 min', 'in 2 hours') -> now + duration
         - 'today', 'tonight' -> end of today in local timezone, converted to UTC
         - 'tomorrow' -> end of tomorrow in local timezone, converted to UTC
         - weekday names -> target day at 18:00 (6:00 PM) local timezone, converted to UTC
         """
-        ref_local = self.from_utc(reference) if reference else self.local_now()
         clean = text.lower().strip()
+
+        # 1. Check relative duration first
+        rel_duration = self.parse_relative_duration(clean)
+        if rel_duration is not None:
+            ref_utc = reference if reference else self.now()
+            return ref_utc + rel_duration
+
+        ref_local = self.from_utc(reference) if reference else self.local_now()
 
         if clean in {"today", "tonight"}:
             return self.end_of_day_utc(ref_local.date())

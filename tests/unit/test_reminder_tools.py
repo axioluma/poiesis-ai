@@ -300,3 +300,30 @@ async def test_organizer_agent_reminder_execution(tmp_path: Path):
         assert reminders[0].remind_at.hour == 20
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_create_reminder_relative_duration_in_3_minutes(tmp_path: Path):
+    """
+    Verify relative duration parsing e.g. 'in 3 min' or 'in 3 minutes'.
+    Ensures reminder is set 3 minutes in the future, NOT tomorrow at 3:00 AM.
+    """
+    db = await setup_reminder_db(tmp_path)
+    try:
+        tool = CreateReminderTool(db=db)
+        now_before = datetime.now(timezone.utc)
+        result = await tool.execute(
+            title="Call Rahul",
+            remind_at="in 3 minutes",
+        )
+        assert result.status == "success"
+        reminder_data = result.data["reminder"]
+        remind_at = datetime.fromisoformat(reminder_data["remind_at"])
+
+        # Must be ~3 minutes in future (between 2.5 and 3.5 minutes from now)
+        diff = (remind_at - now_before).total_seconds()
+        assert 170 <= diff <= 190
+        assert "Call Rahul" in result.data["message"]
+    finally:
+        await db.disconnect()
+
