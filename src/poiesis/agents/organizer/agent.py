@@ -339,7 +339,16 @@ class OrganizerAgent(BaseAgent):
                     # Once a mutating action (e.g. create_task) has executed, do not pass tools again.
                     # If a query tool has already executed for a read-only request, do not pass tools again.
                     # Also exclude already executed tools so the agent does not repeat the same query tool.
+                    # Check if this is a goal planning request (e.g. 'Help me plan the project launch')
+                    is_goal_planning = (
+                        bool(re.search(r"(?i)\b(?:help\s+me\s+plan|break\s+down(?:\s+the)?|how\s+(?:should|can|do)\s+i\s+plan|plan\s+the\s+(?:launch|project|release|event|trip))\b", user_text))
+                        and not any(kw in user_text.lower() for kw in ["add a task", "create a task", "add task", "create task", "yes", "confirm", "proceed"])
+                    )
+
                     if has_mutating_action or not tools:
+                        current_tools = None
+                    elif is_goal_planning and step == 0:
+                        # Goal planning turn 1: decompose goal and propose sub-tasks without invoking tools
                         current_tools = None
                     elif executed_tool_calls and not RE_MUTATING_INTENT.search(user_text):
                         current_tools = None

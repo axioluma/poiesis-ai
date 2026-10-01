@@ -221,8 +221,10 @@ class MockPlanningLLM(BaseLLMClient):
 
     def __init__(self, responses):
         self.responses = list(responses)
+        self.last_tools = None
 
     async def generate(self, messages, tools=None, context=None):
+        self.last_tools = tools
         return self.responses.pop(0)
 
     async def stream(self, messages, context=None):
@@ -294,3 +296,27 @@ async def test_goal_decomposition_proposal(tmp_path: Path):
     assert "would you like me to create these tasks" in content.lower()
     # Confirm no tasks were automatically created without user consent
     assert len(response.tool_calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_goal_decomposition_proposal_with_llm():
+    """
+    Verify that when an LLM is active, 'Help me plan the project launch' does not receive tools
+    on the first turn, decomposes the goal into sub-tasks, and proposes them with zero tool calls.
+    """
+    llm = MockPlanningLLM([
+        LLMResponse(content="For the project launch, I propose: 1) finalize checklist, 2) test release build, and 3) prepare announcement notes. Would you like me to add these tasks?")
+    ])
+    registry = ToolRegistry()
+    registry.register(ListTasksTool())
+    registry.register(CreateTaskTool())
+
+    agent = OrganizerAgent(llm=llm, tool_registry=registry)
+    response = await agent.run(Message(role=Role.USER, content="Help me plan the project launch"))
+
+    assert llm.last_tools is None
+    assert len(response.tool_calls) == 0
+    assert "finalize checklist" in response.content.lower()
+    assert "would you like me to add these tasks" in response.content.lower()
+
+
