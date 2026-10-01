@@ -1,6 +1,6 @@
 import re
-from datetime import datetime, time, timedelta, timezone
-from typing import Any, Dict, List, Optional, Union
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple, Union
 from pydantic import BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
@@ -128,6 +128,84 @@ def _extract_time_window(text: Optional[str]) -> tuple[Optional[int], Optional[i
     return None, None, text
 
 
+def extract_recurring_busy_from_memories(
+    memories: List[str],
+    target_date: date,
+    user_tz: Any,
+) -> List[Tuple[datetime, datetime]]:
+    """
+    Parse recurring commitments from memory facts (e.g. 'our team standup is every weekday at 10 AM')
+    into busy datetime intervals in UTC for the target date.
+    """
+    busy: List[Tuple[datetime, datetime]] = []
+    is_weekday = target_date.weekday() < 5
+
+    for mem in memories:
+        lower = mem.lower().strip()
+        applies = False
+        if "every weekday" in lower or "on weekdays" in lower or "weekday" in lower:
+            if is_weekday:
+                applies = True
+        elif "daily" in lower or "every day" in lower:
+            applies = True
+        else:
+            day_map = {
+                "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3,
+                "friday": 4, "saturday": 5, "sunday": 6
+            }
+            for d_name, d_idx in day_map.items():
+                if d_name in lower and target_date.weekday() == d_idx:
+                    applies = True
+                    break
+
+        if not applies:
+            continue
+
+        m = re.search(r"(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", lower)
+        if m:
+            h = int(m.group(1))
+            minute = int(m.group(2)) if m.group(2) else 0
+            ampm = m.group(3)
+            if ampm == "pm" and h < 12:
+                h += 12
+            elif ampm == "am" and h == 12:
+                h = 0
+
+            # Default duration: 30 minutes for standups/syncs/scrum, 60 minutes for others
+            dur = 30 if any(k in lower for k in ["standup", "sync", "scrum", "quick", "stand-up"]) else 60
+            local_start = datetime.combine(target_date, time(h, minute), tzinfo=user_tz)
+            local_end = local_start + timedelta(minutes=dur)
+            busy.append((local_start.astimezone(timezone.utc), local_end.astimezone(timezone.utc)))
+
+    return busy
+
+
+async def _get_memory_busy_intervals(
+    db: Optional[Database],
+    target_date: date,
+    user_tz: Any,
+) -> List[Tuple[datetime, datetime]]:
+    """Fetch recurring commitments from memories table and return busy intervals in UTC."""
+    try:
+        active_db = await get_db(db)
+        async with active_db.transaction() as conn:
+            tbl_check = await conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memories';"
+            )
+            if not await tbl_check.fetchone():
+                return []
+            cursor = await conn.execute(
+                "SELECT content FROM memories WHERE category IN ('fact', 'routine') "
+                "AND (content LIKE '%standup%' OR content LIKE '%meeting%' OR content LIKE '%sync%' OR content LIKE '%scrum%');"
+            )
+            rows = await cursor.fetchall()
+            mems = [r[0] for r in rows if r[0]]
+            return extract_recurring_busy_from_memories(mems, target_date, user_tz)
+    except Exception as exc:
+        logger.debug("Could not fetch memory busy intervals", error=str(exc))
+        return []
+
+
 async def find_free_slots(
     date: Optional[Union[str, datetime]] = None,
     duration_minutes: Any = 60,
@@ -213,6 +291,14 @@ async def find_free_slots(
         for ev in events:
             b_start = max(ev.start_at, day_start_utc)
             b_end = min(ev.end_at, day_end_utc)
+            if b_start < b_end:
+                busy_intervals.append((b_start, b_end))
+
+        # Include recurring commitments from memories table (e.g. team standup on weekdays at 10 AM)
+        mem_busy = await _get_memory_busy_intervals(db=db, target_date=current_local_date, user_tz=user_tz)
+        for mb_start, mb_end in mem_busy:
+            b_start = max(mb_start, day_start_utc)
+            b_end = min(mb_end, day_end_utc)
             if b_start < b_end:
                 busy_intervals.append((b_start, b_end))
 

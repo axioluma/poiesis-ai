@@ -475,3 +475,48 @@ async def test_find_availability_never_returns_past_slots_today(tmp_path: Path):
     finally:
         await db.disconnect()
 
+
+@pytest.mark.asyncio
+async def test_find_availability_avoids_recurring_memory_commitments(tmp_path: Path):
+    """
+    Verify find_availability avoids overlapping with recurring commitments stored in memories table
+    (e.g., 'our team standup is every weekday at 10 AM').
+    """
+    db = await setup_calendar_db(tmp_path)
+    try:
+        from unittest.mock import patch
+        from poiesis.core.time_service import get_time_service
+
+        # Insert recurring standup fact into memories table
+        async with db.transaction() as conn:
+            await conn.execute(
+                "INSERT INTO memories (id, category, content, created_at, updated_at) "
+                "VALUES ('mem-standup-1', 'fact', 'our team standup is every weekday at 10 AM', '2026-09-27T00:00:00Z', '2026-09-27T00:00:00Z');"
+            )
+
+        ts = get_time_service()
+        # Mock local_now to 9:45 AM on Thursday (weekday)
+        thursday_date = ts.today()
+        while thursday_date.weekday() != 3:  # 3 = Thursday
+            thursday_date = thursday_date + timedelta(days=1)
+
+        mock_now = datetime.combine(thursday_date, time(9, 45), tzinfo=ts.user_timezone)
+
+        with patch.object(ts, "local_now", return_value=mock_now):
+            slots = await find_free_slots(
+                date="today",
+                duration_minutes=60,
+                count=1,
+                work_start_hour=9,
+                work_end_hour=18,
+                db=db,
+            )
+            assert len(slots) >= 1
+            first_slot = slots[0]
+            first_slot_local = ts.from_utc(first_slot.start_at)
+            # Slot must NOT overlap with 10:00 AM standup (it should be 10:30 AM or later)
+            assert first_slot_local >= datetime.combine(thursday_date, time(10, 30), tzinfo=ts.user_timezone)
+    finally:
+        await db.disconnect()
+
+
