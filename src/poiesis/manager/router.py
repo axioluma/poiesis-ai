@@ -55,6 +55,7 @@ ROUTER_SYSTEM_PROMPT = (
     "2. ORGANIZER_DELEGATE:\n"
     "   - Task operations: creating, modifying, completing, prioritizing, rescheduling, deleting tasks ('add a task to call John', 'remind me to buy milk at 10 AM', 'mark database task done', 'move task to Friday', 'change priority of buy groceries to high', 'reschedule grocery shopping to Friday', 'delete the grocery task', 'delete all my tasks').\n"
     "   - Routines, scheduling, calendar meetings ('add cycling at 6 PM every day', 'what meetings do I have tomorrow', 'find me an hour to work on Poiesis').\n"
+    "   - Workload planning, daily agenda, priority evaluation ('what should I work on today', 'what do I have scheduled for today', 'what is on my agenda today', 'what should I do today', 'help me plan my day', 'plan my day').\n"
     "   - Email reading, drafting, or search ('find email from Rahul', 'draft email to professor').\n\n"
     "3. SYSTEM_TOOL:\n"
     "   - ONLY physical OS/hardware control on the local computer: audio volume ('lower the volume', 'mute', 'turn up volume'), screen brightness ('set brightness to 50%'), screenshots ('take a screenshot'), opening/closing apps ('open Spotify', 'close browser'), system status ('battery level', 'wifi status').\n"
@@ -72,6 +73,8 @@ ROUTER_SYSTEM_PROMPT = (
     "- 'Change priority of buy groceries to high' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task prioritization\"}\n"
     "- 'Reschedule grocery shopping to Friday' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task rescheduling\"}\n"
     "- 'Find an hour for deep work today' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Calendar availability and scheduling\"}\n"
+    "- 'What should I work on today?' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Workload planning and daily agenda\"}\n"
+    "- 'What do I have scheduled for today?' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Schedule and task evaluation\"}\n"
     "- 'Delete all my tasks' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task deletion\"}\n"
     "- 'Remember that I live in Bangalore' -> {\"intent\": \"MEMORY_MANAGEMENT\", \"confidence\": 1.0, \"reasoning\": \"User memory storage\"}\n\n"
     "Output must conform strictly to the RoutingDecision JSON schema."
@@ -84,7 +87,11 @@ RE_ORGANIZER = re.compile(
     r"\b(?:deep\s+work|focus\s+time|focus\s+block|free\s+time|free\s+slot|availability)\b|"
     r"\b(?:set\s+it|book\s+it|schedule\s+it|make\s+it|send\s+the\s+email|send\s+it)\b|"
     r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
-    r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b",
+    r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b|"
+    r"\b(?:what\s+(?:should|can|do)\s+i\s+(?:work\s+on|do|focus\s+on)(?:\s+today|\s+now)?)\b|"
+    r"\b(?:what(?:'s|\s+is)\s+on\s+my\s+(?:agenda|plate|calendar|schedule|list)(?:\s+today)?)\b|"
+    r"\b(?:plan\s+my\s+day|help\s+me\s+plan(?:\s+my\s+day|\s+today)?|daily\s+plan|my\s+day\s+plan)\b|"
+    r"\b(?:what\s+do\s+i\s+have\s+(?:scheduled|planned|going\s+on|to\s+do)(?:\s+today|\s+tomorrow)?)\b",
     re.IGNORECASE,
 )
 

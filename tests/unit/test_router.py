@@ -131,6 +131,12 @@ async def test_router_benchmark_accuracy_section_54():
         ("What do you remember about me?", RouteIntent.MEMORY_MANAGEMENT),
         ("Forget that I prefer dark mode", RouteIntent.MEMORY_MANAGEMENT),
         ("Update my work schedule to 9 to 6", RouteIntent.MEMORY_MANAGEMENT),
+
+        # 12. Workload & Daily Agenda Planning (INTENT_EVALUATION_QUESTIONS.md MT-03, TM-03)
+        ("What should I work on today?", RouteIntent.ORGANIZER_DELEGATE),
+        ("What do I have scheduled for today?", RouteIntent.ORGANIZER_DELEGATE),
+        ("What's on my agenda today?", RouteIntent.ORGANIZER_DELEGATE),
+        ("Help me plan my day", RouteIntent.ORGANIZER_DELEGATE),
     ]
 
     router = ManagerRouter(llm=MockStructuredLLM())
