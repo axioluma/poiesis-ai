@@ -116,13 +116,13 @@ def _parse_bool_safe(val: Any, default: bool = False) -> bool:
 class CreateEventTool(BaseTool):
     """Tier 2 tool for creating calendar events."""
     name: str = "create_event"
-    description: str = "Create a calendar event with a title, start time, and optional duration/end time."
+    description: str = "Create a calendar event, appointment, or schedule focused work/deep work blocks with a title, start time, and optional duration/end time."
     agent_type: str = "organizer"
     permission_tier: PermissionTier = PermissionTier.MEDIUM
 
     schema: ToolSchema = ToolSchema(
         name="create_event",
-        description="Create a calendar event with a title, start time, and optional duration/end time.",
+        description="Create a calendar event, appointment, or schedule focused work/deep work blocks with a title, start time, and optional duration/end time. Use this when the user asks to schedule time on their calendar.",
         parameters={
             "type": "object",
             "properties": {

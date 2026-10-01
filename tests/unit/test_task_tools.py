@@ -419,3 +419,19 @@ def test_format_task_due_local_suppresses_1159_pm():
     assert "5:00 PM" in formatted_timed
     assert "Wednesday, Sep 30, 2026 at 5:00 PM" in formatted_timed
 
+
+def test_parse_due_date_guards_against_past_year():
+    """Verify that parse_due_date defends against hallucinated past years (e.g. 2024)."""
+    from poiesis.core.time_service import get_time_service
+    from poiesis.tools.tasks.common import parse_due_date
+
+    ts = get_time_service()
+    curr_year = ts.local_now().year
+
+    # Passing a 2024 timestamp should be corrected to current year
+    parsed = parse_due_date("2024-03-22T04:30:00Z")
+    assert parsed is not None
+    local_parsed = ts.from_utc(parsed)
+    assert local_parsed.year == curr_year
+
+

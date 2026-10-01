@@ -62,6 +62,13 @@ def parse_due_date(
         dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=ts.user_timezone)
+        # Defensive guard against LLM hallucinating past years (e.g. 2024 from benchmark/training data)
+        curr_year = ts.local_now().year
+        if dt.year < curr_year:
+            try:
+                dt = dt.replace(year=curr_year)
+            except ValueError:
+                pass
         return dt.astimezone(timezone.utc)
     except Exception:
         pass

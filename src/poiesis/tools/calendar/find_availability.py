@@ -276,7 +276,11 @@ class FindAvailabilityTool(BaseTool):
 
     schema: ToolSchema = ToolSchema(
         name="find_availability",
-        description="Find free unbooked time slots in the calendar for focused work or meetings.",
+        description=(
+            "Find free unbooked time slots in the calendar for focused work or meetings. "
+            "Returns slots with human-readable local times in 'summary' and 'start_time_local' / 'end_time_local'. "
+            "Always present available times to the user in their local timezone from 'summary' or 'start_time_local', never read raw UTC timestamps."
+        ),
         parameters={
             "type": "object",
             "properties": {
@@ -343,10 +347,23 @@ class FindAvailabilityTool(BaseTool):
             )
             formatted = [s.format_slot() for s in slots]
             summary = "; ".join(formatted) if formatted else "No free slots found matching criteria."
+
+            ts = get_time_service()
+            slot_dicts = []
+            for s in slots:
+                s_dict = s.model_dump(mode="json")
+                local_start = ts.from_utc(s.start_at) if s.start_at.tzinfo else s.start_at
+                local_end = ts.from_utc(s.end_at) if s.end_at.tzinfo else s.end_at
+                s_dict["start_time_local"] = local_start.strftime("%I:%M %p").lstrip("0")
+                s_dict["end_time_local"] = local_end.strftime("%I:%M %p").lstrip("0")
+                s_dict["date_local"] = local_start.strftime("%A, %b %d, %Y")
+                s_dict["formatted"] = s.format_slot()
+                slot_dicts.append(s_dict)
+
             return ToolResult(
                 status="success",
                 data={
-                    "slots": [s.model_dump(mode="json") for s in slots],
+                    "slots": slot_dicts,
                     "count": len(slots),
                     "summary": summary,
                     "message": f"Found {len(slots)} available slots: {summary}",

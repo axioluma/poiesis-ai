@@ -360,6 +360,9 @@ async def test_find_availability_string_coercion_and_time_window(tmp_path: Path)
             local_end = ts.from_utc(slot_end)
             assert local_start.hour >= 14
             assert local_end.hour <= 18
+            assert "start_time_local" in slot_data
+            assert "end_time_local" in slot_data
+            assert "date_local" in slot_data
 
         # 3. Test time window embedded in date string: 'tomorrow between 2 pm and 6 pm'
         res3 = await tool.execute(

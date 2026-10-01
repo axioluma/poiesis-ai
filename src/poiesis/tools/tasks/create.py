@@ -85,13 +85,13 @@ async def create_task(
 class CreateTaskTool(BaseTool):
     """Tier 2 tool for creating a task in SQLite."""
     name: str = "create_task"
-    description: str = "Create a new task with a title, optional description, priority, and due date."
+    description: str = "Create a new to-do task with a title, optional description, priority, and due date. Use this for to-do items on a task list, NOT for scheduling time on a calendar."
     agent_type: str = "organizer"
     permission_tier: PermissionTier = PermissionTier.MEDIUM
 
     schema: ToolSchema = ToolSchema(
         name="create_task",
-        description="Create a new task with a title, optional description, priority, and due date.",
+        description="Create a new to-do task with a title, optional description, priority, and due date. Use this for to-do items on a task list, NOT for scheduling time on a calendar.",
         parameters={
             "type": "object",
             "properties": {
