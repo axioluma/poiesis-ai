@@ -10,7 +10,12 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
-from poiesis.tools.tasks.common import TaskNotFoundError, get_db, resolve_task_by_id_or_title
+from poiesis.tools.tasks.common import (
+    TaskNotFoundError,
+    cancel_task_deadline_job,
+    get_db,
+    resolve_task_by_id_or_title,
+)
 
 logger = get_logger("tools.tasks.complete")
 
@@ -37,6 +42,7 @@ async def complete_task(
             WHERE id = ?;
         """
         await conn.execute(query, (TaskStatus.DONE.value, now, now, target_id))
+        await cancel_task_deadline_job(conn, task_id=target_id)
 
         cursor = await conn.execute("SELECT * FROM tasks WHERE id = ?;", (target_id,))
         row = await cursor.fetchone()

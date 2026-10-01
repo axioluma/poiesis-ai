@@ -17,6 +17,7 @@ from poiesis.tools.calendar.common import (
     check_event_conflicts,
     get_db,
     parse_datetime_or_relative,
+    sync_event_scheduler_job,
 )
 
 logger = get_logger("tools.calendar.create")
@@ -94,6 +95,7 @@ async def create_event(
 
     async with active_db.transaction() as conn:
         await conn.execute(query, params)
+        await sync_event_scheduler_job(conn, event_id=event.id, start_at=event.start_at)
 
     logger.info("Calendar event created", event_id=event.id, title=event.title, start=event.start_at)
     return event

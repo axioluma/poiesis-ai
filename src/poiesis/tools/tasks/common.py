@@ -257,3 +257,80 @@ async def resolve_task_by_id_or_title(
             return best_match
 
     return None
+
+
+async def sync_task_deadline_job(
+    conn: aiosqlite.Connection,
+    task_id: str,
+    due_at: Optional[datetime],
+    status: str = "active",
+) -> None:
+    """Sync or register a deadline warning job 24 hours prior to due date (TASK-038)."""
+    if not due_at:
+        return
+
+    norm_due = due_at if due_at.tzinfo else due_at.replace(tzinfo=timezone.utc)
+    trigger_dt = norm_due - timedelta(hours=24)
+    now_utc = datetime.now(timezone.utc)
+    if trigger_dt <= now_utc:
+        trigger_dt = now_utc + timedelta(seconds=2)
+
+    trigger_iso = trigger_dt.isoformat()
+
+    cursor = await conn.execute(
+        "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'deadline';",
+        (task_id,),
+    )
+    row = await cursor.fetchone()
+    if row:
+        job_id = row[0]
+        await conn.execute(
+            "UPDATE scheduler_jobs SET trigger_at = ?, status = ? WHERE id = ?;",
+            (trigger_iso, status, job_id),
+        )
+    else:
+        from uuid import uuid4
+        job_id = str(uuid4())
+        await conn.execute(
+            """
+            INSERT INTO scheduler_jobs (id, job_type, entity_id, trigger_at, is_recurring, status)
+            VALUES (?, 'deadline', ?, ?, 0, ?);
+            """,
+            (job_id, task_id, trigger_iso, status),
+        )
+
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and status == "active":
+            sched._register_apscheduler_job(job_id, "deadline", task_id, trigger_dt)
+    except Exception:
+        pass
+
+
+async def cancel_task_deadline_job(
+    conn: aiosqlite.Connection,
+    task_id: str,
+) -> None:
+    """Delete or cancel the deadline warning job associated with a task."""
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and sched.scheduler:
+            cursor = await conn.execute(
+                "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'deadline';",
+                (task_id,),
+            )
+            rows = await cursor.fetchall()
+            for r in rows:
+                try:
+                    sched.scheduler.remove_job(r[0])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    await conn.execute(
+        "DELETE FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'deadline';",
+        (task_id,),
+    )

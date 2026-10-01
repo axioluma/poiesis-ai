@@ -13,7 +13,13 @@ from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
 from poiesis.core.time_service import get_time_service
-from poiesis.tools.tasks.common import InvalidTaskError, format_task_due_local, get_db, parse_due_date
+from poiesis.tools.tasks.common import (
+    InvalidTaskError,
+    format_task_due_local,
+    get_db,
+    parse_due_date,
+    sync_task_deadline_job,
+)
 
 logger = get_logger("tools.tasks.create")
 
@@ -77,6 +83,8 @@ async def create_task(
 
     async with active_db.transaction() as conn:
         await conn.execute(query, params)
+        if task.due_at:
+            await sync_task_deadline_job(conn, task_id=task.id, due_at=task.due_at)
 
     logger.info("Task created successfully", task_id=task.id, title=task.title, priority=task.priority.value)
     return task

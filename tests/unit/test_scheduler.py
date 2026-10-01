@@ -507,3 +507,156 @@ def test_notification_speech_formatting():
     # 5. Meeting notification
     meeting_speech = format_meeting_notification(event_title="Sprint Planning", minutes_before=10)
     assert meeting_speech == "You have Sprint Planning in 10 minutes."
+
+
+@pytest.mark.asyncio
+async def test_task_deadline_warning_fires(tmp_path: Path):
+    """
+    Acceptance Criterion (TASK-038):
+    - Deadline warnings fire 24 hours before due date and speak: "Your [task name] is due tomorrow."
+    """
+    db = await setup_test_db(tmp_path)
+    event_bus = EventBus()
+    time_svc = TimeService(timezone_str="UTC", db=db)
+    received_events: List[SchedulerTriggered] = []
+    event_bus.subscribe(SchedulerTriggered, lambda ev: received_events.append(ev))
+
+    scheduler = PoiesisScheduler(db=db, event_bus=event_bus, time_service=time_svc)
+    await scheduler.start()
+
+    try:
+        task_id = "task-proj-1"
+        due_at = time_svc.now() + timedelta(hours=24, seconds=1)
+
+        async with db.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO tasks (id, title, status, priority, due_at, created_at, updated_at)
+                VALUES (?, 'Poiesis Launch Plan', 'todo', 'high', ?, datetime('now'), datetime('now'));
+                """,
+                (task_id, due_at.isoformat()),
+            )
+
+        job_id = await scheduler.schedule_deadline_check(task_id=task_id, due_at=due_at)
+        assert job_id is not None
+
+        # Wait for deadline check to trigger (fires immediately if within 24h)
+        await asyncio.sleep(1.5)
+
+        assert len(received_events) == 1
+        ev = received_events[0]
+        assert ev.job_type == "deadline"
+        assert ev.payload["entity_id"] == task_id
+        assert ev.payload["spoken_text"] == "Your Poiesis Launch Plan is due tomorrow."
+    finally:
+        await scheduler.stop()
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_meeting_notification_fires(tmp_path: Path):
+    """
+    Acceptance Criterion (TASK-038):
+    - Meeting notification fires 10 minutes before calendar event: "You have [event name] in 10 minutes."
+    """
+    db = await setup_test_db(tmp_path)
+    event_bus = EventBus()
+    time_svc = TimeService(timezone_str="UTC", db=db)
+    received_events: List[SchedulerTriggered] = []
+    event_bus.subscribe(SchedulerTriggered, lambda ev: received_events.append(ev))
+
+    scheduler = PoiesisScheduler(db=db, event_bus=event_bus, time_service=time_svc)
+    await scheduler.start()
+
+    try:
+        event_id = "ev-standup-1"
+        start_at = time_svc.now() + timedelta(minutes=10, seconds=1)
+
+        async with db.transaction() as conn:
+            await conn.execute(
+                """
+                INSERT INTO calendar_events (id, title, start_at, end_at, created_at, updated_at)
+                VALUES (?, 'Quarterly Roadmap', ?, datetime('now'), datetime('now'), datetime('now'));
+                """,
+                (event_id, start_at.isoformat()),
+            )
+
+        job_id = await scheduler.schedule_meeting_notification(
+            event_id=event_id,
+            start_at=start_at,
+            minutes_before=10,
+        )
+        assert job_id is not None
+
+        await asyncio.sleep(1.5)
+
+        assert len(received_events) == 1
+        ev = received_events[0]
+        assert ev.job_type == "meeting_notification"
+        assert ev.payload["entity_id"] == event_id
+        assert ev.payload["spoken_text"] == "You have Quarterly Roadmap in 10 minutes."
+    finally:
+        await scheduler.stop()
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_voice_pipeline_queues_notification_while_user_speaking():
+    """
+    Acceptance Criterion (TASK-038):
+    - If the user is currently speaking, the notification is queued until they finish.
+    """
+    from poiesis.voice.pipeline import VoicePipeline
+    from poiesis.voice.tts.base import BaseTTSProvider
+    from unittest.mock import AsyncMock, MagicMock
+
+    mock_capture = MagicMock()
+    mock_vad = MagicMock()
+    # Initially user is speaking
+    mock_vad.is_speaking = True
+
+    mock_stt = MagicMock()
+    mock_playback = MagicMock()
+    mock_playback.is_playing_audio = False
+
+    class MockTTS(BaseTTSProvider):
+        def __init__(self):
+            self.spoken_texts = []
+
+        async def synthesize(self, text, context=None):
+            return b"mock_audio"
+
+        async def stream_synthesize(self, text, context=None):
+            self.spoken_texts.append(text)
+            yield b"mock_chunk"
+
+    mock_tts = MockTTS()
+    event_bus = EventBus()
+
+    pipeline = VoicePipeline(
+        capture=mock_capture,
+        vad=mock_vad,
+        stt=mock_stt,
+        playback=mock_playback,
+        tts=mock_tts,
+        event_bus=event_bus,
+    )
+    pipeline._is_running = True
+
+    # Background task to clear is_speaking after 200ms
+    async def stop_speaking_after_delay():
+        await asyncio.sleep(0.3)
+        mock_vad.is_speaking = False
+
+    asyncio.create_task(stop_speaking_after_delay())
+
+    # speak_notification should pause while is_speaking=True, then speak once is_speaking=False
+    t0 = asyncio.get_event_loop().time()
+    await pipeline.speak_notification("Your exercise routine is starting.")
+    t1 = asyncio.get_event_loop().time()
+
+    # Verified it waited for user speech to end (at least 0.25s)
+    assert (t1 - t0) >= 0.25
+    assert len(mock_tts.spoken_texts) == 1
+    assert mock_tts.spoken_texts[0] == "Your exercise routine is starting."
+

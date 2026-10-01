@@ -180,3 +180,74 @@ async def check_event_conflicts(
     cursor = await conn.execute(sql, params)
     rows = await cursor.fetchall()
     return [dict(r) for r in rows]
+
+
+async def sync_event_scheduler_job(
+    conn: aiosqlite.Connection,
+    event_id: str,
+    start_at: datetime,
+    status: str = "active",
+    minutes_before: int = 10,
+) -> None:
+    """Sync or register a meeting notification job 10 minutes prior to event start (TASK-038)."""
+    norm_start = start_at if start_at.tzinfo else start_at.replace(tzinfo=timezone.utc)
+    trigger_dt = norm_start - timedelta(minutes=minutes_before)
+    trigger_iso = trigger_dt.isoformat()
+
+    cursor = await conn.execute(
+        "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'meeting_notification';",
+        (event_id,),
+    )
+    row = await cursor.fetchone()
+    if row:
+        job_id = row[0]
+        await conn.execute(
+            "UPDATE scheduler_jobs SET trigger_at = ?, status = ? WHERE id = ?;",
+            (trigger_iso, status, job_id),
+        )
+    else:
+        from uuid import uuid4
+        job_id = str(uuid4())
+        await conn.execute(
+            """
+            INSERT INTO scheduler_jobs (id, job_type, entity_id, trigger_at, is_recurring, status)
+            VALUES (?, 'meeting_notification', ?, ?, 0, ?);
+            """,
+            (job_id, event_id, trigger_iso, status),
+        )
+
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and status == "active":
+            sched._register_apscheduler_job(job_id, "meeting_notification", event_id, trigger_dt)
+    except Exception:
+        pass
+
+
+async def cancel_event_scheduler_job(
+    conn: aiosqlite.Connection,
+    event_id: str,
+) -> None:
+    """Delete or cancel the scheduler job associated with a calendar event."""
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and sched.scheduler:
+            cursor = await conn.execute(
+                "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'meeting_notification';",
+                (event_id,),
+            )
+            rows = await cursor.fetchall()
+            for r in rows:
+                try:
+                    sched.scheduler.remove_job(r[0])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    await conn.execute(
+        "DELETE FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'meeting_notification';",
+        (event_id,),
+    )

@@ -10,7 +10,12 @@ from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.observability.logging import get_logger
-from poiesis.tools.tasks.common import TaskNotFoundError, get_db, resolve_task_by_id_or_title
+from poiesis.tools.tasks.common import (
+    TaskNotFoundError,
+    cancel_task_deadline_job,
+    get_db,
+    resolve_task_by_id_or_title,
+)
 
 logger = get_logger("tools.tasks.delete")
 
@@ -38,6 +43,8 @@ async def delete_task(
         else:
             cursor = await conn.execute("DELETE FROM tasks WHERE LOWER(title) = LOWER(?);", (deleted_title,))
             count = cursor.rowcount
+
+        await cancel_task_deadline_job(conn, task_id=target_id)
 
     logger.info("Task deleted successfully", task_id=target_id, title=deleted_title, count=count)
 

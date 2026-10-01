@@ -1829,27 +1829,27 @@ Target: 95%+ pass rate on these commands.
 Use this alongside the PRD's Definition of Done (section 76):
 
 ### Voice
-- [ ] TASK-012 — Audio capture and playback
-- [ ] TASK-013 — Silero VAD
-- [ ] TASK-014 — Deepgram streaming STT
-- [ ] TASK-015 — TTS with provider abstraction
-- [ ] TASK-016 — Voice pipeline (barge-in, streaming, TTFA < 800 ms)
-- [ ] TASK-017 — Text/REPL interface
+- [x] TASK-012 — Audio capture and playback
+- [x] TASK-013 — Silero VAD
+- [x] TASK-014 — Deepgram streaming STT
+- [x] TASK-015 — TTS with provider abstraction
+- [x] TASK-016 — Voice pipeline (barge-in, streaming, TTFA < 800 ms)
+- [x] TASK-017 — Text/REPL interface
 
 ### Manager
-- [ ] TASK-026 — Manager agent core (Kairo)
-- [ ] TASK-027 — Explicit specialist mode
-- [ ] TASK-028 — Manager routing logic
+- [x] TASK-026 — Manager agent core (Kairo)
+- [x] TASK-027 — Explicit specialist mode
+- [x] TASK-028 — Manager routing logic
 
 ### Organizer
-- [ ] TASK-030 — Organizer agent core (Kooki)
-- [ ] TASK-031 — Task tools (CRUD + single/bulk delete distinction)
-- [ ] TASK-032 — Routine tools
-- [ ] TASK-033 — Calendar tools
-- [ ] TASK-033A — Time Service + timezone handling
-- [ ] TASK-034 — Reminder tools
-- [ ] TASK-035 — Email tools
-- [ ] TASK-036 — Planning and scheduling logic
+- [x] TASK-030 — Organizer agent core (Kooki)
+- [x] TASK-031 — Task tools (CRUD + single/bulk delete distinction)
+- [x] TASK-032 — Routine tools
+- [x] TASK-033 — Calendar tools
+- [x] TASK-033A — Time Service + timezone handling
+- [x] TASK-034 — Reminder tools
+- [x] TASK-035 — Email tools
+- [x] TASK-036 — Planning and scheduling logic
 
 ### Policy
 - [x] TASK-018 — Policy engine
@@ -1866,15 +1866,15 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-025 — Memory editing (voice)
 
 ### Privacy/LLM
-- [ ] TASK-008 — LLM interface
-- [ ] TASK-009 — Cloudflare LLM provider
-- [ ] TASK-010 — Local LLM provider
-- [ ] TASK-011 — LLM factory + provider selection
+- [x] TASK-008 — LLM interface
+- [x] TASK-009 — Cloudflare LLM provider
+- [x] TASK-010 — Local LLM provider
+- [x] TASK-011 — LLM factory + provider selection
 
 ### Scheduler
-- [ ] TASK-037 — Scheduler setup
-- [ ] TASK-037A — Scheduler recovery + missed job handling
-- [ ] TASK-038 — Proactive notifications
+- [x] TASK-037 — Scheduler setup
+- [x] TASK-037A — Scheduler recovery + missed job handling
+- [x] TASK-038 — Proactive notifications
 
 ### GUI
 - [ ] TASK-039 — Skin system
