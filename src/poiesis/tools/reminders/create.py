@@ -151,10 +151,7 @@ class CreateReminderTool(BaseTool):
                 db=self.db,
             )
             time_svc = get_time_service()
-            if time_svc.parse_relative_duration(validated.remind_at) is not None:
-                local_dt = time_svc.from_utc(reminder.remind_at)
-            else:
-                local_dt = reminder.remind_at
+            local_dt = time_svc.from_utc(reminder.remind_at)
             time_str = local_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
             rec_str = " (repeating)" if reminder.is_recurring else ""
             return ToolResult(

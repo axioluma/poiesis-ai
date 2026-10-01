@@ -105,11 +105,16 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
         target_hour = h
         target_minute = m
 
+    local_now = time_svc.local_now()
+    user_tz = time_svc.user_timezone
+
     # Relative day keywords
     if "today" in lower:
-        return datetime.combine(now.date(), time(target_hour, target_minute), tzinfo=timezone.utc)
+        cand = datetime.combine(local_now.date(), time(target_hour, target_minute), tzinfo=user_tz)
+        return time_svc.to_utc(cand)
     elif "tomorrow" in lower:
-        return datetime.combine((now + timedelta(days=1)).date(), time(target_hour, target_minute), tzinfo=timezone.utc)
+        cand = datetime.combine((local_now + timedelta(days=1)).date(), time(target_hour, target_minute), tzinfo=user_tz)
+        return time_svc.to_utc(cand)
 
     # Weekdays
     weekdays = {
@@ -123,11 +128,21 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
     }
     for day_name, day_idx in weekdays.items():
         if day_name in lower:
-            days_ahead = (day_idx - now.weekday()) % 7
+            days_ahead = (day_idx - local_now.weekday()) % 7
             if days_ahead == 0:
-                days_ahead = 7  # Next week's occurrence
-            target_date = now.date() + timedelta(days=days_ahead)
-            return datetime.combine(target_date, time(target_hour, target_minute), tzinfo=timezone.utc)
+                cand = datetime.combine(local_now.date(), time(target_hour, target_minute), tzinfo=user_tz)
+                if cand <= local_now:
+                    days_ahead = 7  # Next week's occurrence
+            target_date = local_now.date() + timedelta(days=days_ahead)
+            cand = datetime.combine(target_date, time(target_hour, target_minute), tzinfo=user_tz)
+            return time_svc.to_utc(cand)
+
+    # Default to today if time given
+    if time_match:
+        cand = datetime.combine(local_now.date(), time(target_hour, target_minute), tzinfo=user_tz)
+        if cand <= local_now:
+            cand = cand + timedelta(days=1)
+        return time_svc.to_utc(cand)
 
     return None
 

@@ -92,6 +92,9 @@ def parse_remind_time(val: Optional[Union[str, datetime]]) -> Optional[datetime]
         hour = h
         minute = m
 
+    local_now = time_svc.local_now()
+    user_tz = time_svc.user_timezone
+
     # Check for relative weekday (e.g. "every Monday", "on Friday")
     weekdays = {
         "monday": 0,
@@ -104,22 +107,25 @@ def parse_remind_time(val: Optional[Union[str, datetime]]) -> Optional[datetime]
     }
     for day_name, day_idx in weekdays.items():
         if day_name in lower:
-            days_ahead = (day_idx - now.weekday()) % 7
+            days_ahead = (day_idx - local_now.weekday()) % 7
             if days_ahead == 0:
-                candidate = datetime.combine(now.date(), time(hour, minute), tzinfo=timezone.utc)
-                if candidate <= now:
+                candidate = datetime.combine(local_now.date(), time(hour, minute), tzinfo=user_tz)
+                if candidate <= local_now:
                     days_ahead = 7
-            target_date = now.date() + timedelta(days=days_ahead)
-            return datetime.combine(target_date, time(hour, minute), tzinfo=timezone.utc)
+            target_date = local_now.date() + timedelta(days=days_ahead)
+            cand_local = datetime.combine(target_date, time(hour, minute), tzinfo=user_tz)
+            return time_svc.to_utc(cand_local)
 
     if "tomorrow" in lower:
-        return datetime.combine((now + timedelta(days=1)).date(), time(hour, minute), tzinfo=timezone.utc)
+        target_date = local_now.date() + timedelta(days=1)
+        cand_local = datetime.combine(target_date, time(hour, minute), tzinfo=user_tz)
+        return time_svc.to_utc(cand_local)
 
     # Default to today, or tomorrow if time already passed today
-    candidate = datetime.combine(now.date(), time(hour, minute), tzinfo=timezone.utc)
-    if candidate <= now:
+    candidate = datetime.combine(local_now.date(), time(hour, minute), tzinfo=user_tz)
+    if candidate <= local_now:
         candidate = candidate + timedelta(days=1)
-    return candidate
+    return time_svc.to_utc(candidate)
 
 
 async def resolve_reminder_by_id_or_title(

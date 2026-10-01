@@ -15,6 +15,7 @@ import pytest
 
 from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.core.message import Message, Role, ToolCall
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import PermissionTier
 from poiesis.core.tool_registry import ToolRegistry
 from poiesis.database.connection import Database
@@ -66,9 +67,12 @@ async def test_acceptance_criteria_team_meeting_creation(tmp_path: Path):
         )
         assert event.id is not None
         assert event.title == "Team meeting"
-        assert event.start_at.hour == 15
-        assert event.start_at.minute == 0
-        assert event.end_at.hour == 16  # default 1 hour duration
+        time_svc = get_time_service()
+        local_start = time_svc.from_utc(event.start_at)
+        local_end = time_svc.from_utc(event.end_at)
+        assert local_start.hour == 15
+        assert local_start.minute == 0
+        assert local_end.hour == 16  # default 1 hour duration
         assert event.end_at > event.start_at
     finally:
         await db.disconnect()

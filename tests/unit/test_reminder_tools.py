@@ -16,6 +16,7 @@ import pytest
 
 from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.core.message import Message, Role, ToolCall
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import PermissionTier
 from poiesis.core.tool_registry import ToolRegistry
 from poiesis.database.connection import Database
@@ -63,8 +64,10 @@ async def test_criterion_34a_create_reminder_at_8_pm(tmp_path: Path):
             db=db,
         )
         assert reminder.title == "Take my medicine"
-        assert reminder.remind_at.hour == 20
-        assert reminder.remind_at.minute == 0
+        time_svc = get_time_service()
+        local_remind_at = time_svc.from_utc(reminder.remind_at)
+        assert local_remind_at.hour == 20
+        assert local_remind_at.minute == 0
         assert reminder.is_done is False
         assert reminder.is_recurring is False
 
@@ -72,7 +75,7 @@ async def test_criterion_34a_create_reminder_at_8_pm(tmp_path: Path):
         fetched = await get_reminder(reminder_id=reminder.id, db=db)
         assert fetched is not None
         assert fetched.title == "Take my medicine"
-        assert fetched.remind_at.hour == 20
+        assert time_svc.from_utc(fetched.remind_at).hour == 20
 
         # Verify scheduler_jobs sync
         async with db.transaction() as conn:
@@ -86,7 +89,7 @@ async def test_criterion_34a_create_reminder_at_8_pm(tmp_path: Path):
             assert job["status"] == "active"
             assert job["is_recurring"] == 0
             job_trigger = datetime.fromisoformat(job["trigger_at"])
-            assert job_trigger.hour == 20
+            assert time_svc.from_utc(job_trigger).hour == 20
     finally:
         await db.disconnect()
 
@@ -150,9 +153,10 @@ async def test_criterion_34c_recurring_weekly_report_reminder(tmp_path: Path):
 
         # Verify weekday is Monday (0)
         dt = datetime.fromisoformat(reminder_data["remind_at"])
-        assert dt.weekday() == 0  # Monday
-        assert dt.hour == 9
-        assert dt.minute == 0
+        local_dt = get_time_service().from_utc(dt)
+        assert local_dt.weekday() == 0  # Monday
+        assert local_dt.hour == 9
+        assert local_dt.minute == 0
 
         # Verify scheduler_jobs recorded is_recurring = 1
         async with db.transaction() as conn:
@@ -297,7 +301,7 @@ async def test_organizer_agent_reminder_execution(tmp_path: Path):
         reminders = await list_reminders(db=db)
         assert len(reminders) == 1
         assert reminders[0].title == "Take my medicine"
-        assert reminders[0].remind_at.hour == 20
+        assert get_time_service().from_utc(reminders[0].remind_at).hour == 20
     finally:
         await db.disconnect()
 

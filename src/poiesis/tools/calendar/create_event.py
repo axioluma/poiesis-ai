@@ -221,10 +221,7 @@ class CreateEventTool(BaseTool):
                 db=self.db,
             )
             time_svc = get_time_service()
-            if time_svc.parse_relative_duration(str(validated.start_at)) is not None:
-                local_start_dt = time_svc.from_utc(event.start_at)
-            else:
-                local_start_dt = event.start_at
+            local_start_dt = time_svc.from_utc(event.start_at)
             time_str = local_start_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
 
             conflict_warning = None
