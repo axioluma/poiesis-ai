@@ -152,7 +152,7 @@ async def sync_reminder_scheduler_job(
     is_recurring: bool = False,
     status: str = "active",
 ) -> None:
-    """Sync or register a reminder entry in the scheduler_jobs table."""
+    """Sync or register a reminder entry in the scheduler_jobs table and active scheduler."""
     cursor = await conn.execute(
         "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'reminder';",
         (reminder_id,),
@@ -167,14 +167,24 @@ async def sync_reminder_scheduler_job(
             (trigger_iso, 1 if is_recurring else 0, status, job_id),
         )
     else:
-        new_job_id = str(uuid4())
+        job_id = str(uuid4())
         await conn.execute(
             """
             INSERT INTO scheduler_jobs (id, job_type, entity_id, trigger_at, is_recurring, status)
             VALUES (?, 'reminder', ?, ?, ?, ?);
             """,
-            (new_job_id, reminder_id, trigger_iso, 1 if is_recurring else 0, status),
+            (job_id, reminder_id, trigger_iso, 1 if is_recurring else 0, status),
         )
+
+    # Register in active running scheduler if present
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and status == "active":
+            norm_trigger = trigger_at if trigger_at.tzinfo else trigger_at.replace(tzinfo=timezone.utc)
+            sched._register_apscheduler_job(job_id, "reminder", reminder_id, norm_trigger)
+    except Exception:
+        pass
 
 
 async def cancel_reminder_scheduler_job(
@@ -182,6 +192,23 @@ async def cancel_reminder_scheduler_job(
     reminder_id: str,
 ) -> None:
     """Delete or cancel the scheduler job associated with a reminder."""
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and sched.scheduler:
+            cursor = await conn.execute(
+                "SELECT id FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'reminder';",
+                (reminder_id,),
+            )
+            rows = await cursor.fetchall()
+            for r in rows:
+                try:
+                    sched.scheduler.remove_job(r[0])
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
     await conn.execute(
         "DELETE FROM scheduler_jobs WHERE entity_id = ? AND job_type = 'reminder';",
         (reminder_id,),

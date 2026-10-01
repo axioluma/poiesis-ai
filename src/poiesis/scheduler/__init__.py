@@ -8,10 +8,12 @@ from poiesis.scheduler.jobs import (
     format_reminder_notification,
     format_routine_notification,
 )
-from poiesis.scheduler.scheduler import PoiesisScheduler
+from poiesis.scheduler.scheduler import PoiesisScheduler, get_scheduler, set_scheduler
 
 __all__ = [
     "PoiesisScheduler",
+    "get_scheduler",
+    "set_scheduler",
     "JobExecutionResult",
     "format_reminder_notification",
     "format_routine_notification",

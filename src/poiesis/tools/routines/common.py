@@ -248,11 +248,21 @@ async def sync_routine_scheduler_job(
             (trigger_iso, status, job_id),
         )
     else:
-        new_job_id = str(uuid4())
+        job_id = str(uuid4())
         await conn.execute(
             """
             INSERT INTO scheduler_jobs (id, job_type, entity_id, trigger_at, is_recurring, status)
             VALUES (?, 'routine', ?, ?, 1, ?);
             """,
-            (new_job_id, routine_id, trigger_iso, status),
+            (job_id, routine_id, trigger_iso, status),
         )
+
+    # Register in active running scheduler if present
+    try:
+        from poiesis.scheduler.scheduler import get_scheduler
+        sched = get_scheduler()
+        if sched and sched.is_running and status == "active" and next_run_at:
+            norm_trigger = next_run_at if next_run_at.tzinfo else next_run_at.replace(tzinfo=timezone.utc)
+            sched._register_apscheduler_job(job_id, "routine", routine_id, norm_trigger)
+    except Exception:
+        pass

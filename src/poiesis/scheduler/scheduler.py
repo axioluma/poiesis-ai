@@ -36,6 +36,19 @@ from poiesis.tools.routines.common import compute_next_run
 
 logger = get_logger("scheduler")
 
+_SCHEDULER_INSTANCE: Optional["PoiesisScheduler"] = None
+
+
+def get_scheduler() -> Optional["PoiesisScheduler"]:
+    """Retrieve the active global PoiesisScheduler singleton if initialized."""
+    return _SCHEDULER_INSTANCE
+
+
+def set_scheduler(scheduler: Optional["PoiesisScheduler"]) -> None:
+    """Set the active global PoiesisScheduler singleton."""
+    global _SCHEDULER_INSTANCE
+    _SCHEDULER_INSTANCE = scheduler
+
 
 class PoiesisScheduler:
     """
@@ -60,6 +73,7 @@ class PoiesisScheduler:
         self.scheduler: Optional[AsyncIOScheduler] = None
         self._is_running: bool = False
         self._lock = asyncio.Lock()
+        set_scheduler(self)
 
     @property
     def is_running(self) -> bool:
