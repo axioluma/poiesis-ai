@@ -7,6 +7,7 @@ from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.observability.logging import get_logger
+from poiesis.core.time_service import get_time_service
 from poiesis.tools.calendar.common import (
     TimeSlot,
     get_db,
@@ -158,10 +159,18 @@ async def find_free_slots(
     if start_h >= end_h:
         start_h, end_h = 9, 18
 
-    now = datetime.now(timezone.utc)
-    base_dt: datetime = parse_datetime_or_relative(target_date_str) if target_date_str else now
-    if base_dt is None:
-        base_dt = now
+    time_svc = get_time_service()
+    user_tz = time_svc.user_timezone
+    local_now = time_svc.local_now()
+
+    if target_date_str:
+        parsed_utc = parse_datetime_or_relative(target_date_str)
+        if parsed_utc:
+            base_local_dt = time_svc.from_utc(parsed_utc)
+        else:
+            base_local_dt = local_now
+    else:
+        base_local_dt = local_now
 
     free_slots: List[TimeSlot] = []
 
@@ -169,37 +178,41 @@ async def find_free_slots(
     num_days = 1 if (target_date_str and "week" not in str(target_date_str).lower()) else days_ahead
 
     for d_offset in range(num_days):
-        current_date = (base_dt + timedelta(days=d_offset)).date()
+        current_local_date = (base_local_dt + timedelta(days=d_offset)).date()
 
-        day_start = datetime.combine(current_date, time(start_h, 0), tzinfo=timezone.utc)
-        day_end = datetime.combine(current_date, time(end_h, 0), tzinfo=timezone.utc)
+        local_day_start = datetime.combine(current_local_date, time(start_h, 0), tzinfo=user_tz)
+        local_day_end = datetime.combine(current_local_date, time(end_h, 0), tzinfo=user_tz)
 
-        # Skip if day_end is already in the past
-        if day_end <= now:
+        # Skip if day_end is already in the past in local time
+        if local_day_end <= local_now:
             continue
 
-        # Adjust start time if today and already past start_h
-        actual_start = max(day_start, now)
-        # Round up actual_start to next 30-min boundary
-        if actual_start.minute > 0:
-            actual_start = actual_start + timedelta(minutes=(30 - (actual_start.minute % 30)))
-            actual_start = actual_start.replace(second=0, microsecond=0)
+        # Adjust start time if today and already past start_h in local time
+        actual_local_start = max(local_day_start, local_now)
+        # Round up actual_local_start to next 15-min boundary if minute > 0
+        if actual_local_start.minute % 15 != 0:
+            actual_local_start = actual_local_start + timedelta(minutes=(15 - (actual_local_start.minute % 15)))
+        actual_local_start = actual_local_start.replace(second=0, microsecond=0)
 
-        if actual_start >= day_end:
+        if actual_local_start >= local_day_end:
             continue
 
-        # Fetch all events on this day
+        # Convert boundaries to UTC for database querying
+        day_start_utc = actual_local_start.astimezone(timezone.utc)
+        day_end_utc = local_day_end.astimezone(timezone.utc)
+
+        # Fetch all events on this day in UTC
         events = await list_events(
-            start=day_start.isoformat(),
-            end=day_end.isoformat(),
+            start=day_start_utc.isoformat(),
+            end=day_end_utc.isoformat(),
             db=db,
         )
 
-        # Build busy intervals
+        # Build busy intervals in UTC
         busy_intervals = []
         for ev in events:
-            b_start = max(ev.start_at, day_start)
-            b_end = min(ev.end_at, day_end)
+            b_start = max(ev.start_at, day_start_utc)
+            b_end = min(ev.end_at, day_end_utc)
             if b_start < b_end:
                 busy_intervals.append((b_start, b_end))
 
@@ -218,8 +231,8 @@ async def find_free_slots(
                 else:
                     merged_busy.append([b_start, b_end])
 
-        # Find free gaps
-        curr_time = actual_start
+        # Find free gaps in UTC
+        curr_time = day_start_utc
         for b_start, b_end in merged_busy:
             if b_start > curr_time:
                 gap_mins = int((b_start - curr_time).total_seconds() / 60)
@@ -236,9 +249,9 @@ async def find_free_slots(
                         return free_slots
             curr_time = max(curr_time, b_end)
 
-        # Check gap between last busy interval and day_end
-        if curr_time < day_end:
-            gap_mins = int((day_end - curr_time).total_seconds() / 60)
+        # Check gap between last busy interval and day_end_utc
+        if curr_time < day_end_utc:
+            gap_mins = int((day_end_utc - curr_time).total_seconds() / 60)
             if gap_mins >= dur_mins:
                 slot_end = curr_time + timedelta(minutes=dur_mins)
                 free_slots.append(

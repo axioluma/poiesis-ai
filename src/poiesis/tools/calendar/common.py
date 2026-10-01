@@ -35,10 +35,15 @@ class TimeSlot(BaseModel):
     duration_minutes: int
 
     def format_slot(self) -> str:
-        """Formatted human-readable time slot representation."""
-        date_str = self.start_at.strftime("%A, %b %d")
-        start_str = self.start_at.strftime("%I:%M %p").lstrip("0")
-        end_str = self.end_at.strftime("%I:%M %p").lstrip("0")
+        """Formatted human-readable time slot representation in user's local timezone."""
+        from poiesis.core.time_service import get_time_service
+        ts = get_time_service()
+        local_start = ts.from_utc(self.start_at) if self.start_at.tzinfo else self.start_at
+        local_end = ts.from_utc(self.end_at) if self.end_at.tzinfo else self.end_at
+
+        date_str = local_start.strftime("%A, %b %d")
+        start_str = local_start.strftime("%I:%M %p").lstrip("0")
+        end_str = local_end.strftime("%I:%M %p").lstrip("0")
         return f"{date_str} from {start_str} to {end_str} ({self.duration_minutes} min)"
 
 

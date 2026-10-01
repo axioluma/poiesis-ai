@@ -351,11 +351,15 @@ async def test_find_availability_string_coercion_and_time_window(tmp_path: Path)
             time_range="between 2 pm and 6 pm",
         )
         assert res2.status == "success"
+        from poiesis.core.time_service import get_time_service
+        ts = get_time_service()
         for slot_data in res2.data["slots"]:
             slot_start = datetime.fromisoformat(slot_data["start_at"])
             slot_end = datetime.fromisoformat(slot_data["end_at"])
-            assert slot_start.hour >= 14
-            assert slot_end.hour <= 18
+            local_start = ts.from_utc(slot_start)
+            local_end = ts.from_utc(slot_end)
+            assert local_start.hour >= 14
+            assert local_end.hour <= 18
 
         # 3. Test time window embedded in date string: 'tomorrow between 2 pm and 6 pm'
         res3 = await tool.execute(
@@ -366,7 +370,7 @@ async def test_find_availability_string_coercion_and_time_window(tmp_path: Path)
         assert res3.status == "success"
         assert len(res3.data["slots"]) >= 1
         start_dt = datetime.fromisoformat(res3.data["slots"][0]["start_at"])
-        assert start_dt.hour >= 14
+        assert ts.from_utc(start_dt).hour >= 14
     finally:
         await db.disconnect()
 
@@ -430,6 +434,41 @@ async def test_create_event_conflict_prevention(tmp_path: Path):
         titles_after = [e.title for e in all_events_after]
         assert "Design Review" in titles_after
         assert len(all_events_after) == 2
+    finally:
+        await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_find_availability_never_returns_past_slots_today(tmp_path: Path):
+    """
+    Verify find_availability never proposes slots that have already passed in the user's local time today.
+    """
+    db = await setup_calendar_db(tmp_path)
+    try:
+        from unittest.mock import patch
+        from poiesis.core.time_service import get_time_service
+
+        ts = get_time_service()
+        # Mock local_now to 09:10 AM local time today
+        mock_now = datetime.combine(ts.today(), time(9, 10), tzinfo=ts.user_timezone)
+
+        with patch.object(ts, "local_now", return_value=mock_now):
+            slots = await find_free_slots(
+                date="today",
+                duration_minutes=60,
+                count=1,
+                work_start_hour=9,
+                work_end_hour=18,
+                db=db,
+            )
+            assert len(slots) >= 1
+            first_slot = slots[0]
+            first_slot_local = ts.from_utc(first_slot.start_at)
+            # Slot must NOT start at 9:00 AM because 9:10 has already passed
+            assert first_slot_local >= mock_now
+            # It should round up to 9:15 AM
+            assert first_slot_local.hour == 9
+            assert first_slot_local.minute == 15
     finally:
         await db.disconnect()
 
