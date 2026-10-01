@@ -9,6 +9,7 @@ from uuid import uuid4
 import aiosqlite
 
 from poiesis.config import settings
+from poiesis.core.time_service import get_time_service
 from poiesis.database.connection import Database
 from poiesis.database.models import RoutineModel
 
@@ -83,8 +84,24 @@ def parse_recurrence_rule(rule_or_text: str) -> str:
 
 
 def compute_next_run(rrule_str: str, from_dt: Optional[datetime] = None) -> datetime:
-    """Compute the next occurrence timestamp in UTC based on recurrence rule."""
-    base = from_dt or datetime.now(timezone.utc)
+    """Compute the next occurrence timestamp in UTC based on recurrence rule and user timezone."""
+    ts = get_time_service()
+    if from_dt is not None:
+        base = from_dt
+        hour = 7
+        minute = 0
+        h_match = re.search(r"BYHOUR=(\d+)", rrule_str, re.IGNORECASE)
+        if h_match:
+            hour = int(h_match.group(1))
+        m_match = re.search(r"BYMINUTE=(\d+)", rrule_str, re.IGNORECASE)
+        if m_match:
+            minute = int(m_match.group(1))
+        candidate = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= base:
+            candidate += timedelta(days=1)
+        return candidate
+
+    local_now = ts.local_now()
     hour = 7
     minute = 0
 
@@ -96,10 +113,10 @@ def compute_next_run(rrule_str: str, from_dt: Optional[datetime] = None) -> date
     if m_match:
         minute = int(m_match.group(1))
 
-    candidate = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= base:
-        candidate += timedelta(days=1)
-    return candidate
+    cand_local = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if cand_local <= local_now:
+        cand_local += timedelta(days=1)
+    return ts.to_utc(cand_local)
 
 
 ROUTINE_STOPWORDS = {

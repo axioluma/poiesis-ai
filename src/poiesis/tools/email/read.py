@@ -6,6 +6,7 @@ from datetime import datetime, time, timezone
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.observability.logging import get_logger
@@ -24,20 +25,20 @@ def _parse_since_filter(since_val: Optional[Union[str, datetime]]) -> Optional[d
     """Parse 'today', date string, or datetime into timezone-aware start boundary."""
     if not since_val:
         return None
+    ts = get_time_service()
     if isinstance(since_val, datetime):
-        return since_val if since_val.tzinfo else since_val.replace(tzinfo=timezone.utc)
+        return since_val if since_val.tzinfo else since_val.replace(tzinfo=ts.user_timezone).astimezone(timezone.utc)
 
     val_str = str(since_val).strip().lower()
-    now = datetime.now(timezone.utc)
     if val_str == "today":
-        return datetime.combine(now.date(), time.min, tzinfo=timezone.utc)
+        return ts.start_of_day_utc(ts.today())
     if val_str == "yesterday":
         from datetime import timedelta
-        return datetime.combine((now - timedelta(days=1)).date(), time.min, tzinfo=timezone.utc)
+        return ts.start_of_day_utc(ts.today() - timedelta(days=1))
 
     try:
         dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
-        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        return dt if dt.tzinfo else dt.replace(tzinfo=ts.user_timezone).astimezone(timezone.utc)
     except Exception:
         return None
 
@@ -232,9 +233,11 @@ class ListEmailsTool(BaseTool):
                     },
                 )
 
+            ts = get_time_service()
             formatted = []
             for s in summaries:
-                time_str = s.date.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+                local_dt = ts.from_utc(s.date) if s.date else s.date
+                time_str = local_dt.strftime("%b %d, %I:%M %p").replace(" 0", " ") if local_dt else ""
                 formatted.append(f"• From: {s.sender} | Subject: '{s.subject}' ({time_str}) [ID: {s.id}]")
 
             summary_text = "\n".join(formatted)

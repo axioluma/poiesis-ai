@@ -5,6 +5,7 @@ Queries mailbox across sender, subject, and message content.
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.observability.logging import get_logger
@@ -67,9 +68,11 @@ class SearchEmailTool(BaseTool):
                     },
                 )
 
+            ts = get_time_service()
             formatted = []
             for s in summaries:
-                time_str = s.date.strftime("%b %d, %I:%M %p").replace(" 0", " ")
+                local_dt = ts.from_utc(s.date) if s.date else s.date
+                time_str = local_dt.strftime("%b %d, %I:%M %p").replace(" 0", " ") if local_dt else ""
                 formatted.append(f"• From: {s.sender} | Subject: '{s.subject}' ({time_str}) [ID: {s.id}]")
 
             summary_text = "\n".join(formatted)

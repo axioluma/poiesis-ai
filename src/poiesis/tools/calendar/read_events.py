@@ -116,9 +116,24 @@ class GetEventTool(BaseTool):
             event = await get_event(event_id=event_id, title=title, db=self.db)
             if not event:
                 return ToolResult(status="error", error_message=f"Event not found (id='{event_id}', title='{title}').")
+            ts = get_time_service()
+            ev_dict = event.model_dump(mode="json")
+            local_start = ts.from_utc(event.start_at)
+            local_end = ts.from_utc(event.end_at)
+            ev_dict["start_at_local"] = local_start.strftime("%Y-%m-%d %I:%M %p").replace(" 0", " ")
+            ev_dict["end_at_local"] = local_end.strftime("%Y-%m-%d %I:%M %p").replace(" 0", " ")
+            ev_dict["timezone"] = str(ts.user_timezone)
+            time_str = local_start.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
             return ToolResult(
                 status="success",
-                data={"event": event.model_dump(mode="json"), "id": event.id, "title": event.title},
+                data={
+                    "event": ev_dict,
+                    "id": event.id,
+                    "title": event.title,
+                    "start_at_local": ev_dict["start_at_local"],
+                    "end_at_local": ev_dict["end_at_local"],
+                    "message": f"Event '{event.title}' is scheduled for {time_str}.",
+                },
             )
         except Exception as exc:
             logger.error("Error retrieving event", error=str(exc))
@@ -164,12 +179,19 @@ class ListEventsTool(BaseTool):
         try:
             ts = get_time_service()
             events = await list_events(start=start, end=end, query=query, db=self.db)
+            events_dicts = []
             if events:
                 formatted_list = []
                 for ev in events:
                     local_start = ts.from_utc(ev.start_at)
+                    local_end = ts.from_utc(ev.end_at)
                     time_str = local_start.strftime("%I:%M %p").lstrip("0")
                     formatted_list.append(f"{ev.title} at {time_str}")
+                    ev_dict = ev.model_dump(mode="json")
+                    ev_dict["start_at_local"] = local_start.strftime("%Y-%m-%d %I:%M %p").replace(" 0", " ")
+                    ev_dict["end_at_local"] = local_end.strftime("%Y-%m-%d %I:%M %p").replace(" 0", " ")
+                    ev_dict["timezone"] = str(ts.user_timezone)
+                    events_dicts.append(ev_dict)
                 summary = ", ".join(formatted_list)
                 event_word = "event" if len(events) == 1 else "events"
                 msg = f"You have {len(events)} {event_word} scheduled: {summary}."
@@ -181,7 +203,7 @@ class ListEventsTool(BaseTool):
             return ToolResult(
                 status="success",
                 data={
-                    "events": [e.model_dump(mode="json") for e in events],
+                    "events": events_dicts,
                     "count": len(events),
                     "summary": summary,
                     "message": msg,

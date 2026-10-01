@@ -5,6 +5,7 @@ Lists upcoming reminders or searches reminders by title.
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -83,9 +84,20 @@ class GetReminderTool(BaseTool):
             reminder = await get_reminder(reminder_id=reminder_id, title=title, db=self.db)
             if not reminder:
                 return ToolResult(status="error", error_message=f"Reminder not found (id='{reminder_id}', title='{title}').")
+            ts = get_time_service()
+            local_dt = ts.from_utc(reminder.remind_at)
+            time_str = local_dt.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+            r_dict = reminder.model_dump(mode="json")
+            r_dict["remind_at_local"] = time_str
             return ToolResult(
                 status="success",
-                data={"reminder": reminder.model_dump(mode="json"), "id": reminder.id, "title": reminder.title},
+                data={
+                    "reminder": r_dict,
+                    "id": reminder.id,
+                    "title": reminder.title,
+                    "remind_at_local": time_str,
+                    "message": f"Reminder '{reminder.title}' is set for {time_str}.",
+                },
             )
         except Exception as exc:
             logger.error("Error retrieving reminder", error=str(exc))
@@ -120,16 +132,22 @@ class ListRemindersTool(BaseTool):
     async def execute(self, upcoming_only: bool = True, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
             reminders = await list_reminders(upcoming_only=upcoming_only, query=query, db=self.db)
+            ts = get_time_service()
             formatted = []
+            reminder_dicts = []
             for r in reminders:
-                time_str = r.remind_at.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+                local_dt = ts.from_utc(r.remind_at)
+                time_str = local_dt.strftime("%b %d at %I:%M %p").replace(" 0", " ")
                 formatted.append(f"{r.title} ({time_str})")
+                r_dict = r.model_dump(mode="json")
+                r_dict["remind_at_local"] = time_str
+                reminder_dicts.append(r_dict)
 
             summary = ", ".join(formatted) if formatted else "No upcoming reminders."
             return ToolResult(
                 status="success",
                 data={
-                    "reminders": [r.model_dump(mode="json") for r in reminders],
+                    "reminders": reminder_dicts,
                     "count": len(reminders),
                     "summary": summary,
                     "message": f"Found {len(reminders)} reminders: {summary}",

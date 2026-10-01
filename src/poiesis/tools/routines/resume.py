@@ -5,6 +5,7 @@ Re-activates a paused routine and reschedules its next run.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -94,7 +95,8 @@ class ResumeRoutineTool(BaseTool):
         clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
             routine = await resume_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
-            next_str = routine.next_run_at.strftime("%Y-%m-%d %H:%M UTC") if routine.next_run_at else "scheduled"
+            ts = get_time_service()
+            next_str = ts.from_utc(routine.next_run_at).strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if routine.next_run_at else "scheduled"
             return ToolResult(
                 status="success",
                 data={

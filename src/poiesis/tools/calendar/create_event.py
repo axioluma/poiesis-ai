@@ -187,7 +187,8 @@ class CreateEventTool(BaseTool):
                 async with active_db.transaction() as conn:
                     conflicts = await check_event_conflicts(conn, start_at=parsed_start, end_at=parsed_end)
 
-            time_str = parsed_start.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if parsed_start else str(validated.start_at)
+            ts = get_time_service()
+            time_str = ts.from_utc(parsed_start).strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if parsed_start else str(validated.start_at)
 
             # If conflict detected and not forced, DO NOT insert into DB
             if conflicts and not force:

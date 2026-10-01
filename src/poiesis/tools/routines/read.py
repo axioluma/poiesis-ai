@@ -5,6 +5,7 @@ Retrieves routines by ID, title, active status, or search query.
 import re
 from typing import Any, Dict, List, Optional
 
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -119,9 +120,14 @@ class GetRoutineTool(BaseTool):
                     status="error",
                     error_message=f"Routine not found (query: id='{clean_id}', title='{search_title}').",
                 )
+            ts = get_time_service()
+            r_dict = routine.model_dump(mode="json")
+            if routine.next_run_at:
+                local_next = ts.from_utc(routine.next_run_at)
+                r_dict["next_run_local"] = local_next.strftime("%b %d at %I:%M %p").replace(" 0", " ")
             return ToolResult(
                 status="success",
-                data={"routine": routine.model_dump(mode="json"), "id": routine.id, "title": routine.title},
+                data={"routine": r_dict, "id": routine.id, "title": routine.title},
             )
         except Exception as exc:
             logger.error("Error retrieving routine", error=str(exc))
@@ -153,10 +159,18 @@ class ListRoutinesTool(BaseTool):
     async def execute(self, active_only: bool = False, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
             routines = await list_routines(active_only=active_only, query=query, db=self.db)
+            ts = get_time_service()
+            routine_dicts = []
+            for r in routines:
+                rd = r.model_dump(mode="json")
+                if r.next_run_at:
+                    local_next = ts.from_utc(r.next_run_at)
+                    rd["next_run_local"] = local_next.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+                routine_dicts.append(rd)
             return ToolResult(
                 status="success",
                 data={
-                    "routines": [r.model_dump(mode="json") for r in routines],
+                    "routines": routine_dicts,
                     "count": len(routines),
                     "message": f"Found {len(routines)} routines.",
                 },
