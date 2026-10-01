@@ -22,6 +22,7 @@ from poiesis.memory import ChromaVectorStore, ConversationStore, MemoryCommandHa
 from poiesis.observability.logging import get_logger, setup_logging
 from poiesis.policy.confirmation_manager import ConfirmationManager
 from poiesis.policy.policy_engine import PolicyEngine
+from poiesis.scheduler.scheduler import PoiesisScheduler
 from poiesis.tools.system import register_system_tools
 from poiesis.tools.tasks import register_task_tools
 from poiesis.tools.routines import register_routine_tools
@@ -68,6 +69,11 @@ class PoiesisApp:
         )
         self.conversation_store = ConversationStore(db=self.db)
         self.memory_handler = MemoryCommandHandler(memory_service=self.memory)
+        self.scheduler = PoiesisScheduler(
+            db=self.db,
+            event_bus=self.event_bus,
+            notification_handler=self._handle_scheduled_notification,
+        )
 
         # --- AI & Hardware Clients (initialized in start) ---
         self.llm: Optional[BaseLLMClient] = None
@@ -167,34 +173,46 @@ class PoiesisApp:
         # 6. Start memory service sync
         await self.memory.start()
 
+        # 7. Start scheduler and recover jobs (TASK-037, TASK-037A)
+        await self.scheduler.start()
+
         self.is_running = True
         logger.info("✨ Poiesis runtime started successfully.")
+
+    async def _handle_scheduled_notification(self, text: str) -> None:
+        """Forward scheduled notification speech to the voice pipeline speaker."""
+        if self.voice_pipeline and hasattr(self.voice_pipeline, "speak_notification"):
+            await self.voice_pipeline.speak_notification(text)
 
     async def shutdown(self) -> None:
         """
         Graceful shutdown in reverse order:
-        1. Stop voice pipeline & audio streams
-        2. Stop memory sync
-        3. Disconnect database
-        4. Clear registries & event bus
+        1. Stop scheduler
+        2. Stop voice pipeline & audio streams
+        3. Stop memory sync
+        4. Disconnect database
+        5. Clear registries & event bus
         """
         if not self.is_running:
             return
 
         logger.info("Initiating graceful shutdown...")
 
-        # 1. Stop voice pipeline
+        # 1. Stop scheduler
+        await self.scheduler.stop()
+
+        # 2. Stop voice pipeline
         if self.voice_pipeline:
             await self.voice_pipeline.stop()
             self.voice_pipeline = None
 
-        # 2. Stop memory sync
+        # 3. Stop memory sync
         await self.memory.stop()
 
-        # 3. Disconnect database
+        # 4. Disconnect database
         await self.db.disconnect()
 
-        # 3. Clear event bus and registries
+        # 5. Clear event bus and registries
         self.event_bus.clear()
         self.agent_registry.clear()
         self.tool_registry.clear()

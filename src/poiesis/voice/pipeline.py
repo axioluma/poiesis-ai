@@ -272,6 +272,29 @@ class VoicePipeline:
         except Exception as exc:
             logger.error("Error in audio capture loop", error=str(exc))
 
+    async def speak_notification(self, text: str) -> None:
+        """
+        Speak a proactive notification (TASK-038).
+        If user is currently speaking, waits until they finish before playing speech.
+        """
+        if not text or not self._is_running:
+            return
+
+        # Queue / wait until user stops speaking
+        while self.vad.is_speaking and self._is_running:
+            await asyncio.sleep(0.2)
+
+        ctx = ExecutionContext(session_id=self.session_id)
+        try:
+            await self._speak_sentence(text, context=ctx, is_first=True)
+            while self.playback.is_playing_audio and self._is_running:
+                await asyncio.sleep(0.05)
+        except Exception as exc:
+            logger.error("Error speaking notification", error=str(exc))
+        finally:
+            self._is_speaking_tts = False
+            await self.event_bus.publish(TTSFinished())
+
     async def stop(self) -> None:
         """Stop all audio streams, disconnect STT, and cancel active pipeline loops."""
         self._is_running = False
