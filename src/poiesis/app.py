@@ -180,9 +180,11 @@ class PoiesisApp:
         logger.info("✨ Poiesis runtime started successfully.")
 
     async def _handle_scheduled_notification(self, text: str) -> None:
-        """Forward scheduled notification speech to the voice pipeline speaker."""
+        """Forward scheduled notification speech to the voice pipeline speaker or console."""
         if self.voice_pipeline and hasattr(self.voice_pipeline, "speak_notification"):
             await self.voice_pipeline.speak_notification(text)
+        else:
+            print(f"\n🔔 [NOTIFICATION] {text}\nYou > ", end="", flush=True)
 
     async def shutdown(self) -> None:
         """
