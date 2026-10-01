@@ -214,3 +214,35 @@ async def test_router_task_priority_and_reschedule_queries():
         decision = await router.route(q)
         assert decision.intent == RouteIntent.ORGANIZER_DELEGATE, f"Query '{q}' routed to {decision.intent}"
 
+
+@pytest.mark.asyncio
+async def test_router_clear_completed_tasks_queries():
+    """Verify that clearing completed/finished/done tasks routes to ORGANIZER_DELEGATE."""
+    class FailingLLM(BaseLLMClient):
+        async def generate(self, messages, tools=None, context=None):
+            return LLMResponse(content="mock")
+
+        async def stream(self, messages, context=None):
+            yield ""
+
+        async def generate_structured(self, messages, schema, context=None):
+            raise RuntimeError("Fallback test")
+
+    router = ManagerRouter(llm=FailingLLM())
+
+    queries = [
+        "Can you clear out the completed ones?",
+        "Clear out the completed tasks",
+        "Clear completed tasks",
+        "Delete finished tasks",
+        "Remove completed ones",
+        "clean up done tasks",
+        "Clear out done tasks",
+        "purge completed tasks",
+    ]
+
+    for q in queries:
+        decision = await router.route(q)
+        assert decision.intent == RouteIntent.ORGANIZER_DELEGATE, f"Query '{q}' routed to {decision.intent}"
+
+

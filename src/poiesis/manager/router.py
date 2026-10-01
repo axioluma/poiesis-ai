@@ -76,6 +76,8 @@ ROUTER_SYSTEM_PROMPT = (
     "- 'What should I work on today?' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Workload planning and daily agenda\"}\n"
     "- 'What do I have scheduled for today?' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Schedule and task evaluation\"}\n"
     "- 'Delete all my tasks' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Task deletion\"}\n"
+    "- 'Can you clear out the completed ones?' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Clearing completed tasks\"}\n"
+    "- 'Clear completed tasks' -> {\"intent\": \"ORGANIZER_DELEGATE\", \"confidence\": 1.0, \"reasoning\": \"Clearing completed tasks\"}\n"
     "- 'Remember that I live in Bangalore' -> {\"intent\": \"MEMORY_MANAGEMENT\", \"confidence\": 1.0, \"reasoning\": \"User memory storage\"}\n\n"
     "Output must conform strictly to the RoutingDecision JSON schema."
 )
@@ -88,6 +90,9 @@ RE_ORGANIZER = re.compile(
     r"\b(?:set\s+it|book\s+it|schedule\s+it|make\s+it|send\s+the\s+email|send\s+it)\b|"
     r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
     r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b|"
+    r"\b(?:clear(?:\s+out)?|delete|remove|purge|clean(?:\s+up)?)\s+(?:all\s+)?(?:the\s+)?(?:completed|finished|done)(?:\s+(?:tasks?|ones?|items?))?\b|"
+    r"\b(?:clear(?:\s+out)?|delete|remove|purge|clean(?:\s+up)?)\s+(?:my\s+)?(?:completed|finished|done)\s+(?:tasks?|ones?|items?)\b|"
+    r"\b(?:clear\s+(?:out\s+)?(?:my\s+)?(?:tasks|completed|done))\b|"
     r"\b(?:what\s+(?:should|can|do)\s+i\s+(?:work\s+on|do|focus\s+on)(?:\s+today|\s+now)?)\b|"
     r"\b(?:what(?:'s|\s+is)\s+on\s+my\s+(?:agenda|plate|calendar|schedule|list)(?:\s+today)?)\b|"
     r"\b(?:plan\s+my\s+day|help\s+me\s+plan(?:\s+my\s+day|\s+today)?|daily\s+plan|my\s+day\s+plan)\b|"

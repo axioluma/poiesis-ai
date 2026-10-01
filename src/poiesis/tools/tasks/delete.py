@@ -88,6 +88,13 @@ async def bulk_delete_tasks(
             deleted_count = cursor.rowcount
         elif status:
             clean_status = status.lower().strip()
+            if clean_status in {"done", "completed", "complete", "finished"}:
+                clean_status = "done"
+            elif clean_status in {"todo", "to-do", "pending"}:
+                clean_status = "todo"
+            elif clean_status in {"in_progress", "inprogress", "in progress", "doing"}:
+                clean_status = "in_progress"
+
             if clean_status in {"todo", "in_progress", "done"}:
                 cursor = await conn.execute("DELETE FROM tasks WHERE status = ?;", (clean_status,))
                 deleted_count = cursor.rowcount
@@ -145,13 +152,13 @@ class DeleteTaskTool(BaseTool):
 class BulkDeleteTasksTool(BaseTool):
     """Tier 4 tool for bulk deleting multiple tasks (requires confirmation)."""
     name: str = "bulk_delete_tasks"
-    description: str = "Delete multiple tasks by a list of IDs or delete tasks by status."
+    description: str = "Delete multiple tasks by a list of IDs or clear/delete completed tasks by status (e.g. status='done' to clear completed tasks)."
     agent_type: str = "organizer"
     permission_tier: PermissionTier = PermissionTier.CRITICAL
 
     schema: ToolSchema = ToolSchema(
         name="bulk_delete_tasks",
-        description="Delete multiple tasks by a list of IDs or delete tasks by status (Tier 4 - requires confirmation).",
+        description="Delete multiple tasks by a list of IDs or clear/delete completed tasks by status (e.g. status='done' to clear/delete all completed or finished tasks). Tier 4 - requires confirmation.",
         parameters={
             "type": "object",
             "properties": {
@@ -163,7 +170,7 @@ class BulkDeleteTasksTool(BaseTool):
                 "status": {
                     "type": "string",
                     "enum": ["todo", "in_progress", "done"],
-                    "description": "Optional status to delete all tasks with that status (e.g. 'done').",
+                    "description": "Optional status to delete all tasks with that status (use 'done' to clear completed/finished tasks).",
                 },
                 "all_tasks": {
                     "type": "boolean",

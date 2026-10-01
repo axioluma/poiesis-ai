@@ -134,6 +134,12 @@ class OrganizerAgent(BaseAgent):
             m = re.match(r"^Found\s+\d+\s+events:\s*(.+)$", msg, re.IGNORECASE)
             if m:
                 return f"You have {m.group(1)}."
+            m_del = re.match(r"^Successfully deleted (\d+) tasks?\.?$", msg, re.IGNORECASE)
+            if m_del:
+                c = int(m_del.group(1))
+                if c == 0:
+                    return "You don't have any completed tasks to clear."
+                return f"I've cleared {c} completed task{'s' if c > 1 else ''} for you."
             return msg
 
         if executed_tool_calls:
@@ -141,6 +147,8 @@ class OrganizerAgent(BaseAgent):
             title = (last_tc.arguments or {}).get("title")
             if title:
                 return f"I've processed '{title}' for you."
+            if last_tc.name == "bulk_delete_tasks":
+                return "I've cleared those completed tasks for you."
             if last_tc.name in {"list_events", "read_calendar"}:
                 return "You don't have any events scheduled."
             if last_tc.name in {"list_tasks", "get_task"}:

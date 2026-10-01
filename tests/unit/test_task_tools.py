@@ -222,9 +222,9 @@ async def test_bulk_delete_tasks(tmp_path: Path):
         assert len(remaining) == 1
         assert remaining[0].id == t3.id
 
-        # Complete remaining and bulk delete by status
+        # Complete remaining and bulk delete by status ('completed' synonym for 'done')
         await complete_task(task_id=t3.id, db=db)
-        del_status = await bulk_delete_tasks(status="done", db=db)
+        del_status = await bulk_delete_tasks(status="completed", db=db)
         assert del_status == 1
 
         empty_list = await list_tasks(db=db)
