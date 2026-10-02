@@ -86,36 +86,36 @@ async def test_acceptance_criteria_meetings_tomorrow(tmp_path: Path):
     """
     db = await setup_calendar_db(tmp_path)
     try:
-        now = datetime.now(timezone.utc)
-        today_date = now.date()
-        tomorrow_date = (now + timedelta(days=1)).date()
-        next_week_date = (now + timedelta(days=7)).date()
+        time_svc = get_time_service()
+        today_date = time_svc.today()
+        tomorrow_date = today_date + timedelta(days=1)
+        next_week_date = today_date + timedelta(days=7)
 
         # 1. Meeting today
         await create_event(
             title="Today Quick Sync",
-            start_at=datetime.combine(today_date, time(10, 0), tzinfo=timezone.utc),
-            end_at=datetime.combine(today_date, time(10, 30), tzinfo=timezone.utc),
+            start_at=time_svc.to_utc(datetime.combine(today_date, time(10, 0), tzinfo=time_svc.user_timezone)),
+            end_at=time_svc.to_utc(datetime.combine(today_date, time(10, 30), tzinfo=time_svc.user_timezone)),
             db=db,
         )
         # 2. Meetings tomorrow
         await create_event(
             title="Architecture Review",
-            start_at=datetime.combine(tomorrow_date, time(11, 0), tzinfo=timezone.utc),
-            end_at=datetime.combine(tomorrow_date, time(12, 0), tzinfo=timezone.utc),
+            start_at=time_svc.to_utc(datetime.combine(tomorrow_date, time(11, 0), tzinfo=time_svc.user_timezone)),
+            end_at=time_svc.to_utc(datetime.combine(tomorrow_date, time(12, 0), tzinfo=time_svc.user_timezone)),
             db=db,
         )
         await create_event(
             title="1:1 with Lead",
-            start_at=datetime.combine(tomorrow_date, time(14, 0), tzinfo=timezone.utc),
-            end_at=datetime.combine(tomorrow_date, time(14, 45), tzinfo=timezone.utc),
+            start_at=time_svc.to_utc(datetime.combine(tomorrow_date, time(14, 0), tzinfo=time_svc.user_timezone)),
+            end_at=time_svc.to_utc(datetime.combine(tomorrow_date, time(14, 45), tzinfo=time_svc.user_timezone)),
             db=db,
         )
         # 3. Meeting next week
         await create_event(
             title="Quarterly Planning",
-            start_at=datetime.combine(next_week_date, time(15, 0), tzinfo=timezone.utc),
-            end_at=datetime.combine(next_week_date, time(16, 0), tzinfo=timezone.utc),
+            start_at=time_svc.to_utc(datetime.combine(next_week_date, time(15, 0), tzinfo=time_svc.user_timezone)),
+            end_at=time_svc.to_utc(datetime.combine(next_week_date, time(16, 0), tzinfo=time_svc.user_timezone)),
             db=db,
         )
 

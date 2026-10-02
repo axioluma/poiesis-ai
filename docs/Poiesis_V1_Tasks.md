@@ -1878,8 +1878,8 @@ Use this alongside the PRD's Definition of Done (section 76):
 
 ### GUI
 - [x] TASK-039 — Skin system
-- [ ] TASK-040 — Tauri setup + FastAPI bridge
-- [ ] TASK-040A — Backend API contract (docs/api.md)
+- [x] TASK-040 — Tauri setup + FastAPI bridge
+- [x] TASK-040A — Backend API contract (docs/api.md)
 - [ ] TASK-041 — Floating HUD base
 - [ ] TASK-042 — Live transcript
 - [ ] TASK-043 — Voice activity indicator

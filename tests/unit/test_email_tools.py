@@ -17,6 +17,7 @@ from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.core.context import ExecutionContext
 from poiesis.core.event_bus import EventBus
 from poiesis.core.message import Message, Role, ToolCall
+from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import PermissionTier
 from poiesis.core.tool_registry import ToolRegistry
 from poiesis.database.connection import Database
@@ -63,7 +64,9 @@ Tuple_Client_Backend = tuple[EmailClient, MockEmailBackend]
 
 def create_mock_client() -> Tuple_Client_Backend:
     backend = MockEmailBackend()
-    now = datetime.now(timezone.utc)
+    time_svc = get_time_service()
+    now = time_svc.now()
+    today_start = time_svc.start_of_day_utc(time_svc.today())
 
     # Seed test emails
     email1 = EmailMessage(
@@ -72,7 +75,7 @@ def create_mock_client() -> Tuple_Client_Backend:
         to=["user@example.com"],
         subject="Project Update",
         body="Hi, could you please take a look at the attached roadmap when you get a chance?",
-        date=now - timedelta(hours=2),  # today
+        date=today_start + timedelta(minutes=10),  # today in local time
     )
     email2 = EmailMessage(
         id="msg_002",
@@ -80,7 +83,7 @@ def create_mock_client() -> Tuple_Client_Backend:
         to=["user@example.com"],
         subject="Cooling system maintenance",
         body="The annual AC maintenance is scheduled for next Tuesday.",
-        date=now - timedelta(hours=3),  # today
+        date=today_start + timedelta(minutes=5),  # today in local time
     )
     email3 = EmailMessage(
         id="msg_003",
