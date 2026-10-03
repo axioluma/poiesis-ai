@@ -11,6 +11,12 @@ from uuid import uuid4
 
 from poiesis.core.agent import BaseAgent
 from poiesis.core.context import ExecutionContext
+from poiesis.core.error_handler import (
+    format_calendar_conflict_message,
+    format_permission_denial_message,
+    format_tool_failure_message,
+    log_failure,
+)
 from poiesis.core.message import Message, Response, Role, ToolCall
 from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, ToolResult
@@ -472,7 +478,7 @@ class OrganizerAgent(BaseAgent):
                                             cancel_msg = (
                                                 f"Action '{tool_name}' timed out waiting for confirmation."
                                                 if c_res.timed_out
-                                                else f"Action '{tool_name}' was cancelled."
+                                                else format_permission_denial_message(f"Cancelled action '{tool_name.replace('_', ' ')}'.")
                                             )
                                             return Response(
                                                 content=cancel_msg,
@@ -481,9 +487,9 @@ class OrganizerAgent(BaseAgent):
                                             )
                                     else:
                                         # No confirmation manager present, return confirmation request directly
-                                        prompt_text = (
+                                        prompt_text = format_permission_denial_message(
                                             policy_res.confirmation_prompt
-                                            or f"Are you sure you want to perform {tool_name}?"
+                                            or f"Are you sure you want to perform {tool_name.replace('_', ' ')}?"
                                         )
                                         return Response(
                                             content=prompt_text,
@@ -491,6 +497,7 @@ class OrganizerAgent(BaseAgent):
                                             tool_calls=[tc],
                                             metadata={
                                                 "requires_confirmation": True,
+                                                "show_confirmation_dialog": True,
                                                 "tier": getattr(policy_res.tier, "value", str(policy_res.tier)),
                                             },
                                         )
@@ -504,6 +511,7 @@ class OrganizerAgent(BaseAgent):
                                     assembled_messages.append(
                                         Message(role=Role.TOOL, content=denial_json, tool_call_id=tc.id)
                                     )
+                                    last_tool_message = f"I cannot {tool_name.replace('_', ' ')} because {policy_res.reason}."
                                     continue
 
                         # 4b. Tool Execution
@@ -516,16 +524,35 @@ class OrganizerAgent(BaseAgent):
                                 ctx.metadata.setdefault("tool_timings", {})[tool_name] = tool_ms
                                 tool_str = await self._format_tool_output(raw_res)
                                 if isinstance(raw_res, ToolResult) and raw_res.data and isinstance(raw_res.data, dict):
-                                    if "message" in raw_res.data:
+                                    if raw_res.data.get("has_conflict"):
+                                        conflicts = raw_res.data.get("conflicts", [])
+                                        conflict_title = raw_res.data.get("first_conflict") or (conflicts[0].get("title", "another event") if conflicts else "another event")
+                                        conflict_msg = format_calendar_conflict_message(conflict_title)
+                                        return Response(
+                                            content=conflict_msg,
+                                            agent_name=self.name,
+                                            tool_calls=executed_tool_calls,
+                                        )
+                                    elif "message" in raw_res.data:
                                         last_tool_message = raw_res.data["message"]
                                     elif "title" in raw_res.data:
                                         last_tool_message = f"Task '{raw_res.data['title']}' created successfully."
                             except Exception as exec_err:
-                                logger.error("Tool execution failed", tool=tool_name, error=str(exec_err))
-                                tool_str = json.dumps({"status": "error", "message": str(exec_err)})
+                                log_failure(logger, "Tool execution failed", exc=exec_err, tool=tool_name)
+                                err_msg = format_tool_failure_message(tool_name, exec_err)
+                                return Response(
+                                    content=err_msg,
+                                    agent_name=self.name,
+                                    tool_calls=executed_tool_calls,
+                                )
                         else:
                             logger.warning("Tool not found in registry", tool=tool_name)
-                            tool_str = json.dumps({"status": "error", "message": f"Tool '{tool_name}' not available."})
+                            err_msg = format_tool_failure_message(tool_name, "tool is not available")
+                            return Response(
+                                content=err_msg,
+                                agent_name=self.name,
+                                tool_calls=executed_tool_calls,
+                            )
 
                         assembled_messages.append(
                             Message(role=Role.TOOL, content=tool_str, tool_call_id=tc.id)

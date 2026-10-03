@@ -23,10 +23,14 @@ from poiesis.core.events import (
 from poiesis.core.event_bus import EventBus
 from poiesis.core.exceptions import (
     AgentNotFoundError,
+    CalendarConflictError,
     LLMError,
+    LLMTimeoutError,
+    NetworkError,
     OperationCancelled,
     PoiesisError,
     PolicyViolation,
+    STTError,
     ToolError,
     VoiceError,
 )
@@ -78,8 +82,12 @@ __all__ = [
     "PolicyViolation",
     "ToolError",
     "LLMError",
+    "LLMTimeoutError",
+    "NetworkError",
     "VoiceError",
+    "STTError",
     "AgentNotFoundError",
+    "CalendarConflictError",
     "OperationCancelled",
     "ToolRegistry",
     "ToolSchema",

@@ -10,7 +10,12 @@ from pydantic import BaseModel
 from poiesis.config import settings
 from poiesis.core.context import ExecutionContext
 from poiesis.core.credentials import CredentialStore, get_credential_store
-from poiesis.core.exceptions import LLMError, OperationCancelled, PolicyViolation
+from poiesis.core.exceptions import (
+    LLMError,
+    NetworkError,
+    OperationCancelled,
+    PolicyViolation,
+)
 from poiesis.core.message import Message, Role, ToolCall
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.llm.client import BaseLLMClient
@@ -159,6 +164,9 @@ class CloudflareLLMClient(BaseLLMClient):
                     else:
                         break
 
+            if isinstance(last_exception, (httpx.ConnectError, httpx.NetworkError, httpx.ConnectTimeout)):
+                raise NetworkError(f"Cloudflare network connection failed: {last_exception}") from last_exception
+
             raise LLMError(
                 f"Cloudflare API request failed after {self.max_retries} attempts: {last_exception}"
             ) from last_exception
@@ -285,33 +293,38 @@ class CloudflareLLMClient(BaseLLMClient):
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
-            req = client.build_request("POST", url, headers=headers, json=payload)
-            async with client.stream("POST", url, headers=headers, json=payload) as response:
-                response.raise_for_status()
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
+                req = client.build_request("POST", url, headers=headers, json=payload)
+                async with client.stream("POST", url, headers=headers, json=payload) as response:
+                    response.raise_for_status()
 
-                try:
-                    async for line in response.aiter_lines():
-                        if context and context.cancellation_token.is_cancelled:
-                            logger.info("Cloudflare streaming halted on cancellation")
-                            break
+                    try:
+                        async for line in response.aiter_lines():
+                            if context and context.cancellation_token.is_cancelled:
+                                logger.info("Cloudflare streaming halted on cancellation")
+                                break
 
-                        if not line or not line.startswith("data:"):
-                            continue
+                            if not line or not line.startswith("data:"):
+                                continue
 
-                        data_str = line[len("data:"):].strip()
-                        if data_str == "[DONE]":
-                            break
+                            data_str = line[len("data:"):].strip()
+                            if data_str == "[DONE]":
+                                break
 
-                        try:
-                            chunk = json.loads(data_str)
-                            token_text = chunk.get("response")
-                            if token_text:
-                                yield token_text
-                        except json.JSONDecodeError:
-                            continue
-                except (GeneratorExit, asyncio.CancelledError):
-                    return
+                            try:
+                                chunk = json.loads(data_str)
+                                token_text = chunk.get("response")
+                                if token_text:
+                                    yield token_text
+                            except json.JSONDecodeError:
+                                continue
+                    except (GeneratorExit, asyncio.CancelledError):
+                        return
+        except (httpx.ConnectError, httpx.NetworkError, httpx.ConnectTimeout) as net_err:
+            raise NetworkError(f"Cloudflare streaming network connection failed: {net_err}") from net_err
+        except httpx.RequestError as req_err:
+            raise LLMError(f"Cloudflare streaming request failed: {req_err}") from req_err
 
     async def generate_structured(
         self,

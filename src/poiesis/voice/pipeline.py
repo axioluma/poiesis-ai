@@ -19,6 +19,15 @@ from poiesis.core.events import (
     TTSFinished,
     TTSStarted,
 )
+from poiesis.core.error_handler import (
+    format_llm_provider_failure_message,
+    format_llm_timeout_filler,
+    format_network_failure_message,
+    format_stt_failure_message,
+    is_network_error,
+    is_timeout_error,
+    log_failure,
+)
 from poiesis.core.exceptions import OperationCancelled
 from poiesis.core.message import Message, Role
 from poiesis.llm.client import BaseLLMClient
@@ -75,6 +84,8 @@ class VoicePipeline:
         self._pipeline_task: Optional[asyncio.Task] = None
         self._turn_task: Optional[asyncio.Task] = None
         self._speech_end_time: float = 0.0
+        self._stt_retry_count: int = 0
+        self._stt_timeout_task: Optional[asyncio.Task] = None
 
         # Subscribe to internal voice lifecycle events
         self.event_bus.subscribe(SpeechStarted, self._on_speech_started)
@@ -109,21 +120,70 @@ class VoicePipeline:
             await self.event_bus.publish(BargeIn())
 
     async def _on_speech_ended(self, event: SpeechEnded) -> None:
-        """Record timestamp when user stops speaking to benchmark TTFA."""
+        """Record timestamp when user stops speaking and initiate STT timeout monitor."""
         self._speech_end_time = time.perf_counter()
         logger.debug("Speech ended marker recorded for TTFA profiling")
 
+        # Cancel any previous STT timeout monitor
+        if self._stt_timeout_task and not self._stt_timeout_task.done():
+            self._stt_timeout_task.cancel()
+
+        self._stt_timeout_task = asyncio.create_task(self._monitor_stt_timeout(self._speech_end_time))
+
+    async def _monitor_stt_timeout(self, speech_end_ts: float) -> None:
+        """Monitor for STT response; if missing after 3.5s, handle STT failure."""
+        try:
+            await asyncio.sleep(3.5)
+            if self._speech_end_time == speech_end_ts and self._speech_end_time > 0:
+                logger.warning("STT timed out with no transcript after speech ended")
+                await self._handle_stt_failure()
+        except asyncio.CancelledError:
+            pass
+
+    async def _handle_stt_failure(self) -> None:
+        """Handle STT failure: retry once, then inform user naturally."""
+        self._speech_end_time = 0.0
+        self._stt_retry_count += 1
+        if self._stt_retry_count >= 2:
+            logger.info("STT failed repeatedly, informing user")
+            self._stt_retry_count = 0
+            ctx = ExecutionContext(session_id=self.session_id)
+            self._active_context = ctx
+            try:
+                await self._speak_sentence(format_stt_failure_message(), ctx, is_first=True)
+                while self.playback.is_playing_audio and not ctx.cancellation_token.is_cancelled:
+                    await asyncio.sleep(0.05)
+            except Exception as err:
+                logger.error("Failed to speak STT failure prompt", error=str(err))
+            finally:
+                self._is_speaking_tts = False
+                await self.event_bus.publish(TTSFinished())
+                if self._active_context == ctx:
+                    self._active_context = None
+        else:
+            logger.info("STT failure: retrying once silently before informing user")
+
     async def _on_transcript_final(self, event: TranscriptFinal) -> None:
         """Process finalized transcript from STT through agent and voice synthesis."""
+        # Cancel pending STT timeout monitor since transcript arrived
+        if self._stt_timeout_task and not self._stt_timeout_task.done():
+            self._stt_timeout_task.cancel()
+            self._stt_timeout_task = None
+
+        text = event.transcript.strip()
+        if not text:
+            await self._handle_stt_failure()
+            return
+
+        # Valid transcript received, reset STT retry counter
+        self._stt_retry_count = 0
+
         # Expire stale TTFA marker: if >5s have elapsed since speech_ended with no transcript,
         # that speech_ended was likely noise/false-trigger — don't report a bogus latency.
         _TTFA_EXPIRY_S = 5.0
         if self._speech_end_time > 0 and (time.perf_counter() - self._speech_end_time) > _TTFA_EXPIRY_S:
             logger.debug("TTFA marker expired (>5s since speech_ended, was likely noise)")
             self._speech_end_time = 0.0
-        text = event.transcript.strip()
-        if not text:
-            return
 
         logger.info("Processing user utterance", text=text)
         # Cancel any prior active turn context and task cleanly
@@ -186,7 +246,29 @@ class VoicePipeline:
             async def token_collector() -> None:
                 sentence_buffer = ""
                 try:
-                    async for token in token_stream:
+                    stream_iter = token_stream.__aiter__()
+                    # Wait up to 10.0s for the first token
+                    try:
+                        first_chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=10.0)
+                        turn_metrics.mark_llm_first_token()
+                        sentence_buffer += first_chunk
+                    except asyncio.TimeoutError:
+                        logger.warning("LLM token arrival exceeded 10s, emitting filler and retrying")
+                        await self._speak_sentence(format_llm_timeout_filler(), context)
+                        # Re-obtain token stream and retry
+                        if self.message_handler:
+                            retry_stream = self.message_handler(user_text, context)
+                        elif self.llm:
+                            retry_stream = self.llm.stream([Message(role=Role.USER, content=user_text)], context=context)
+                        else:
+                            return
+                        stream_iter = retry_stream.__aiter__()
+                        first_chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=15.0)
+                        turn_metrics.mark_llm_first_token()
+                        sentence_buffer += first_chunk
+
+                    # Stream remaining tokens
+                    async for token in stream_iter:
                         if context.cancellation_token.is_cancelled:
                             break
 
@@ -201,8 +283,15 @@ class VoicePipeline:
 
                     if sentence_buffer.strip() and any(c.isalnum() for c in sentence_buffer) and not context.cancellation_token.is_cancelled:
                         await sentence_queue.put(sentence_buffer.strip())
+                except StopAsyncIteration:
+                    if sentence_buffer.strip() and any(c.isalnum() for c in sentence_buffer) and not context.cancellation_token.is_cancelled:
+                        await sentence_queue.put(sentence_buffer.strip())
                 except (asyncio.CancelledError, OperationCancelled):
                     pass
+                except Exception as stream_err:
+                    log_failure(logger, "Error in token stream", exc=stream_err)
+                    await sentence_queue.put(stream_err)
+                    return
                 finally:
                     await sentence_queue.put(None)
 
@@ -211,9 +300,12 @@ class VoicePipeline:
             first_chunk_played = False
             try:
                 while True:
-                    sentence = await sentence_queue.get()
-                    if sentence is None or context.cancellation_token.is_cancelled:
+                    item = await sentence_queue.get()
+                    if item is None or context.cancellation_token.is_cancelled:
                         break
+                    if isinstance(item, Exception):
+                        raise item
+                    sentence = item
 
                     try:
                         await self._speak_sentence(
@@ -242,7 +334,21 @@ class VoicePipeline:
         except OperationCancelled:
             logger.info("Voice turn cancelled cleanly (barge-in or abort)", request_id=context.request_id)
         except Exception as exc:
-            logger.error("Error during voice turn processing", error=str(exc), exc_info=True)
+            log_failure(logger, "Error during voice turn processing", exc=exc)
+            if not context.cancellation_token.is_cancelled:
+                if is_network_error(exc):
+                    err_msg = format_network_failure_message()
+                elif is_timeout_error(exc):
+                    err_msg = format_llm_provider_failure_message()
+                else:
+                    err_msg = format_llm_provider_failure_message()
+
+                try:
+                    await self._speak_sentence(err_msg, context, is_first=True)
+                    while self.playback.is_playing_audio and not context.cancellation_token.is_cancelled:
+                        await asyncio.sleep(0.05)
+                except Exception as speak_err:
+                    logger.error("Failed to speak failure response", error=str(speak_err))
         finally:
             self._is_speaking_tts = False
             await self.event_bus.publish(TTSFinished())

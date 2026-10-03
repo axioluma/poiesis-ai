@@ -24,7 +24,7 @@ class UndoAction(BaseModel):
 class ToolResult(BaseModel):
     """Standard result returned by every tool execution."""
     status: Literal["success", "error"]
-    data: Optional[Dict[str, Any]] = None
+    data: Optional[Any] = None
     error_message: Optional[str] = None
     undo_action: Optional[UndoAction] = None
 

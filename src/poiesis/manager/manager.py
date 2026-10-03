@@ -8,9 +8,17 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+import asyncio
 from poiesis.core.agent import BaseAgent
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
+from poiesis.core.error_handler import (
+    format_llm_provider_failure_message,
+    format_network_failure_message,
+    format_tool_failure_message,
+    is_network_error,
+    log_failure,
+)
 from poiesis.core.event_bus import EventBus
 from poiesis.core.events import AgentChanged, SkinChanged
 from poiesis.core.message import Message, Response, Role, ToolCall
@@ -490,12 +498,39 @@ class ManagerAgent(BaseAgent):
             tools.append(DELEGATE_ORGANIZER_TOOL)
             tools.append(SWITCH_SPECIALIST_TOOL)
 
-        # 6. LLM Decision & Generation
-        llm_response = await self.llm.generate(
-            messages=assembled_messages,
-            tools=tools,
-            context=ctx,
-        )
+        # 6. LLM Decision & Generation with timeout & failure resilience
+        try:
+            try:
+                llm_response = await asyncio.wait_for(
+                    self.llm.generate(
+                        messages=assembled_messages,
+                        tools=tools,
+                        context=ctx,
+                    ),
+                    timeout=10.0,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Manager LLM request exceeded 10s timeout, retrying once")
+                llm_response = await asyncio.wait_for(
+                    self.llm.generate(
+                        messages=assembled_messages,
+                        tools=tools,
+                        context=ctx,
+                    ),
+                    timeout=15.0,
+                )
+        except Exception as exc:
+            log_failure(logger, "Manager LLM request failed", exc=exc)
+            if is_network_error(exc):
+                fallback_resp = await self._try_local_llm_fallback(assembled_messages, tools, ctx)
+                if fallback_resp:
+                    return fallback_resp
+                return Response(content=format_network_failure_message(), agent_name=self.agent_type)
+            else:
+                fallback_resp = await self._try_local_llm_fallback(assembled_messages, tools, ctx)
+                if fallback_resp:
+                    return fallback_resp
+                return Response(content=format_llm_provider_failure_message(), agent_name=self.agent_type)
 
         # 7. Evaluate Tool Calls & Delegation
         if llm_response.tool_calls:
@@ -561,10 +596,15 @@ class ManagerAgent(BaseAgent):
                     logger.info("Manager executing system tool", tool_name=tc.name, arguments=tc.arguments)
                     tool = self.tool_registry.get(tc.name)
                     tool_t0 = time.perf_counter()
-                    tool_res = await tool.execute(**tc.arguments)
-                    tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
-                    ctx.metadata.setdefault("tool_timings", {})[tc.name] = tool_ms
-                    result_msg = self._format_tool_result_response(tc.name, tc.arguments, tool_res)
+                    try:
+                        tool_res = await tool.execute(**tc.arguments)
+                        tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
+                        ctx.metadata.setdefault("tool_timings", {})[tc.name] = tool_ms
+                        result_msg = self._format_tool_result_response(tc.name, tc.arguments, tool_res)
+                    except Exception as exec_err:
+                        log_failure(logger, "System tool execution failed", exc=exec_err, tool=tc.name)
+                        result_msg = format_tool_failure_message(tc.name, exec_err)
+
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                         await self.conversation_store.save_turn(
@@ -642,3 +682,28 @@ class ManagerAgent(BaseAgent):
             )
 
         return Response(content=response_content, agent_name=self.agent_type)
+
+    async def _try_local_llm_fallback(
+        self,
+        messages: List[Message],
+        tools: Optional[List[ToolSchema]],
+        context: ExecutionContext,
+    ) -> Optional[Response]:
+        """Attempt to fall back to LocalLLMClient if configured and operational."""
+        try:
+            from poiesis.config import LLMProvider
+            from poiesis.llm.factory import get_llm_client
+            local_client = get_llm_client(provider=LLMProvider.LOCAL)
+            logger.info("Falling back to local LLM provider...")
+            resp = await asyncio.wait_for(
+                local_client.generate(messages=messages, tools=tools, context=context),
+                timeout=15.0,
+            )
+            return Response(
+                content=resp.content or "",
+                agent_name=self.agent_type,
+                tool_calls=resp.tool_calls,
+            )
+        except Exception as exc:
+            logger.warning("Local LLM fallback failed or unavailable", error=str(exc))
+            return None

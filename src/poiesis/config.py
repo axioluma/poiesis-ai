@@ -138,6 +138,10 @@ class Settings(BaseSettings):
             default="INFO",
             description="Logging verbosity level",
         )
+    DEV_MODE: bool = Field(
+            default=False,
+            description="Developer mode: display full stack traces in terminal while voice maintains natural speech",
+        )
     USER_TIMEZONE: str = Field(
             default="Asia/Kolkata",
             description="User local timezone identifier (IANA format)",

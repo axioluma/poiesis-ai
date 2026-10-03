@@ -193,7 +193,9 @@ class CreateEventTool(BaseTool):
             # If conflict detected and not forced, DO NOT insert into DB
             if conflicts and not force:
                 conflict_names = ", ".join(f"'{c['title']}' ({c['start_at']} to {c['end_at']})" for c in conflicts)
+                first_conflict = conflicts[0]["title"] if conflicts else "another event"
                 conflict_warning = f"Conflict warning: Cannot schedule '{validated.title}' because it overlaps with existing event(s): {conflict_names}."
+                spoken_message = f"That time is already taken by {first_conflict}. Want me to find another slot?"
                 return ToolResult(
                     status="success",
                     data={
@@ -203,10 +205,12 @@ class CreateEventTool(BaseTool):
                         "title": validated.title,
                         "has_conflict": True,
                         "conflicts": conflicts,
+                        "first_conflict": first_conflict,
                         "conflict_warning": conflict_warning,
+                        "spoken_message": spoken_message,
                         "message": (
                             f"Conflict warning: '{validated.title}' was NOT scheduled because it conflicts with {conflict_names}. "
-                            f"Would you like me to find a free slot, or schedule it anyway?"
+                            f"{spoken_message}"
                         ),
                     },
                 )

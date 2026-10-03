@@ -10,7 +10,15 @@ from poiesis.config import Settings, settings
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
 from poiesis.core.credentials import CredentialStore, get_credential_store
+from poiesis.core.error_handler import (
+    format_llm_provider_failure_message,
+    format_network_failure_message,
+    format_tool_failure_message,
+    is_network_error,
+    log_failure,
+)
 from poiesis.core.event_bus import EventBus
+from poiesis.core.exceptions import ToolError
 from poiesis.core.message import Message, Response, Role
 from poiesis.core.tool_registry import ToolRegistry
 from poiesis.database.connection import Database
@@ -293,5 +301,14 @@ class PoiesisApp:
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
-        # 2. Process via ManagerAgent (Kairo)
-        return await self.manager.run(msg, context=ctx)
+        # 2. Process via ManagerAgent (Kairo) with graceful fallback
+        try:
+            return await self.manager.run(msg, context=ctx)
+        except Exception as exc:
+            log_failure(logger, "Error processing text request", exc=exc)
+            if is_network_error(exc):
+                return Response(content=format_network_failure_message(), agent_name="manager")
+            elif isinstance(exc, ToolError):
+                return Response(content=format_tool_failure_message("request", exc), agent_name="manager")
+            else:
+                return Response(content=format_llm_provider_failure_message(), agent_name="manager")

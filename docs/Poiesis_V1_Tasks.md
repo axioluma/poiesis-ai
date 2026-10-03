@@ -1902,7 +1902,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [ ] TASK-006 — Database connection management
 - [ ] TASK-007 — Database model layer
 - [x] TASK-047 — Metrics + TTFA measurement
-- [ ] TASK-048 — Failure handling
+- [x] TASK-048 — Failure handling
 - [ ] TASK-049 — Unit tests
 - [ ] TASK-050 — Integration tests
 - [ ] TASK-051 — E2E benchmark suite (11 canonical scenarios)
