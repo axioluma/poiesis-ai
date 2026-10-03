@@ -183,8 +183,17 @@ class VoicePipeline:
                     if sentence is None or context.cancellation_token.is_cancelled:
                         break
 
-                    await self._speak_sentence(sentence, context, is_first=not first_chunk_played)
-                    first_chunk_played = True
+                    try:
+                        await self._speak_sentence(sentence, context, is_first=not first_chunk_played)
+                        first_chunk_played = True
+                    except OperationCancelled:
+                        raise
+                    except Exception as err:
+                        logger.error("Failed to speak sentence", error=str(err), sentence=sentence)
+
+                # Wait for playback to finish outputting buffered audio
+                while self.playback.is_playing_audio and not context.cancellation_token.is_cancelled:
+                    await asyncio.sleep(0.05)
             finally:
                 if not collector_task.done():
                     collector_task.cancel()
@@ -199,6 +208,7 @@ class VoicePipeline:
             logger.error("Error during voice turn processing", error=str(exc), exc_info=True)
         finally:
             self._is_speaking_tts = False
+            await self.event_bus.publish(TTSFinished())
             if self._active_context == context:
                 self._active_context = None
 

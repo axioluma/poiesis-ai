@@ -164,6 +164,8 @@ class PoiesisApp:
             vad = SileroVAD(
                 event_bus=self.event_bus,
                 model_path=vad_model_path if vad_model_path.exists() else None,
+                threshold=0.65,
+                min_speech_ms=96,
             )
             stt = DeepgramStreamingSTT(event_bus=self.event_bus)
             playback = AudioPlayback()
@@ -241,75 +243,12 @@ class PoiesisApp:
     async def stream_voice_turn(self, user_text: str, context: ExecutionContext) -> AsyncIterator[str]:
         """
         Handler invoked by the voice pipeline to stream agent reasoning tokens.
-        Enforces policy layer evaluation before invoking the LLM.
+        Routes through process_text (ManagerAgent) so tools, specialist mode switches,
+        policies, and memory are uniformly applied.
         """
-        # 0. Intercept pending confirmation response
-        if self.confirmation_manager.is_waiting():
-            conf_res = self.confirmation_manager.handle_input(user_text)
-            if conf_res:
-                reply = "Confirmed. Proceeding." if conf_res.confirmed else "Cancelled. The action will not be performed."
-                yield reply
-                return
-
-        if not self.llm:
-            raise RuntimeError("LLM client not initialized.")
-
-        if context and hasattr(self, "settings") and self.settings:
-            context.privacy_mode = self.settings.PRIVACY_MODE
-
-        msg = Message(role=Role.USER, content=user_text)
-
-        # 1. Enforce Policy Layer
-        policy_res = await self.policy.evaluate_request(msg, context=context)
-        if not policy_res.allowed:
-            logger.warning("Voice request denied by policy", reason=policy_res.reason, text=user_text[:80])
-            yield policy_res.reason or "I cannot fulfill this request due to system policy."
-            return
-
-        # 1.5 Handle direct memory commands without delegation (TASK-025)
-        if self.memory_handler.is_memory_command(user_text):
-            response_text = await self.memory_handler.handle_command(user_text)
-            if response_text:
-                await self.conversation_store.save_turn(msg, session_id=context.session_id)
-                asst_msg = Message(role=Role.ASSISTANT, content=response_text)
-                await self.conversation_store.save_turn(asst_msg, session_id=context.session_id)
-                yield response_text
-                return
-
-        tools = self.tool_registry.get_schemas(context.current_agent)
-
-        # 2. Assemble Prompt with Persona, Recent Turns, and Retrieved Memory Context (< 2,500 tokens budget)
-        active_skin = self.skin_manager.get_active_skin(context.current_agent)
-        context.current_skin = active_skin.id
-        base_prompt = (
-            "You are Poiesis, a voice-first personal execution assistant. "
-            "Respond concisely, directly, and naturally. Never lecture or claim to be a generic large language model."
-        )
-        system_prompt = self.skin_manager.apply_skin_to_prompt(active_skin, base_prompt)
-        recent_turns = await self.conversation_store.get_recent_turns(
-            max_tokens=800,
-            session_id=context.session_id,
-        )
-        memory_ctx = await self.memory.get_relevant_context(user_text)
-        assembled_messages = self.memory.assemble_prompt(
-            system_prompt=system_prompt,
-            tools_schema=tools,
-            recent_turns=recent_turns,
-            memory_context=memory_ctx,
-            user_message=user_text,
-        )
-
-        # Save user turn to SQLite audit store
-        await self.conversation_store.save_turn(msg, session_id=context.session_id)
-
-        tokens: List[str] = []
-        async for token in self.llm.stream(assembled_messages, context=context):
-            tokens.append(token)
-            yield token
-
-        # Save assistant turn to SQLite audit store
-        asst_msg = Message(role=Role.ASSISTANT, content="".join(tokens))
-        await self.conversation_store.save_turn(asst_msg, session_id=context.session_id)
+        response = await self.process_text(user_text, context=context)
+        if response and response.content:
+            yield response.content
 
     async def process_text(
         self,

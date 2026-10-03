@@ -185,3 +185,16 @@ async def test_stt_finalize_sends_finalize_type():
         for m in sent_messages
     ), f"No Finalize sent. Messages: {sent_messages}"
 
+
+def test_stt_keyword_boosting_url():
+    """Verify DeepgramStreamingSTT incorporates keyword boosting into WS URL."""
+    from poiesis.voice.stt.deepgram import build_deepgram_ws_url
+
+    url = build_deepgram_ws_url(keywords=["Kooki:2", "Kairo:2", "Poiesis:2"])
+    assert "keywords=Kooki%3A2" in url or "keywords=Kooki:2" in url
+    assert "keywords=Kairo%3A2" in url or "keywords=Kairo:2" in url
+
+    client = DeepgramStreamingSTT(api_key="test_key", keywords=["Kooki:3"])
+    assert "keywords=Kooki%3A3" in client.ws_url or "keywords=Kooki:3" in client.ws_url
+
+

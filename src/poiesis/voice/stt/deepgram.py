@@ -5,7 +5,8 @@ transcripts to the internal event bus.
 """
 import asyncio
 import json
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
+import urllib.parse
 import websockets
 from poiesis.config import settings
 from poiesis.core.credentials import CredentialStore, get_credential_store
@@ -16,11 +17,37 @@ from poiesis.observability.logging import get_logger
 
 logger = get_logger("voice.stt.deepgram")
 
-DEFAULT_DEEPGRAM_WS_URL = (
-    "wss://api.deepgram.com/v1/listen?"
-    "encoding=linear16&sample_rate=16000&channels=1&"
-    "model=nova-2&smart_format=true&interim_results=true&endpointing=300"
-)
+DEFAULT_KEYWORDS = ["Kooki:2", "Kairo:2", "Poiesis:2"]
+
+
+def build_deepgram_ws_url(
+    base_url: str = "wss://api.deepgram.com/v1/listen",
+    encoding: str = "linear16",
+    sample_rate: int = 16000,
+    channels: int = 1,
+    model: str = "nova-2",
+    smart_format: bool = True,
+    interim_results: bool = True,
+    endpointing: int = 300,
+    keywords: Optional[List[str]] = None,
+) -> str:
+    """Build Deepgram listen WebSocket URL with query parameters including keyword boosting."""
+    params = [
+        ("encoding", encoding),
+        ("sample_rate", str(sample_rate)),
+        ("channels", str(channels)),
+        ("model", model),
+        ("smart_format", "true" if smart_format else "false"),
+        ("interim_results", "true" if interim_results else "false"),
+        ("endpointing", str(endpointing)),
+    ]
+    kws = keywords if keywords is not None else DEFAULT_KEYWORDS
+    for kw in kws:
+        params.append(("keywords", kw))
+    return f"{base_url}?{urllib.parse.urlencode(params)}"
+
+
+DEFAULT_DEEPGRAM_WS_URL = build_deepgram_ws_url()
 
 # Deepgram closes idle WebSocket connections after ~10-12 seconds with no audio.
 # We send a KeepAlive ping every 8 seconds to reset the server-side idle timer.
@@ -38,12 +65,18 @@ class DeepgramStreamingSTT:
     def __init__(
         self,
         api_key: Optional[str] = None,
-        ws_url: str = DEFAULT_DEEPGRAM_WS_URL,
+        ws_url: Optional[str] = None,
+        keywords: Optional[List[str]] = None,
         event_bus: Optional[EventBus] = None,
         credential_store: Optional[CredentialStore] = None,
     ) -> None:
         self._explicit_key = api_key
-        self.ws_url = ws_url
+        if ws_url:
+            self.ws_url = ws_url
+        elif keywords is not None:
+            self.ws_url = build_deepgram_ws_url(keywords=keywords)
+        else:
+            self.ws_url = DEFAULT_DEEPGRAM_WS_URL
         self.event_bus = event_bus
         self.credential_store = credential_store or get_credential_store()
 

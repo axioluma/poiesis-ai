@@ -507,5 +507,32 @@ async def test_time_and_date_inquiry_deterministic_fast_path(tmp_path: Path):
         await db.disconnect()
 
 
+@pytest.mark.asyncio
+async def test_manager_natural_switching_phrases():
+    """
+    Verify natural phrasing for switching to organizer and back to manager:
+    - 'change to kooki', 'change agent to kooki', 'switch to kooki' all match
+    - 'change to cookie' DOES NOT match (cookie excluded from regex, handled via Deepgram keywords)
+    - 'change to manager', 'switch to manager', 'change to kairo', 'back to kairo' all match exit
+    """
+    from poiesis.manager.manager import RE_SWITCH_TO_ORGANIZER, RE_SWITCH_TO_MANAGER
 
+    # Organizer switches
+    assert RE_SWITCH_TO_ORGANIZER.search("change to kooki") is not None
+    assert RE_SWITCH_TO_ORGANIZER.search("change agent to kooki") is not None
+    assert RE_SWITCH_TO_ORGANIZER.search("switch to kooki") is not None
+    assert RE_SWITCH_TO_ORGANIZER.search("swap to kooki") is not None
+    assert RE_SWITCH_TO_ORGANIZER.search("talk to kooki") is not None
+    assert RE_SWITCH_TO_ORGANIZER.search("change to the organizer") is not None
 
+    # Crucial user requirement: cookie must NOT match regex
+    assert RE_SWITCH_TO_ORGANIZER.search("change to cookie") is None
+    assert RE_SWITCH_TO_ORGANIZER.search("switch to cookie") is None
+
+    # Manager switches (exit specialist mode)
+    assert RE_SWITCH_TO_MANAGER.search("change to manager") is not None
+    assert RE_SWITCH_TO_MANAGER.search("switch to manager") is not None
+    assert RE_SWITCH_TO_MANAGER.search("change to kairo") is not None
+    assert RE_SWITCH_TO_MANAGER.search("switch to kairo") is not None
+    assert RE_SWITCH_TO_MANAGER.search("back to manager") is not None
+    assert RE_SWITCH_TO_MANAGER.search("back to kairo") is not None

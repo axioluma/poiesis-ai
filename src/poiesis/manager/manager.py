@@ -27,8 +27,14 @@ logger = get_logger("manager.agent")
 DEFAULT_PROMPT_PATH = Path(__file__).parent / "prompts" / "manager.txt"
 
 RE_SWITCH_TO_ORGANIZER = re.compile(
-    r"\b(?:switch|talk|connect|speak)\s+(?:to|with)\s+(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organizer|kooki)\b|"
-    r"\b(?:i\s+want\s+to\s+talk\s+to\s+(?:my\s+)?(?:the\s+)?(organizer|kooki))\b",
+    r"\b(?:switch|change|swap|talk|connect|speak)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:to|with)\s+(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organizer|kooki)\b|"
+    r"\b(?:i\s+want\s+to\s+(?:talk|speak)\s+to\s+(?:my\s+)?(?:the\s+)?(organizer|kooki))\b",
+    re.IGNORECASE,
+)
+
+RE_SWITCH_TO_MANAGER = re.compile(
+    r"\b(?:switch|change|swap|talk|connect|speak|return|go)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:back\s+)?(?:to|with)\s+(?:my\s+)?(?:the\s+)?(manager|kairo)\b|"
+    r"\b(?:back\s+to\s+(?:the\s+)?(manager|kairo))\b",
     re.IGNORECASE,
 )
 
@@ -194,11 +200,12 @@ class ManagerAgent(BaseAgent):
     async def is_specialist_exit(self, message: Message, context: Optional[ExecutionContext] = None) -> bool:
         """
         Check if the incoming message signals an exit from specialist mode.
-        Uses the LLM to classify exit intent (TASK-027), with a deterministic fast-path for common phrases.
+        Uses fast deterministic regex / phrase matching (< 1 ms), falling back to LLM intent classifier (TASK-027).
         """
-        cleaned = message.content.strip().lower().rstrip(".,!?")
+        user_text = message.content.strip()
+        cleaned = user_text.lower().rstrip(".,!?")
         fast_exits = {"thanks", "thank you", "back to manager", "go back", "that's all", "exit", "done", "bye"}
-        if cleaned in fast_exits:
+        if cleaned in fast_exits or RE_SWITCH_TO_MANAGER.search(user_text):
             return True
 
         if not self.llm:

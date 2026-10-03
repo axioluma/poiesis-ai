@@ -73,9 +73,26 @@ def test_tts_factory_resolution():
     deepgram_provider = factory.get_provider("deepgram")
     assert isinstance(deepgram_provider, DeepgramTTSProvider)
 
-    # Convenience getter uses default settings
+    # Convenience getter resolves valid configured provider
     default_provider = get_tts_provider()
-    assert isinstance(default_provider, DeepgramTTSProvider)
+    assert isinstance(default_provider, (DeepgramTTSProvider, EdgeTTSProvider))
+
+
+def test_edge_tts_voice_resolution():
+    """Verify EdgeTTSProvider maps Deepgram voices and falls back cleanly."""
+    provider = EdgeTTSProvider(default_voice="en-US-JennyNeural")
+
+    # Deepgram Aura mappings
+    assert provider._resolve_voice("aura-asteria-en") == "en-US-JennyNeural"
+    assert provider._resolve_voice("aura-luna-en") == "en-US-AnaNeural"
+    assert provider._resolve_voice("aura-orion-en") == "en-US-GuyNeural"
+
+    # Valid Edge Neural voice preservation
+    assert provider._resolve_voice("en-GB-SoniaNeural") == "en-GB-SoniaNeural"
+
+    # Fallback on unknown voice or None
+    assert provider._resolve_voice("invalid-voice-name") == "en-US-JennyNeural"
+    assert provider._resolve_voice(None) == "en-US-JennyNeural"
 
 
 def test_tts_factory_unknown_provider_raises():

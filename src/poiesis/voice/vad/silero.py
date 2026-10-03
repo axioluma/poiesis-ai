@@ -15,7 +15,7 @@ from poiesis.observability.logging import get_logger
 
 logger = get_logger("voice.vad")
 
-DEFAULT_THRESHOLD = 0.5            # Speech probability threshold (0.0 to 1.0)
+DEFAULT_THRESHOLD = 0.65           # Speech probability threshold (0.0 to 1.0)
 DEFAULT_SAMPLE_RATE = 16000        # 16 kHz
 DEFAULT_FRAME_SIZE = 512           # 512 samples (~32 ms at 16 kHz)
 DEFAULT_SILENCE_MS = 600           # 600 ms of silence to declare speech ended
@@ -34,11 +34,13 @@ class SileroVAD:
         model_path: Optional[Path] = None,
         threshold: float = DEFAULT_THRESHOLD,
         silence_duration_ms: int = DEFAULT_SILENCE_MS,
+        min_speech_ms: int = 0,
         event_bus: Optional[EventBus] = None,
         session: Optional[Any] = None,
     ) -> None:
         self.threshold = threshold
         self.silence_duration_ms = silence_duration_ms
+        self.min_speech_ms = min_speech_ms
         self.event_bus = event_bus
         self.model_path = model_path
         self._session = session
@@ -46,9 +48,11 @@ class SileroVAD:
         # Frame duration at 16 kHz: 512 samples / 16 samples per ms = 32 ms
         self._ms_per_chunk = int(DEFAULT_FRAME_SIZE / (DEFAULT_SAMPLE_RATE / 1000))
         self._silence_chunks_threshold = int(self.silence_duration_ms / self._ms_per_chunk)
+        self._min_speech_chunks = max(1, int(self.min_speech_ms / self._ms_per_chunk)) if self.min_speech_ms > 0 else 1
 
         # State machine tracking
         self._is_speaking = False
+        self._speech_chunk_count = 0
         self._silence_chunk_count = 0
         self._pre_buffer: deque[bytes] = deque(maxlen=PRE_SPEECH_BUFFER_CHUNKS)
 
@@ -78,6 +82,7 @@ class SileroVAD:
         self._state = np.zeros((2, 1, 128), dtype=np.float32)
         self._context = np.zeros(64, dtype=np.float32)
         self._is_speaking = False
+        self._speech_chunk_count = 0
         self._silence_chunk_count = 0
         self._pre_buffer.clear()
 
@@ -138,13 +143,23 @@ class SileroVAD:
             # Active speech detected
             self._silence_chunk_count = 0
             if not self._is_speaking:
-                self._is_speaking = True
-                transition = "speech_started"
-                logger.info("Speech onset detected by VAD", probability=round(prob, 2))
-                if self.event_bus:
-                    await self.event_bus.publish(SpeechStarted())
+                self._speech_chunk_count += 1
+                self._pre_buffer.append(chunk)
+                if self._speech_chunk_count >= self._min_speech_chunks:
+                    self._is_speaking = True
+                    transition = "speech_started"
+                    logger.info(
+                        "Speech onset detected by VAD",
+                        probability=round(prob, 2),
+                        chunks=self._speech_chunk_count,
+                    )
+                    if self.event_bus:
+                        await self.event_bus.publish(SpeechStarted())
+            else:
+                pass
         else:
             # Silence detected
+            self._speech_chunk_count = 0
             if self._is_speaking:
                 self._silence_chunk_count += 1
                 if self._silence_chunk_count >= self._silence_chunks_threshold:
