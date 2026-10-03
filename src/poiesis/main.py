@@ -8,6 +8,9 @@ from poiesis.interfaces.repl import TextREPL
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Poiesis - Personal Execution Assistant")
     parser.add_argument("--text", action="store_true", help="Launch interactive text REPL interface")
+    parser.add_argument("--api", action="store_true", help="Launch FastAPI server for Tauri Floating HUD client")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="API server host (default: 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=8000, help="API server port (default: 8000)")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logs and routing traces")
     parser.add_argument("--no-voice", action="store_true", help="Disable audio capture/playback")
     parser.add_argument("--no-barge-in", action="store_true", help="Disable barge-in to prevent echo feedback when using laptop speakers without headphones")
@@ -57,6 +60,12 @@ async def run_app(args: argparse.Namespace) -> None:
 
 def main() -> None:
     args = parse_args()
+    if args.api:
+        from poiesis.interfaces.api.server import run_server
+        print(f"✨ Launching Poiesis API Server on http://{args.host}:{args.port}...")
+        run_server(host=args.host, port=args.port)
+        return
+
     try:
         asyncio.run(run_app(args))
     except KeyboardInterrupt:

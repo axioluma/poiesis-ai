@@ -60,10 +60,110 @@ uv run poiesis --text --debug
 
 ---
 
-## 4. Useful Flags & Overrides
+## 4. Running the Floating HUD (Tauri Desktop App)
+
+Poiesis includes a sleek, floating glassmorphic desktop HUD built with Tauri v2, React, TypeScript, and Tailwind CSS.
+
+### System Prerequisites (Linux / Ubuntu)
+
+Before running Tauri for the first time, ensure the required webkit and graphics dependencies are installed:
+
+```bash
+sudo apt update && sudo apt install -y \
+  libwebkit2gtk-4.1-dev \
+  build-essential \
+  curl \
+  wget \
+  file \
+  libssl-dev \
+  libgtk-3-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev
+```
+
+Ensure Node dependencies are installed:
+```bash
+npm --prefix ui install
+```
+
+---
+
+### Step 1: Start the Backend API Server
+
+The desktop HUD communicates with the Poiesis runtime via local HTTP and SSE (Server-Sent Events) on `http://127.0.0.1:8000`:
+
+```bash
+uv run poiesis --api
+```
+
+*(Optional: use `--port 8000` or `--debug` for verbose routing traces).*
+
+---
+
+### Step 2: Launch the Native Desktop HUD
+
+In a separate terminal window, launch the Tauri desktop client:
+
+```bash
+cargo tauri dev
+```
+
+*Or via npm:*
+```bash
+npm --prefix ui run tauri dev
+```
+
+This will automatically launch the Vite dev server (`http://localhost:1420`), compile the Rust Tauri wrapper, and display the transparent, draggable floating HUD.
+
+---
+
+### Alternative: Browser Web Preview
+
+To test or develop the frontend inside your standard web browser without compiling Tauri:
+
+1. Ensure the API server is running:
+   ```bash
+   uv run poiesis --api
+   ```
+2. Start the web frontend:
+   ```bash
+   npm --prefix ui run dev
+   ```
+3. Open **`http://localhost:1420`** in your browser.
+
+---
+
+### Building for Production (Desktop Binary / AppImage / Deb)
+
+To compile an optimized, standalone production release:
+
+```bash
+cargo tauri build
+```
+
+Bundled installers and binaries will be generated under:
+`src-tauri/target/release/bundle/`
+
+---
+
+### Key HUD Features & Controls
+
+- **Draggable Window**: Click and drag anywhere on the header bar or capsule surface to reposition the HUD.
+- **Agent Switcher**: Click the avatar or identity label to dynamically toggle between **Manager (Kairo)** and **Organizer (Kooki)** modes.
+- **Privacy & Intelligence Mode**: Click the mode indicator (🔒 **Privacy** | ⚖️ **Balanced** | ⚡ **Intelligence**) in the header to open the tradeoff popover and switch between local-only and cloud reasoning models on the fly.
+- **Compact Capsule**: Click the minimize/collapse icon (`_` / `⤢`) to reduce the HUD to a compact floating pill. Click the expand button to return to the full HUD.
+- **Confirmation Dialogs**: Destructive or high-risk actions (Tier 3 & Tier 4) display real-time approval modals with a 30s auto-cancel visual countdown bar. You can confirm via mouse click, keyboard (`Enter` / `Esc`), or voice ("Yes" / "Cancel").
+- **Interactive Input Bar**: Submit text queries directly from the bottom input bar while monitoring live streaming STT speech transcripts.
+
+---
+
+## 5. Useful Flags & Overrides
 
 | Action | Command |
 | :--- | :--- |
+| **Launch Floating HUD Backend API** | `uv run poiesis --api` |
+| **Launch Desktop HUD (Tauri)** | `cargo tauri dev` |
+| **Launch Web HUD Preview** | `npm --prefix ui run dev` |
 | **Use Free Edge TTS** | `TTS_PROVIDER=edge uv run poiesis --no-barge-in` |
 | **Use Deepgram TTS** | `TTS_PROVIDER=deepgram uv run poiesis --no-barge-in` |
 | **Run without Voice/Audio** | `uv run poiesis --no-voice` |
@@ -71,9 +171,9 @@ uv run poiesis --text --debug
 
 ---
 
-## 5. Running the Test Suite
+## 6. Running the Test Suite
 
-Run all unit tests across database, LLM, audio, VAD, STT, and voice pipeline:
+Run all 304+ unit and integration tests across database, LLM, audio, VAD, STT, skins, API, and voice pipeline:
 
 ```bash
 uv run pytest
