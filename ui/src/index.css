@@ -4,6 +4,64 @@
 
 :root {
   color-scheme: dark;
+
+  /* Default CSS Variables (Kairo Cyan Skin) */
+  --hud-accent: #0ea5e9;
+  --hud-accent-rgb: 14, 165, 233;
+  --hud-accent-glow: rgba(14, 165, 233, 0.4);
+  --hud-accent-gradient-start: rgba(14, 165, 233, 0.22);
+  --hud-accent-gradient-end: rgba(2, 132, 199, 0.08);
+  --hud-border-accent: rgba(56, 189, 248, 0.35);
+  --hud-avatar-bg: rgba(14, 165, 233, 0.25);
+  --hud-avatar-text: #e0f2fe;
+  --hud-avatar-border: rgba(56, 189, 248, 0.5);
+  --hud-text-accent: #38bdf8;
+
+  /* Glass Surface Palette */
+  --hud-glass-bg: rgba(15, 23, 42, 0.82);
+  --hud-glass-border: rgba(255, 255, 255, 0.12);
+  --hud-glass-blur: 20px;
+  --hud-glass-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.6);
+
+  /* Inner Elements */
+  --hud-capsule-bg: rgba(15, 23, 42, 0.85);
+  --hud-pill-bg: rgba(30, 41, 59, 0.6);
+  --hud-pill-border: rgba(255, 255, 255, 0.08);
+  --hud-header-bg: rgba(15, 23, 42, 0.65);
+  --hud-input-bg: rgba(15, 23, 42, 0.85);
+
+  /* Typography */
+  --hud-text-primary: #f8fafc;
+  --hud-text-secondary: #94a3b8;
+  --hud-text-muted: #64748b;
+}
+
+/* Kairo Skin Theme */
+[data-skin="kairo"], .theme-kairo {
+  --hud-accent: #0ea5e9;
+  --hud-accent-rgb: 14, 165, 233;
+  --hud-accent-glow: rgba(14, 165, 233, 0.45);
+  --hud-accent-gradient-start: rgba(14, 165, 233, 0.25);
+  --hud-accent-gradient-end: rgba(2, 132, 199, 0.08);
+  --hud-border-accent: rgba(56, 189, 248, 0.4);
+  --hud-avatar-bg: rgba(14, 165, 233, 0.25);
+  --hud-avatar-text: #e0f2fe;
+  --hud-avatar-border: rgba(56, 189, 248, 0.55);
+  --hud-text-accent: #38bdf8;
+}
+
+/* Kooki Skin Theme */
+[data-skin="kooki"], .theme-kooki {
+  --hud-accent: #a855f7;
+  --hud-accent-rgb: 168, 85, 247;
+  --hud-accent-glow: rgba(168, 85, 247, 0.45);
+  --hud-accent-gradient-start: rgba(168, 85, 247, 0.25);
+  --hud-accent-gradient-end: rgba(126, 34, 206, 0.08);
+  --hud-border-accent: rgba(192, 132, 252, 0.4);
+  --hud-avatar-bg: rgba(168, 85, 247, 0.25);
+  --hud-avatar-text: #f3e8ff;
+  --hud-avatar-border: rgba(192, 132, 252, 0.55);
+  --hud-text-accent: #c084fc;
 }
 
 body {
@@ -12,22 +70,45 @@ body {
   background-color: transparent !important;
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   user-select: none;
+  overflow: hidden;
 }
 
-/* Glassmorphism background utilities */
+/* Glassmorphism styling using CSS variables */
 .glass-panel {
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+  background: var(--hud-glass-bg);
+  backdrop-filter: blur(var(--hud-glass-blur));
+  -webkit-backdrop-filter: blur(var(--hud-glass-blur));
+  border: 1px solid var(--hud-border-accent);
+  box-shadow: var(--hud-glass-shadow), 0 0 24px -4px var(--hud-accent-glow);
+}
+
+.glass-capsule {
+  background: var(--hud-capsule-bg);
+  backdrop-filter: blur(var(--hud-glass-blur));
+  -webkit-backdrop-filter: blur(var(--hud-glass-blur));
+  border: 1px solid var(--hud-border-accent);
+  box-shadow: var(--hud-glass-shadow), 0 0 20px -4px var(--hud-accent-glow);
 }
 
 .glass-pill {
-  background: rgba(30, 41, 59, 0.65);
+  background: var(--hud-pill-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--hud-pill-border);
+}
+
+.glass-header {
+  background: linear-gradient(to right, var(--hud-accent-gradient-start), var(--hud-accent-gradient-end));
+}
+
+.hud-avatar {
+  background: var(--hud-avatar-bg);
+  color: var(--hud-avatar-text);
+  border: 1px solid var(--hud-avatar-border);
+}
+
+.hud-text-accent {
+  color: var(--hud-text-accent);
 }
 
 /* Custom subtle scrollbar */
@@ -43,4 +124,32 @@ body {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.3);
+}
+
+/* Voice Waveform animation helpers */
+@keyframes voice-wave {
+  0%, 100% {
+    height: 6px;
+    opacity: 0.4;
+  }
+  50% {
+    height: 20px;
+    opacity: 1;
+  }
+}
+
+.animate-voice-wave-1 {
+  animation: voice-wave 0.8s ease-in-out infinite;
+}
+
+.animate-voice-wave-2 {
+  animation: voice-wave 0.6s ease-in-out infinite 0.15s;
+}
+
+.animate-voice-wave-3 {
+  animation: voice-wave 0.75s ease-in-out infinite 0.3s;
+}
+
+.animate-voice-wave-4 {
+  animation: voice-wave 0.65s ease-in-out infinite 0.45s;
 }

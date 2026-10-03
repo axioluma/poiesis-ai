@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Poiesis HUD",
         "width": 420,
         "height": 640,
