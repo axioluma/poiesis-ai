@@ -124,9 +124,15 @@ class VoicePipeline:
             return
 
         logger.info("Processing user utterance", text=text)
-        # Cancel any prior active turn task
+        # Cancel any prior active turn context and task cleanly
+        if self._active_context:
+            self._active_context.cancellation_token.cancel()
         if self._turn_task and not self._turn_task.done():
             self._turn_task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(self._turn_task), timeout=0.08)
+            except (asyncio.CancelledError, asyncio.TimeoutError, Exception):
+                pass
 
         # Create fresh execution context for this turn
         ctx = ExecutionContext(session_id=self.session_id)

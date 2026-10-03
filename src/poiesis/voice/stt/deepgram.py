@@ -86,6 +86,9 @@ class DeepgramStreamingSTT:
         self._is_connected = False
         self._should_run = False
         self._is_reconnecting = False
+        self._reconnect_lock = asyncio.Lock()
+        self._backoff_delay = 1.0
+        self._max_backoff_delay = 10.0
         self._last_final_transcript = ""
 
     async def _resolve_api_key(self) -> str:
@@ -131,6 +134,7 @@ class DeepgramStreamingSTT:
         try:
             self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
             self._is_connected = True
+            self._backoff_delay = 1.0  # Reset backoff delay on fresh connection
             logger.info("Connected to Deepgram streaming STT WebSocket")
             self._start_background_tasks()
         except Exception as exc:
@@ -139,23 +143,38 @@ class DeepgramStreamingSTT:
             raise VoiceError(f"Deepgram WebSocket connection failed: {exc}") from exc
 
     async def _reconnect(self) -> None:
-        """Attempt automatic reconnection if connection dropped unexpectedly."""
-        if not self._should_run or self._is_connected or self._is_reconnecting:
+        """Attempt automatic reconnection with exponential backoff if connection dropped unexpectedly."""
+        if not self._should_run or self._is_connected or self._is_reconnecting or self._reconnect_lock.locked():
             return
+
         self._is_reconnecting = True
-        logger.info("Reconnecting to Deepgram streaming STT...")
-        try:
-            api_key = await self._resolve_api_key()
-            headers = {"Authorization": f"Token {api_key}"}
-            self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
-            self._is_connected = True
-            logger.info("Reconnected to Deepgram streaming STT WebSocket")
-            self._start_background_tasks()
-        except Exception as exc:
-            logger.warning("Deepgram reconnection attempt failed, will retry on next audio", error=str(exc))
-            self._is_connected = False
-        finally:
-            self._is_reconnecting = False
+        async with self._reconnect_lock:
+            try:
+                logger.info(
+                    "Reconnecting to Deepgram streaming STT with backoff...",
+                    backoff_delay_s=round(self._backoff_delay, 1),
+                )
+                await asyncio.sleep(self._backoff_delay)
+                if not self._should_run or self._is_connected:
+                    return
+
+                api_key = await self._resolve_api_key()
+                headers = {"Authorization": f"Token {api_key}"}
+                self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
+                self._is_connected = True
+                self._backoff_delay = 1.0  # Reset backoff on success
+                logger.info("Reconnected to Deepgram streaming STT WebSocket")
+                self._start_background_tasks()
+            except Exception as exc:
+                self._backoff_delay = min(self._backoff_delay * 2.0, self._max_backoff_delay)
+                logger.warning(
+                    "Deepgram reconnection attempt failed, backing off",
+                    next_retry_in_s=round(self._backoff_delay, 1),
+                    error=str(exc),
+                )
+                self._is_connected = False
+            finally:
+                self._is_reconnecting = False
 
     async def disconnect(self) -> None:
         """Close WebSocket connection and cancel all background tasks."""

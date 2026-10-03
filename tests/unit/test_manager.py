@@ -536,3 +536,56 @@ async def test_manager_natural_switching_phrases():
     assert RE_SWITCH_TO_MANAGER.search("switch to kairo") is not None
     assert RE_SWITCH_TO_MANAGER.search("back to manager") is not None
     assert RE_SWITCH_TO_MANAGER.search("back to kairo") is not None
+
+
+@pytest.mark.asyncio
+async def test_manager_publishes_agent_and_skin_changed_on_switch(tmp_path: Path):
+    """
+    Verify that switching to Organizer and back to Manager publishes AgentChanged and SkinChanged events to EventBus.
+    """
+    from poiesis.core.event_bus import EventBus
+    from poiesis.core.events import AgentChanged, SkinChanged
+
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        bus = EventBus()
+        agent_events: list[AgentChanged] = []
+        skin_events: list[SkinChanged] = []
+
+        bus.subscribe(AgentChanged, lambda e: agent_events.append(e))
+        bus.subscribe(SkinChanged, lambda e: skin_events.append(e))
+
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        manager = ManagerAgent(
+            llm=MockLLMClient(),
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+            event_bus=bus,
+        )
+
+        ctx = ExecutionContext(session_id="test_switch_events")
+
+        # 1. Switch to Kooki
+        await manager.run(Message(role=Role.USER, content="Change to Kooki"), context=ctx)
+        assert len(agent_events) == 1
+        assert agent_events[0].from_agent == "manager"
+        assert agent_events[0].to_agent == "organizer"
+        assert agent_events[0].skin_id == "kooki"
+        assert len(skin_events) == 1
+        assert skin_events[0].skin_id == "kooki"
+
+        # 2. Switch back to Manager
+        await manager.run(Message(role=Role.USER, content="Back to Manager"), context=ctx)
+        assert len(agent_events) == 2
+        assert agent_events[1].from_agent == "organizer"
+        assert agent_events[1].to_agent == "manager"
+        assert agent_events[1].skin_id == "kairo"
+        assert len(skin_events) == 2
+        assert skin_events[1].skin_id == "kairo"
+    finally:
+        await db.disconnect()
+

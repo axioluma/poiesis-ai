@@ -10,6 +10,8 @@ from typing import Any, Dict, List, Optional
 from poiesis.core.agent import BaseAgent
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
+from poiesis.core.event_bus import EventBus
+from poiesis.core.events import AgentChanged, SkinChanged
 from poiesis.core.message import Message, Response, Role, ToolCall
 from poiesis.core.tool import ToolResult
 from poiesis.core.tool_registry import ToolRegistry, ToolSchema
@@ -112,6 +114,7 @@ class ManagerAgent(BaseAgent):
         organizer: Optional[BaseAgent] = None,
         router: Optional[Any] = None,
         skin_manager: Optional[SkinManager] = None,
+        event_bus: Optional[EventBus] = None,
     ) -> None:
         self._llm = llm
         self.memory_service = memory_service
@@ -122,6 +125,7 @@ class ManagerAgent(BaseAgent):
         self._explicit_organizer = organizer
         self.router = router or ManagerRouter(llm=self._llm)
         self.skin_manager = skin_manager or get_skin_manager()
+        self.event_bus = event_bus
 
         # Specialist mode state (TASK-027 foundation)
         self.current_mode: str = "manager"
@@ -129,6 +133,47 @@ class ManagerAgent(BaseAgent):
         # Load system prompt
         self.prompt_path = prompt_path or DEFAULT_PROMPT_PATH
         self.system_prompt = system_prompt or self._load_prompt(self.prompt_path)
+
+    async def _publish_agent_change(
+        self,
+        from_agent: str,
+        to_agent: str,
+        skin_id: str,
+        skin_name: str,
+        accent_color: Optional[str] = None,
+    ) -> None:
+        """Publish AgentChanged and SkinChanged events to EventBus to notify HUD (TASK-044)."""
+        if not self.event_bus:
+            return
+
+        skin_obj = self.skin_manager.get_skin(skin_id) if self.skin_manager else None
+        voice_id = skin_obj.voice_id if skin_obj else None
+        color = accent_color or (skin_obj.accent_color if skin_obj else None)
+        avatar = skin_obj.avatar_path if skin_obj else None
+
+        await self.event_bus.publish(
+            AgentChanged(
+                from_agent=from_agent,
+                to_agent=to_agent,
+                skin_id=skin_id,
+                skin_name=skin_name,
+                voice_id=voice_id,
+                accent_color=color,
+                avatar_path=avatar,
+            )
+        )
+        if skin_obj:
+            await self.event_bus.publish(
+                SkinChanged(
+                    agent_type=to_agent,
+                    skin_id=skin_obj.id,
+                    name=skin_obj.name,
+                    voice_id=skin_obj.voice_id,
+                    accent_color=skin_obj.accent_color,
+                    avatar_path=skin_obj.avatar_path,
+                    personality_prompt=skin_obj.personality_prompt,
+                )
+            )
 
     @property
     def llm(self) -> BaseLLMClient:
@@ -273,6 +318,13 @@ class ManagerAgent(BaseAgent):
                 self.current_mode = "manager"
                 ctx.current_agent = "manager"
                 ctx.current_skin = mgr_skin_id
+                await self._publish_agent_change(
+                    from_agent="organizer",
+                    to_agent="manager",
+                    skin_id=mgr_skin_id,
+                    skin_name=mgr_skin_name,
+                    accent_color=mgr_skin.accent_color if mgr_skin else None,
+                )
                 reply = "Switched back to Manager. How can I help?"
                 if self.conversation_store:
                     await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -313,6 +365,13 @@ class ManagerAgent(BaseAgent):
             self.current_mode = "organizer"
             ctx.current_agent = "organizer"
             ctx.current_skin = org_skin_id
+            await self._publish_agent_change(
+                from_agent="manager",
+                to_agent="organizer",
+                skin_id=org_skin_id,
+                skin_name=org_skin_name,
+                accent_color=org_skin.accent_color if org_skin else None,
+            )
             reply = f"Switched to Organizer ({org_skin_name}). How can I help with your tasks or schedule?"
             if self.conversation_store:
                 await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -476,6 +535,13 @@ class ManagerAgent(BaseAgent):
                     skin_name = skin_obj.name if skin_obj else skin.capitalize()
                     ctx.current_agent = specialist
                     ctx.current_skin = skin
+                    await self._publish_agent_change(
+                        from_agent="manager",
+                        to_agent=specialist,
+                        skin_id=skin,
+                        skin_name=skin_name,
+                        accent_color=skin_obj.accent_color if skin_obj else None,
+                    )
                     reply = f"Switched to {specialist.capitalize()} ({skin_name}). How can I help with your tasks or schedule?"
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)

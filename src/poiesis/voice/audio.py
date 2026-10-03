@@ -20,6 +20,9 @@ DEFAULT_CHUNK_SIZE = 512     # 512 samples = 32 ms per chunk (matches Silero VAD
 DTYPE = "int16"              # 16-bit linear PCM
 
 
+MAX_CAPTURE_QUEUE_SIZE = 50  # 50 chunks * 32 ms = 1.6s max buffer to prevent audio lag drift
+
+
 class AudioCapture:
     """Captures microphone audio asynchronously and yields 16 kHz mono int16 PCM frames."""
 
@@ -39,6 +42,20 @@ class AudioCapture:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_running = False
 
+    def _enqueue_chunk(self, raw_bytes: bytes) -> None:
+        """Enqueue frame, dropping oldest frame if buffer is full to prevent audio latency drift."""
+        if not self._is_running or self._queue is None:
+            return
+        if self._queue.full():
+            try:
+                self._queue.get_nowait()
+            except Exception:
+                pass
+        try:
+            self._queue.put_nowait(raw_bytes)
+        except Exception:
+            pass
+
     def _audio_callback(
         self,
         indata: np.ndarray,
@@ -52,7 +69,7 @@ class AudioCapture:
 
         if self._is_running and self._queue is not None and self._loop is not None:
             raw_bytes = indata.tobytes()
-            self._loop.call_soon_threadsafe(self._queue.put_nowait, raw_bytes)
+            self._loop.call_soon_threadsafe(self._enqueue_chunk, raw_bytes)
 
     async def start(self) -> None:
         """Open the microphone stream at 16 kHz and start capturing."""
@@ -60,7 +77,7 @@ class AudioCapture:
             return
 
         self._loop = asyncio.get_running_loop()
-        self._queue = asyncio.Queue()
+        self._queue = asyncio.Queue(maxsize=MAX_CAPTURE_QUEUE_SIZE)
         self._is_running = True
 
         try:

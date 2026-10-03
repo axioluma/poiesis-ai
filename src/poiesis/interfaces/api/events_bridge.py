@@ -89,7 +89,15 @@ class EventSSEBridge:
             try:
                 queue.put_nowait(message)
             except asyncio.QueueFull:
-                logger.warning("Subscriber queue full, dropping event", event=event_name)
+                try:
+                    queue.get_nowait()
+                except Exception:
+                    pass
+                try:
+                    queue.put_nowait(message)
+                except Exception:
+                    pass
+                logger.warning("Subscriber queue full, evicted oldest event", event=event_name)
 
     def _resolve_event_name(self, event: Event) -> str:
         """Derive standard lower_snake_case event type name."""

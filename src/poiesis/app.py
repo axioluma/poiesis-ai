@@ -111,6 +111,7 @@ class PoiesisApp:
                 memory_handler=self.memory_handler,
                 organizer=self._organizer,
                 skin_manager=self.skin_manager,
+                event_bus=self.event_bus,
             )
             if not self.agent_registry.has("organizer"):
                 self.agent_registry.register(self._organizer)
