@@ -15,6 +15,8 @@ import {
   Minimize2,
   Wrench,
   Radio,
+  User,
+  Bot,
 } from "lucide-react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
@@ -57,9 +59,13 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [inputText, setInputText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Live Transcript State (TASK-042)
   const [partialTranscript, setPartialTranscript] = useState("");
   const [finalTranscript, setFinalTranscript] = useState("");
-  const [lastResponse, setLastResponse] = useState("");
+  const [assistantResponse, setAssistantResponse] = useState("");
+  const [isFading, setIsFading] = useState(false);
+
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [currentAction, setCurrentAction] = useState<CurrentActionData | null>(null);
   
@@ -67,6 +73,34 @@ export default function App() {
   const [isExpanded, setIsExpanded] = useState(true);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fadeTimerRef = useRef<any>(null);
+  const isHoveredRef = useRef(false);
+
+  // Helper to clear pending 3s fade timer
+  const clearFadeTimer = useCallback(() => {
+    if (fadeTimerRef.current) {
+      clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+  }, []);
+
+  // Trigger 3-second auto-fade after response finishes
+  const triggerAutoFade = useCallback(() => {
+    clearFadeTimer();
+    fadeTimerRef.current = setTimeout(() => {
+      // Don't fade while user is hovering over the transcript
+      if (isHoveredRef.current) {
+        return;
+      }
+      setIsFading(true);
+      setTimeout(() => {
+        setFinalTranscript("");
+        setPartialTranscript("");
+        setAssistantResponse("");
+        setIsFading(false);
+      }, 700);
+    }, 3000);
+  }, [clearFadeTimer]);
 
   // Resize window dynamically between compact and expanded states
   const syncWindowSize = useCallback(async (expanded: boolean) => {
@@ -83,11 +117,13 @@ export default function App() {
     }
   }, []);
 
-  const toggleExpand = (targetState?: boolean) => {
-    const nextState = targetState !== undefined ? targetState : !isExpanded;
-    setIsExpanded(nextState);
-    syncWindowSize(nextState);
-  };
+  const toggleExpand = useCallback((targetState?: boolean) => {
+    setIsExpanded((prev) => {
+      const nextState = targetState !== undefined ? targetState : !prev;
+      syncWindowSize(nextState);
+      return nextState;
+    });
+  }, [syncWindowSize]);
 
   const handleMinimize = async () => {
     if (!isTauriEnv()) return;
@@ -100,7 +136,6 @@ export default function App() {
   };
 
   const handleDragMouseDown = (e: React.MouseEvent) => {
-    // Only drag on primary left button
     if (e.button !== 0 || !isTauriEnv()) return;
     try {
       const appWindow = getCurrentWindow();
@@ -117,7 +152,7 @@ export default function App() {
 
   useEffect(() => {
     scrollToBottom();
-  }, [partialTranscript, finalTranscript, lastResponse, currentAction]);
+  }, [partialTranscript, finalTranscript, assistantResponse, currentAction]);
 
   // Fetch initial system status
   const fetchStatus = async () => {
@@ -151,7 +186,10 @@ export default function App() {
         fetchStatus();
       });
 
+      // User starts speaking
       eventSource.addEventListener("speech_started", () => {
+        clearFadeTimer();
+        setIsFading(false);
         setStatus((prev) => ({ ...prev, voice_state: "listening" }));
         // Expand on active voice communication
         toggleExpand(true);
@@ -161,23 +199,57 @@ export default function App() {
         setStatus((prev) => ({ ...prev, voice_state: "processing" }));
       });
 
+      // Streaming STT partial transcript
       eventSource.addEventListener("transcript_partial", (e: MessageEvent) => {
-        const data = JSON.parse(e.data);
-        setPartialTranscript(data.transcript || "");
+        clearFadeTimer();
+        setIsFading(false);
+        try {
+          const data = JSON.parse(e.data);
+          setPartialTranscript(data.transcript || "");
+        } catch {
+          // Ignored
+        }
       });
 
+      // Streaming STT finalized transcript
       eventSource.addEventListener("transcript_final", (e: MessageEvent) => {
-        const data = JSON.parse(e.data);
-        setFinalTranscript(data.transcript || "");
-        setPartialTranscript("");
+        clearFadeTimer();
+        setIsFading(false);
+        try {
+          const data = JSON.parse(e.data);
+          setFinalTranscript(data.transcript || "");
+          setPartialTranscript("");
+        } catch {
+          // Ignored
+        }
       });
 
-      eventSource.addEventListener("tts_started", () => {
+      // Assistant starts speaking / streaming response sentences
+      eventSource.addEventListener("tts_started", (e: MessageEvent) => {
+        clearFadeTimer();
+        setIsFading(false);
         setStatus((prev) => ({ ...prev, voice_state: "speaking" }));
+        try {
+          const data = JSON.parse(e.data);
+          if (data && data.text) {
+            setAssistantResponse((prev) => (prev ? `${prev} ${data.text}` : data.text));
+          }
+        } catch {
+          // Plain notification
+        }
       });
 
+      // Assistant finished speaking -> start 3-second fade countdown
       eventSource.addEventListener("tts_finished", () => {
         setStatus((prev) => ({ ...prev, voice_state: "idle" }));
+        triggerAutoFade();
+      });
+
+      // Barge-in (interrupt)
+      eventSource.addEventListener("barge_in", () => {
+        clearFadeTimer();
+        setIsFading(false);
+        setStatus((prev) => ({ ...prev, voice_state: "listening" }));
       });
 
       eventSource.addEventListener("agent_changed", (e: MessageEvent) => {
@@ -224,7 +296,6 @@ export default function App() {
         const data = JSON.parse(e.data);
         setConfirmation(data);
         setStatus((prev) => ({ ...prev, voice_state: "waiting_for_confirmation" }));
-        // Automatically expand so the user can review and confirm immediately
         toggleExpand(true);
       });
 
@@ -245,10 +316,11 @@ export default function App() {
     return () => {
       eventSource?.close();
       clearTimeout(reconnectTimeout);
+      clearFadeTimer();
     };
-  }, []);
+  }, [clearFadeTimer, triggerAutoFade, toggleExpand]);
 
-  // Send text message to Python backend
+  // Send text message to Python backend (REPL mode)
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputText.trim() || isSubmitting) return;
@@ -256,8 +328,11 @@ export default function App() {
     const textToSend = inputText.trim();
     setInputText("");
     setIsSubmitting(true);
+    clearFadeTimer();
+    setIsFading(false);
     setFinalTranscript(textToSend);
     setPartialTranscript("");
+    setAssistantResponse("");
     setStatus((prev) => ({ ...prev, voice_state: "processing" }));
 
     try {
@@ -269,11 +344,13 @@ export default function App() {
 
       if (res.ok) {
         const data = await res.json();
-        setLastResponse(data.response);
+        setAssistantResponse(data.response);
         fetchStatus();
+        triggerAutoFade();
       }
     } catch {
-      setLastResponse("Unable to reach Poiesis backend.");
+      setAssistantResponse("Unable to reach Poiesis backend.");
+      triggerAutoFade();
     } finally {
       setIsSubmitting(false);
       setStatus((prev) => ({ ...prev, voice_state: "idle" }));
@@ -294,6 +371,19 @@ export default function App() {
       setConfirmation(null);
     } catch {
       // Ignored
+    }
+  };
+
+  // Pause fade on hover
+  const handleTranscriptMouseEnter = () => {
+    isHoveredRef.current = true;
+    clearFadeTimer();
+  };
+
+  const handleTranscriptMouseLeave = () => {
+    isHoveredRef.current = false;
+    if (assistantResponse && !isFading) {
+      triggerAutoFade();
     }
   };
 
@@ -335,13 +425,14 @@ export default function App() {
 
   const voiceBadge = getVoiceStateBadge();
   const skinKey = status.skin || (status.agent === "organizer" ? "kooki" : "kairo");
+  const hasTranscript = Boolean(finalTranscript || partialTranscript || assistantResponse);
 
   return (
     <div
       data-skin={skinKey}
       className="w-full h-screen p-2.5 flex flex-col justify-start items-center select-none"
     >
-      {/* 1. MINIMUM STATE (Compact Pill Layout) */}
+      {/* 1. MINIMUM STATE (Compact Capsule/Pill Layout) */}
       {!isExpanded && (
         <div
           data-tauri-drag-region
@@ -541,7 +632,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Content Area: Transcripts & Confirmations */}
+          {/* Content Area: Live Transcripts & Confirmations */}
           <div className="p-3.5 flex flex-col space-y-3 max-h-[340px] overflow-y-auto">
             {/* Confirmation Dialog Box */}
             {confirmation && (
@@ -577,34 +668,68 @@ export default function App() {
               </div>
             )}
 
-            {/* Live Transcript Display */}
-            {(finalTranscript || partialTranscript) && (
-              <div className="flex flex-col space-y-1">
-                <span className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
-                  You
-                </span>
-                <div className="p-2.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-200 shadow-inner">
-                  {finalTranscript}
-                  {partialTranscript && (
-                    <span className="text-slate-400 italic"> {partialTranscript}...</span>
-                  )}
-                </div>
+            {/* Live Transcript Display as Floating Pills (TASK-042) */}
+            {hasTranscript && (
+              <div
+                className={`flex flex-col space-y-2.5 transition-all duration-700 ${
+                  isFading ? "transcript-fade-exit" : "transcript-fade-enter"
+                }`}
+                onMouseEnter={handleTranscriptMouseEnter}
+                onMouseLeave={handleTranscriptMouseLeave}
+              >
+                {/* User Speech Pill (partial vs finalized) */}
+                {(finalTranscript || partialTranscript) && (
+                  <div className="flex flex-col space-y-1">
+                    <div className="flex items-center space-x-1.5 text-[10px] uppercase font-mono tracking-wider text-slate-400">
+                      <User className="w-3 h-3 text-slate-400" />
+                      <span>You</span>
+                      {partialTranscript && !finalTranscript && (
+                        <span className="flex items-center space-x-1 text-sky-400 font-sans normal-case text-[10px] animate-pulse">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+                          <span>listening</span>
+                        </span>
+                      )}
+                    </div>
+                    <div
+                      className={`p-3 rounded-2xl transcript-pill-user text-xs leading-relaxed transition-opacity duration-150 ${
+                        finalTranscript
+                          ? "text-slate-100 opacity-100"
+                          : "text-slate-400 opacity-80 italic"
+                      }`}
+                    >
+                      {finalTranscript || partialTranscript}
+                      {partialTranscript && !finalTranscript && (
+                        <span className="inline-block w-1.5 h-3 ml-1 bg-sky-400/80 animate-pulse align-middle" />
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Assistant Streaming Response Pill */}
+                {assistantResponse && (
+                  <div className="flex flex-col space-y-1">
+                    <div className="flex items-center space-x-1.5 text-[10px] uppercase font-mono tracking-wider hud-text-accent">
+                      <Bot className="w-3 h-3" />
+                      <span>{status.skin_name}</span>
+                      {status.voice_state === "speaking" && (
+                        <span className="flex items-center space-x-1 text-[10px] font-sans normal-case animate-pulse">
+                          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+                          <span>speaking</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="p-3.5 rounded-2xl transcript-pill-agent text-xs text-slate-100 shadow-md leading-relaxed">
+                      {assistantResponse}
+                      {status.voice_state === "speaking" && (
+                        <span className="inline-block w-1.5 h-3 ml-1 bg-current animate-pulse align-middle" />
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Assistant Response Display */}
-            {lastResponse && (
-              <div className="flex flex-col space-y-1">
-                <span className="text-[10px] uppercase font-mono tracking-wider hud-text-accent">
-                  {status.skin_name}
-                </span>
-                <div className="p-3 rounded-xl bg-slate-900/60 border border-white/10 text-xs text-slate-100 shadow-sm leading-relaxed">
-                  {lastResponse}
-                </div>
-              </div>
-            )}
-
-            {!finalTranscript && !lastResponse && !confirmation && (
+            {!hasTranscript && !confirmation && (
               <div className="py-8 text-center text-xs text-slate-400 italic flex flex-col items-center justify-center space-y-2">
                 <Radio className="w-5 h-5 text-slate-500 animate-pulse" />
                 <span>Ready. Speak naturally or type below...</span>

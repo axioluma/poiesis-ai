@@ -211,7 +211,9 @@ class VoicePipeline:
 
         if not self._is_speaking_tts:
             self._is_speaking_tts = True
-            await self.event_bus.publish(TTSStarted())
+            await self.event_bus.publish(TTSStarted(text=sentence))
+        else:
+            await self.event_bus.publish(TTSStarted(text=sentence))
 
         voice_id = None
         if self.skin_manager:

@@ -42,7 +42,7 @@ class TranscriptFinal(Event):
 
 class TTSStarted(Event):
     """Fired when speech synthesizer begins audio playback."""
-    pass
+    text: Optional[str] = None
 
 
 class TTSFinished(Event):

@@ -153,3 +153,31 @@ body {
 .animate-voice-wave-4 {
   animation: voice-wave 0.65s ease-in-out infinite 0.45s;
 }
+
+/* Transcript pill styling & fade transitions */
+.transcript-pill-user {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.transcript-pill-agent {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid var(--hud-border-accent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.3);
+}
+
+.transcript-fade-enter {
+  opacity: 1;
+  transform: translateY(0);
+  transition: opacity 250ms ease-out, transform 250ms ease-out;
+}
+
+.transcript-fade-exit {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 700ms ease-in, transform 700ms ease-in;
+  pointer-events: none;
+}
+
