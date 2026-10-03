@@ -387,6 +387,22 @@ export default function App() {
     }
   };
 
+  // Helper for Avatar halo / aura across all 5 voice states (TASK-043)
+  const getAvatarAura = (state: string) => {
+    switch (state) {
+      case "listening":
+        return "ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-900 border-emerald-400 shadow-lg shadow-emerald-500/40";
+      case "processing":
+        return "ring-2 ring-sky-400/80 ring-offset-2 ring-offset-slate-900 border-sky-400 shadow-md shadow-sky-500/20";
+      case "speaking":
+        return "ring-2 ring-[var(--hud-border-accent)] ring-offset-2 ring-offset-slate-900 shadow-lg shadow-[var(--hud-accent-glow)] border-[var(--hud-accent)]";
+      case "waiting_for_confirmation":
+        return "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-900 animate-amber-beacon border-amber-400 shadow-lg shadow-amber-500/40";
+      default: // idle
+        return "border-[var(--hud-avatar-border)]";
+    }
+  };
+
   // Voice state visual configuration
   const getVoiceStateBadge = () => {
     switch (status.voice_state) {
@@ -417,7 +433,7 @@ export default function App() {
       default:
         return {
           label: "Idle",
-          icon: <div className="w-2 h-2 rounded-full bg-slate-400" />,
+          icon: <div className="w-2 h-2 rounded-full bg-slate-400 animate-pulse" />,
           color: "border-slate-700/50 text-slate-400 bg-slate-900/40",
         };
     }
@@ -439,10 +455,20 @@ export default function App() {
           onMouseDown={handleDragMouseDown}
           className="w-full max-w-[290px] h-[58px] px-3 py-2 rounded-full glass-capsule flex items-center justify-between cursor-move shadow-2xl transition-all duration-300 hover:scale-[1.02]"
         >
-          {/* Agent Avatar */}
+          {/* Agent Avatar with Reactive Aura */}
           <div className="flex items-center space-x-2.5 pointer-events-none">
-            <div className="w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-md relative">
+            <div
+              className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-md relative transition-all duration-300 ${getAvatarAura(
+                status.voice_state
+              )}`}
+            >
               {status.skin_name.charAt(0)}
+              {status.voice_state === "listening" && (
+                <div className="absolute inset-0 rounded-full border border-emerald-400 animate-sonar pointer-events-none" />
+              )}
+              {status.voice_state === "processing" && (
+                <div className="absolute inset-0 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital pointer-events-none" />
+              )}
               <span
                 className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
                   connected ? "bg-emerald-400" : "bg-rose-500"
@@ -461,36 +487,42 @@ export default function App() {
                 </span>
               </div>
               <span className="text-[10px] text-slate-400 capitalize">
-                {status.voice_state}
+                {status.voice_state.replace(/_/g, " ")}
               </span>
             </div>
           </div>
 
-          {/* Voice Indicator Bars & Expand Trigger */}
+          {/* Voice Indicator Waveform & Expand Trigger */}
           <div className="flex items-center space-x-2">
-            <div className="flex items-center space-x-1 px-1">
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-1 bg-current"
-                    : "h-2 bg-slate-500/40"
-                }`}
-              />
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-2 bg-current"
-                    : "h-3.5 bg-slate-500/40"
-                }`}
-              />
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-3 bg-current"
-                    : "h-2 bg-slate-500/40"
-                }`}
-              />
-            </div>
+            {/* 5-State Visualizer (Compact) */}
+            {status.voice_state === "listening" ? (
+              <div className="flex items-center space-x-0.5 px-1">
+                <span className="w-1 h-3 rounded-full bg-emerald-400 animate-eq-1" />
+                <span className="w-1 h-5 rounded-full bg-emerald-400 animate-eq-2" />
+                <span className="w-1 h-4 rounded-full bg-emerald-400 animate-eq-3" />
+                <span className="w-1 h-2.5 rounded-full bg-emerald-400 animate-eq-4" />
+              </div>
+            ) : status.voice_state === "processing" ? (
+              <div className="w-4 h-4 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital mx-1" />
+            ) : status.voice_state === "speaking" ? (
+              <div className="flex items-center space-x-0.5 px-1">
+                <span className="w-1 h-2 rounded-full hud-text-accent bg-current animate-eq-1" />
+                <span className="w-1 h-5 rounded-full hud-text-accent bg-current animate-eq-2" />
+                <span className="w-1 h-4 rounded-full hud-text-accent bg-current animate-eq-3" />
+                <span className="w-1 h-2.5 rounded-full hud-text-accent bg-current animate-eq-4" />
+              </div>
+            ) : status.voice_state === "waiting_for_confirmation" ? (
+              <div className="flex items-center space-x-1 px-1">
+                <span className="w-1.5 h-3.5 rounded-full bg-amber-400 animate-amber-beacon" />
+                <span className="w-1.5 h-4.5 rounded-full bg-amber-400 animate-amber-beacon" />
+              </div>
+            ) : (
+              <div className="flex items-center space-x-0.5 px-1 opacity-50 animate-breathing">
+                <span className="w-1 h-2 rounded-full bg-slate-400" />
+                <span className="w-1 h-3 rounded-full bg-slate-400" />
+                <span className="w-1 h-2 rounded-full bg-slate-400" />
+              </div>
+            )}
 
             <button
               onClick={() => toggleExpand(true)}
@@ -512,10 +544,20 @@ export default function App() {
             onMouseDown={handleDragMouseDown}
             className="px-3.5 py-2.5 glass-header flex items-center justify-between cursor-move select-none border-b border-white/10"
           >
-            {/* Agent Identity */}
+            {/* Agent Identity with Halo */}
             <div className="flex items-center space-x-2.5 pointer-events-none">
-              <div className="w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-inner">
+              <div
+                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-inner relative transition-all duration-300 ${getAvatarAura(
+                  status.voice_state
+                )}`}
+              >
                 {status.skin_name.charAt(0)}
+                {status.voice_state === "listening" && (
+                  <div className="absolute inset-0 rounded-full border border-emerald-400 animate-sonar pointer-events-none" />
+                )}
+                {status.voice_state === "processing" && (
+                  <div className="absolute inset-0 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital pointer-events-none" />
+                )}
               </div>
               <div>
                 <div className="flex items-center space-x-1.5">
@@ -571,7 +613,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Voice State & Activity Waveform Bar */}
+          {/* Voice State & Activity Waveform Bar (TASK-043) */}
           <div className="px-3.5 py-2 flex items-center justify-between bg-black/20 border-b border-white/5">
             <div
               className={`flex items-center space-x-2 px-2.5 py-0.5 rounded-full border text-xs font-medium ${voiceBadge.color}`}
@@ -580,37 +622,48 @@ export default function App() {
               <span>{voiceBadge.label}</span>
             </div>
 
-            {/* Real-time Waveform Bars */}
-            <div className="flex items-center space-x-1 px-1">
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-1 bg-current"
-                    : "h-2 bg-slate-500/30"
-                }`}
-              />
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-2 bg-current"
-                    : "h-4 bg-slate-500/30"
-                }`}
-              />
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-3 bg-current"
-                    : "h-3 bg-slate-500/30"
-                }`}
-              />
-              <span
-                className={`w-1 rounded-full hud-text-accent ${
-                  status.voice_state === "listening" || status.voice_state === "speaking"
-                    ? "animate-voice-wave-4 bg-current"
-                    : "h-2 bg-slate-500/30"
-                }`}
-              />
-            </div>
+            {/* 60fps Dynamic Equalizer / Activity Bars */}
+            {status.voice_state === "listening" ? (
+              <div className="flex items-center space-x-1 px-1">
+                <span className="w-1 h-3 rounded-full bg-emerald-400 animate-eq-1" />
+                <span className="w-1 h-5 rounded-full bg-emerald-400 animate-eq-2" />
+                <span className="w-1 h-4 rounded-full bg-emerald-400 animate-eq-3" />
+                <span className="w-1 h-6 rounded-full bg-emerald-400 animate-eq-4" />
+                <span className="w-1 h-3.5 rounded-full bg-emerald-400 animate-eq-5" />
+                <span className="w-1 h-2 rounded-full bg-emerald-400 animate-eq-6" />
+              </div>
+            ) : status.voice_state === "processing" ? (
+              <div className="flex items-center space-x-1.5 px-1">
+                <div className="w-3.5 h-3.5 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital" />
+                <span className="text-[10px] text-sky-400 font-mono tracking-tight animate-pulse">
+                  Thinking
+                </span>
+              </div>
+            ) : status.voice_state === "speaking" ? (
+              <div className="flex items-center space-x-1 px-1">
+                <span className="w-1 h-2.5 rounded-full hud-text-accent bg-current animate-eq-1" />
+                <span className="w-1 h-5 rounded-full hud-text-accent bg-current animate-eq-2" />
+                <span className="w-1 h-3.5 rounded-full hud-text-accent bg-current animate-eq-3" />
+                <span className="w-1 h-6 rounded-full hud-text-accent bg-current animate-eq-4" />
+                <span className="w-1 h-4 rounded-full hud-text-accent bg-current animate-eq-5" />
+                <span className="w-1 h-2 rounded-full hud-text-accent bg-current animate-eq-6" />
+              </div>
+            ) : status.voice_state === "waiting_for_confirmation" ? (
+              <div className="flex items-center space-x-1 px-1">
+                <span className="w-1.5 h-3.5 rounded-full bg-amber-400 animate-amber-beacon" />
+                <span className="w-1.5 h-4.5 rounded-full bg-amber-400 animate-amber-beacon" />
+                <span className="w-1.5 h-3.5 rounded-full bg-amber-400 animate-amber-beacon" />
+              </div>
+            ) : (
+              <div className="flex items-center space-x-1 px-1 opacity-50 animate-breathing">
+                <span className="w-1 h-2 rounded-full bg-slate-400" />
+                <span className="w-1 h-2.5 rounded-full bg-slate-400" />
+                <span className="w-1 h-3 rounded-full bg-slate-400" />
+                <span className="w-1 h-2 rounded-full bg-slate-400" />
+                <span className="w-1 h-1.5 rounded-full bg-slate-400" />
+                <span className="w-1 h-2 rounded-full bg-slate-400" />
+              </div>
+            )}
           </div>
 
           {/* Current Action Chip */}
