@@ -90,13 +90,27 @@ npm --prefix ui install
 
 ### Step 1: Start the Backend API Server
 
-The desktop HUD communicates with the Poiesis runtime via local HTTP and SSE (Server-Sent Events) on `http://127.0.0.1:8000`:
+The desktop HUD communicates with the Poiesis runtime via local HTTP and SSE (Server-Sent Events) on `http://127.0.0.1:8000`. By default, the API server runs with the **full voice pipeline active** (microphone listening with Silero VAD, Deepgram streaming STT, and voice TTS):
 
+#### Option A: Full Voice + HUD (Laptop Speakers / No Headphones)
+If using laptop speakers without headphones, add `--no-barge-in` to prevent the assistant from hearing its own voice and cutting itself off:
+```bash
+uv run poiesis --api --no-barge-in
+```
+
+#### Option B: Full Voice + HUD (Headphones / Full Duplex)
+Plug in headphones to allow mid-sentence interruption:
 ```bash
 uv run poiesis --api
 ```
 
-*(Optional: use `--port 8000` or `--debug` for verbose routing traces).*
+#### Option C: Text-Only HUD (Disable Microphone)
+If you want to use the HUD with text typing without microphone capture:
+```bash
+uv run poiesis --api --no-voice
+```
+
+*(Additional options: `--port 8000`, `--host 127.0.0.1`, `--debug` for verbose routing traces).*
 
 ---
 
@@ -156,13 +170,16 @@ Bundled installers and binaries will be generated under:
 
 | Action | Command |
 | :--- | :--- |
-| **Launch Floating HUD Backend API** | `uv run poiesis --api` |
-| **Launch Desktop HUD (Tauri)** | `cargo tauri dev` |
-| **Launch Web HUD Preview** | `npm --prefix ui run dev` |
+| **Launch Full Voice + Desktop HUD (Laptop Speakers)** | `uv run poiesis --api --no-barge-in` |
+| **Launch Full Voice + Desktop HUD (Headphones)** | `uv run poiesis --api` |
+| **Launch Text-Only Desktop HUD (No Mic)** | `uv run poiesis --api --no-voice` |
+| **Launch Desktop HUD Window (Tauri)** | `cargo tauri dev` |
+| **Launch Web HUD Preview in Browser** | `npm --prefix ui run dev` |
 | **Use Free Edge TTS** | `TTS_PROVIDER=edge uv run poiesis --no-barge-in` |
 | **Use Deepgram TTS** | `TTS_PROVIDER=deepgram uv run poiesis --no-barge-in` |
-| **Run without Voice/Audio** | `uv run poiesis --no-voice` |
-| **Verbose Debug Logging** | `LOG_LEVEL=DEBUG uv run poiesis --no-barge-in` |
+| **Run Terminal Voice Only** | `uv run poiesis --no-barge-in` |
+| **Run Terminal Text REPL Only** | `uv run poiesis --text` |
+| **Verbose Debug Logging** | `LOG_LEVEL=DEBUG uv run poiesis --api --debug` |
 
 ---
 
