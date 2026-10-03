@@ -18,6 +18,7 @@ from poiesis.core.events import (
     TranscriptPartial,
     TTSFinished,
     TTSStarted,
+    MetricsRecorded,
 )
 from poiesis.core.event_bus import EventBus
 from poiesis.core.exceptions import (
@@ -71,6 +72,7 @@ __all__ = [
     "ConfirmationReceived",
     "PrivacyModeChanged",
     "SchedulerTriggered",
+    "MetricsRecorded",
     "EventBus",
     "PoiesisError",
     "PolicyViolation",

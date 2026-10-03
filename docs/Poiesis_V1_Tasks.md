@@ -1901,7 +1901,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [ ] TASK-005B — Credential Storage Abstraction
 - [ ] TASK-006 — Database connection management
 - [ ] TASK-007 — Database model layer
-- [ ] TASK-047 — Metrics + TTFA measurement
+- [x] TASK-047 — Metrics + TTFA measurement
 - [ ] TASK-048 — Failure handling
 - [ ] TASK-049 — Unit tests
 - [ ] TASK-050 — Integration tests

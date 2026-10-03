@@ -5,6 +5,7 @@ Coordinates context retrieval, prompt assembly, multi-step tool execution, polic
 import json
 from pathlib import Path
 import re
+import time
 from typing import Any, Dict, List, Optional, Union
 from uuid import uuid4
 
@@ -509,7 +510,10 @@ class OrganizerAgent(BaseAgent):
                         if tool_instance:
                             try:
                                 logger.info("Organizer executing tool", tool_name=tool_name, arguments=tool_args)
+                                tool_t0 = time.perf_counter()
                                 raw_res = await tool_instance.execute(**tool_args)
+                                tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
+                                ctx.metadata.setdefault("tool_timings", {})[tool_name] = tool_ms
                                 tool_str = await self._format_tool_output(raw_res)
                                 if isinstance(raw_res, ToolResult) and raw_res.data and isinstance(raw_res.data, dict):
                                     if "message" in raw_res.data:

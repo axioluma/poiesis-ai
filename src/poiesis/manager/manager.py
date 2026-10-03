@@ -4,6 +4,7 @@ Coordinates context retrieval, prompt assembly, direct reasoning, system tool ex
 and specialist delegation (TASK-026).
 """
 import re
+import time
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -559,7 +560,10 @@ class ManagerAgent(BaseAgent):
                 if self.tool_registry and tc.name in self.tool_registry._tools:
                     logger.info("Manager executing system tool", tool_name=tc.name, arguments=tc.arguments)
                     tool = self.tool_registry.get(tc.name)
+                    tool_t0 = time.perf_counter()
                     tool_res = await tool.execute(**tc.arguments)
+                    tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
+                    ctx.metadata.setdefault("tool_timings", {})[tc.name] = tool_ms
                     result_msg = self._format_tool_result_response(tc.name, tc.arguments, tool_res)
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)

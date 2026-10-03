@@ -12,6 +12,7 @@ from poiesis.core.context import ExecutionContext
 from poiesis.core.event_bus import EventBus
 from poiesis.core.events import (
     BargeIn,
+    MetricsRecorded,
     SpeechEnded,
     SpeechStarted,
     TranscriptFinal,
@@ -22,6 +23,7 @@ from poiesis.core.exceptions import OperationCancelled
 from poiesis.core.message import Message, Role
 from poiesis.llm.client import BaseLLMClient
 from poiesis.observability.logging import get_logger
+from poiesis.observability.metrics import TurnMetrics, get_metrics_collector
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
 from poiesis.voice.tts.base import BaseTTSProvider
@@ -141,11 +143,34 @@ class VoicePipeline:
         # Reset audio playback cancellation for the new turn
         self.playback.reset()
 
-        self._turn_task = asyncio.create_task(self._process_turn(text, ctx))
+        # Initialize TurnMetrics tracker (TASK-047)
+        metrics = TurnMetrics(
+            turn_id=ctx.request_id,
+            session_id=ctx.session_id,
+            agent=ctx.current_agent,
+            skin=ctx.current_skin,
+        )
+        if self._speech_end_time > 0:
+            metrics.mark_vad_ended(self._speech_end_time)
+        metrics.mark_stt_final(time.perf_counter())
 
-    async def _process_turn(self, user_text: str, context: ExecutionContext) -> None:
+        self._turn_task = asyncio.create_task(self._process_turn(text, ctx, metrics=metrics))
+
+    async def _process_turn(
+        self,
+        user_text: str,
+        context: ExecutionContext,
+        metrics: Optional[TurnMetrics] = None,
+    ) -> None:
         """Execute agent/LLM reasoning and stream synthesized audio back to user."""
+        turn_metrics = metrics or TurnMetrics(
+            turn_id=context.request_id,
+            session_id=context.session_id,
+            agent=context.current_agent,
+            skin=context.current_skin,
+        )
         try:
+            turn_metrics.mark_llm_start()
             # 1. Obtain stream of response text tokens
             if self.message_handler:
                 token_stream = self.message_handler(user_text, context)
@@ -165,6 +190,7 @@ class VoicePipeline:
                         if context.cancellation_token.is_cancelled:
                             break
 
+                        turn_metrics.mark_llm_first_token()
                         sentence_buffer += token
                         parts = SENTENCE_SPLIT_REGEX.split(sentence_buffer)
                         if len(parts) > 1:
@@ -190,7 +216,12 @@ class VoicePipeline:
                         break
 
                     try:
-                        await self._speak_sentence(sentence, context, is_first=not first_chunk_played)
+                        await self._speak_sentence(
+                            sentence,
+                            context,
+                            is_first=not first_chunk_played,
+                            metrics=turn_metrics,
+                        )
                         first_chunk_played = True
                     except OperationCancelled:
                         raise
@@ -218,7 +249,36 @@ class VoicePipeline:
             if self._active_context == context:
                 self._active_context = None
 
-    async def _speak_sentence(self, sentence: str, context: ExecutionContext, is_first: bool = False) -> None:
+            # Finalize turn metrics, log structured entry, and publish MetricsRecorded (TASK-047)
+            turn_metrics.mark_turn_complete()
+            turn_metrics.prompt_tokens = context.prompt_tokens
+            turn_metrics.completion_tokens = context.completion_tokens
+            turn_metrics.total_tokens = context.total_tokens
+            if "tool_timings" in context.metadata:
+                turn_metrics.tool_execution_ms.update(context.metadata["tool_timings"])
+
+            turn_metrics.log_metrics()
+            get_metrics_collector().record(turn_metrics)
+            await self.event_bus.publish(
+                MetricsRecorded(
+                    turn_id=turn_metrics.turn_id,
+                    session_id=turn_metrics.session_id,
+                    ttfa_ms=turn_metrics.ttfa_ms,
+                    stt_latency_ms=turn_metrics.stt_latency_ms,
+                    llm_ttft_ms=turn_metrics.llm_ttft_ms,
+                    tts_latency_ms=turn_metrics.tts_latency_ms,
+                    full_response_ms=turn_metrics.full_response_ms,
+                    metrics=turn_metrics.to_dict(),
+                )
+            )
+
+    async def _speak_sentence(
+        self,
+        sentence: str,
+        context: ExecutionContext,
+        is_first: bool = False,
+        metrics: Optional[TurnMetrics] = None,
+    ) -> None:
         """Stream sentence audio through TTS provider into playback speaker buffer."""
         if context.cancellation_token.is_cancelled:
             return
@@ -237,6 +297,9 @@ class VoicePipeline:
             if skin:
                 voice_id = skin.voice_id
 
+        if metrics:
+            metrics.mark_tts_start()
+
         try:
             try:
                 tts_iter = self.tts.stream_synthesize(sentence, voice_id=voice_id, context=context)
@@ -247,6 +310,10 @@ class VoicePipeline:
                 if context.cancellation_token.is_cancelled:
                     break
 
+                if metrics:
+                    metrics.mark_tts_first_audio()
+                    metrics.audio_bytes_played += len(audio_chunk)
+
                 if is_first and self._speech_end_time > 0:
                     ttfa_ms = (time.perf_counter() - self._speech_end_time) * 1000
                     logger.info("✨ TTFA (Time to First Audio)", latency_ms=round(ttfa_ms, 1))
@@ -254,6 +321,9 @@ class VoicePipeline:
                     is_first = False
 
                 await self.playback.write(audio_chunk)
+
+            if metrics:
+                metrics.sentence_count += 1
 
         except OperationCancelled:
             self.playback.stop()

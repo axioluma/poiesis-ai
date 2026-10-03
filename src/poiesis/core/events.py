@@ -124,3 +124,18 @@ class PrivacyModeChanged(Event):
     """Fired when active privacy/intelligence mode is toggled."""
     mode: str
     description: Optional[str] = None
+
+
+# --- Observability & Performance Events (TASK-047) ---
+
+class MetricsRecorded(Event):
+    """Fired when turn performance and latency metrics are finalized."""
+    turn_id: str
+    session_id: str
+    ttfa_ms: Optional[float] = None
+    stt_latency_ms: Optional[float] = None
+    llm_ttft_ms: Optional[float] = None
+    tts_latency_ms: Optional[float] = None
+    full_response_ms: Optional[float] = None
+    metrics: Dict[str, Any] = Field(default_factory=dict)
+
