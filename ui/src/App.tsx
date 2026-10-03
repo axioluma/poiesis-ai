@@ -17,6 +17,7 @@ import {
   Radio,
   User,
   Bot,
+  RefreshCw,
 } from "lucide-react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
@@ -27,6 +28,8 @@ interface StatusState {
   voice_state: string;
   privacy_mode: string;
   session_id: string;
+  avatar_path?: string | null;
+  accent_color?: string | null;
 }
 
 interface ConfirmationData {
@@ -46,6 +49,144 @@ const API_BASE = "http://localhost:8000";
 // Safely invoke Tauri window actions if running in Tauri environment
 const isTauriEnv = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+// Helper for Avatar halo / aura across all 5 voice states (TASK-043)
+const getAvatarAura = (state: string) => {
+  switch (state) {
+    case "listening":
+      return "ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-900 border-emerald-400 shadow-lg shadow-emerald-500/40";
+    case "processing":
+      return "ring-2 ring-sky-400/80 ring-offset-2 ring-offset-slate-900 border-sky-400 shadow-md shadow-sky-500/20";
+    case "speaking":
+      return "ring-2 ring-[var(--hud-border-accent)] ring-offset-2 ring-offset-slate-900 shadow-lg shadow-[var(--hud-accent-glow)] border-[var(--hud-accent)]";
+    case "waiting_for_confirmation":
+      return "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-900 animate-amber-beacon border-amber-400 shadow-lg shadow-amber-500/40";
+    default: // idle
+      return "border-[var(--hud-avatar-border)]";
+  }
+};
+
+// High-Fidelity Vector Avatar Component with Morphing Transitions (TASK-044)
+function AgentAvatar({
+  skin,
+  skinName,
+  voiceState,
+  isMorphing,
+  connected,
+  size = "md",
+}: {
+  skin: string;
+  skinName: string;
+  voiceState: string;
+  isMorphing: boolean;
+  connected: boolean;
+  size?: "sm" | "md" | "lg";
+}) {
+  const isKooki = skin === "kooki";
+  const sizeClasses =
+    size === "sm"
+      ? "w-8 h-8 text-xs"
+      : size === "lg"
+      ? "w-11 h-11 text-base"
+      : "w-9 h-9 text-sm";
+
+  return (
+    <div
+      className={`rounded-full flex items-center justify-center font-bold hud-avatar shadow-md relative transition-all duration-300 ${sizeClasses} ${
+        isMorphing ? "animate-skin-morph" : ""
+      } ${getAvatarAura(voiceState)}`}
+    >
+      {/* Background radial gradient based on active agent */}
+      <div
+        className={`absolute inset-0 rounded-full opacity-85 transition-all duration-500 ${
+          isKooki
+            ? "bg-gradient-to-tr from-purple-700 via-indigo-600 to-purple-400 shadow-inner"
+            : "bg-gradient-to-tr from-sky-700 via-blue-600 to-cyan-400 shadow-inner"
+        }`}
+      />
+
+      {/* High-tech stylized orbital markings */}
+      <svg
+        className="absolute inset-0 w-full h-full pointer-events-none p-0.5"
+        viewBox="0 0 36 36"
+      >
+        {isKooki ? (
+          // Kooki celestial planetary orbit ring & sparkles
+          <>
+            <circle
+              cx="18"
+              cy="18"
+              r="15"
+              fill="none"
+              stroke="rgba(243, 232, 255, 0.45)"
+              strokeWidth="1"
+              strokeDasharray="4 2"
+              className="animate-orbital"
+            />
+            <circle cx="18" cy="3" r="1.5" fill="#f3e8ff" />
+            <polygon
+              points="28,10 29.5,12 31.5,13.5 29.5,15 28,17 26.5,15 24.5,13.5 26.5,12"
+              fill="#e9d5ff"
+              opacity="0.8"
+            />
+          </>
+        ) : (
+          // Kairo cybernetic executive shield matrix
+          <>
+            <circle
+              cx="18"
+              cy="18"
+              r="15"
+              fill="none"
+              stroke="rgba(224, 242, 254, 0.45)"
+              strokeWidth="1"
+              strokeDasharray="6 3"
+            />
+            <polygon points="18,4 22,9 18,14 14,9" fill="#e0f2fe" opacity="0.85" />
+            <line
+              x1="5"
+              y1="18"
+              x2="9"
+              y2="18"
+              stroke="#38bdf8"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <line
+              x1="27"
+              y1="18"
+              x2="31"
+              y2="18"
+              stroke="#38bdf8"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </>
+        )}
+      </svg>
+
+      {/* Monogram / Initial */}
+      <span className="relative z-10 text-white font-extrabold tracking-tight drop-shadow-md select-none">
+        {skinName.charAt(0)}
+      </span>
+
+      {/* Live Connection Status Badge */}
+      <span
+        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
+          connected ? "bg-emerald-400" : "bg-rose-500"
+        }`}
+      />
+
+      {/* Dynamic Sonar / Thinking Halo */}
+      {voiceState === "listening" && (
+        <div className="absolute inset-0 rounded-full border-2 border-emerald-400 animate-sonar pointer-events-none" />
+      )}
+      {voiceState === "processing" && (
+        <div className="absolute inset-0 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital pointer-events-none" />
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   const [status, setStatus] = useState<StatusState>({
     agent: "manager",
@@ -54,6 +195,8 @@ export default function App() {
     voice_state: "idle",
     privacy_mode: "balanced",
     session_id: "",
+    avatar_path: null,
+    accent_color: "#0ea5e9",
   });
 
   const [connected, setConnected] = useState(false);
@@ -66,9 +209,13 @@ export default function App() {
   const [assistantResponse, setAssistantResponse] = useState("");
   const [isFading, setIsFading] = useState(false);
 
+  // Agent Morphing & Switch Notification (TASK-044)
+  const [isMorphing, setIsMorphing] = useState(false);
+  const [switchBanner, setSwitchBanner] = useState<string | null>(null);
+
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
   const [currentAction, setCurrentAction] = useState<CurrentActionData | null>(null);
-  
+
   // State: "expanded" vs "compact" (Minimum State)
   const [isExpanded, setIsExpanded] = useState(true);
 
@@ -145,6 +292,36 @@ export default function App() {
     }
   };
 
+  // Interactive mode switcher (Manager <-> Organizer)
+  const handleToggleMode = async () => {
+    const nextMode = status.agent === "manager" ? "organizer" : "manager";
+    const commandText = nextMode === "organizer" ? "Switch to Organizer" : "Back to Manager";
+    const nextSkin = nextMode === "organizer" ? "kooki" : "kairo";
+    const nextName = nextMode === "organizer" ? "Kooki" : "Kairo";
+
+    setIsMorphing(true);
+    setSwitchBanner(`Switching to ${nextName} (${nextMode === "organizer" ? "Organizer Specialist" : "Executive Manager"})...`);
+    setTimeout(() => setIsMorphing(false), 550);
+    setTimeout(() => setSwitchBanner(null), 3200);
+
+    try {
+      await fetch(`${API_BASE}/message`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: commandText }),
+      });
+      fetchStatus();
+    } catch {
+      // Optimistic local state fallback
+      setStatus((prev) => ({
+        ...prev,
+        agent: nextMode,
+        skin: nextSkin,
+        skin_name: nextName,
+      }));
+    }
+  };
+
   // Auto-scroll to bottom of transcript
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -191,7 +368,6 @@ export default function App() {
         clearFadeTimer();
         setIsFading(false);
         setStatus((prev) => ({ ...prev, voice_state: "listening" }));
-        // Expand on active voice communication
         toggleExpand(true);
       });
 
@@ -252,24 +428,46 @@ export default function App() {
         setStatus((prev) => ({ ...prev, voice_state: "listening" }));
       });
 
+      // Agent Switch Event (TASK-044)
       eventSource.addEventListener("agent_changed", (e: MessageEvent) => {
-        const data = JSON.parse(e.data);
-        setStatus((prev) => ({
-          ...prev,
-          agent: data.to_agent || prev.agent,
-          skin: data.skin_id || prev.skin,
-          skin_name: data.skin_name || (data.to_agent === "organizer" ? "Kooki" : "Kairo"),
-        }));
+        try {
+          const data = JSON.parse(e.data);
+          const toAgent = data.to_agent;
+          const skinName = data.skin_name || (toAgent === "organizer" ? "Kooki" : "Kairo");
+          setStatus((prev) => ({
+            ...prev,
+            agent: toAgent || prev.agent,
+            skin: data.skin_id || prev.skin,
+            skin_name: skinName,
+          }));
+          setIsMorphing(true);
+          setSwitchBanner(
+            `Switched to ${skinName} (${toAgent === "organizer" ? "Organizer Mode" : "Manager Mode"})`
+          );
+          setTimeout(() => setIsMorphing(false), 550);
+          setTimeout(() => setSwitchBanner(null), 3200);
+        } catch {
+          // Ignored
+        }
       });
 
+      // Dynamic Skin Change Event (TASK-044)
       eventSource.addEventListener("skin_changed", (e: MessageEvent) => {
-        const data = JSON.parse(e.data);
-        setStatus((prev) => ({
-          ...prev,
-          agent: data.agent_type || prev.agent,
-          skin: data.skin_id || prev.skin,
-          skin_name: data.name || prev.skin_name,
-        }));
+        try {
+          const data = JSON.parse(e.data);
+          setStatus((prev) => ({
+            ...prev,
+            agent: data.agent_type || prev.agent,
+            skin: data.skin_id || prev.skin,
+            skin_name: data.name || prev.skin_name,
+          }));
+          setIsMorphing(true);
+          setSwitchBanner(`Skin updated: ${data.name}`);
+          setTimeout(() => setIsMorphing(false), 550);
+          setTimeout(() => setSwitchBanner(null), 3200);
+        } catch {
+          // Ignored
+        }
       });
 
       eventSource.addEventListener("tool_started", (e: MessageEvent) => {
@@ -387,22 +585,6 @@ export default function App() {
     }
   };
 
-  // Helper for Avatar halo / aura across all 5 voice states (TASK-043)
-  const getAvatarAura = (state: string) => {
-    switch (state) {
-      case "listening":
-        return "ring-2 ring-emerald-400 ring-offset-2 ring-offset-slate-900 border-emerald-400 shadow-lg shadow-emerald-500/40";
-      case "processing":
-        return "ring-2 ring-sky-400/80 ring-offset-2 ring-offset-slate-900 border-sky-400 shadow-md shadow-sky-500/20";
-      case "speaking":
-        return "ring-2 ring-[var(--hud-border-accent)] ring-offset-2 ring-offset-slate-900 shadow-lg shadow-[var(--hud-accent-glow)] border-[var(--hud-accent)]";
-      case "waiting_for_confirmation":
-        return "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-900 animate-amber-beacon border-amber-400 shadow-lg shadow-amber-500/40";
-      default: // idle
-        return "border-[var(--hud-avatar-border)]";
-    }
-  };
-
   // Voice state visual configuration
   const getVoiceStateBadge = () => {
     switch (status.voice_state) {
@@ -440,7 +622,8 @@ export default function App() {
   };
 
   const voiceBadge = getVoiceStateBadge();
-  const skinKey = status.skin || (status.agent === "organizer" ? "kooki" : "kairo");
+  const isKooki = status.agent === "organizer" || status.skin === "kooki";
+  const skinKey = isKooki ? "kooki" : "kairo";
   const hasTranscript = Boolean(finalTranscript || partialTranscript || assistantResponse);
 
   return (
@@ -455,34 +638,34 @@ export default function App() {
           onMouseDown={handleDragMouseDown}
           className="w-full max-w-[290px] h-[58px] px-3 py-2 rounded-full glass-capsule flex items-center justify-between cursor-move shadow-2xl transition-all duration-300 hover:scale-[1.02]"
         >
-          {/* Agent Avatar with Reactive Aura */}
-          <div className="flex items-center space-x-2.5 pointer-events-none">
-            <div
-              className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-md relative transition-all duration-300 ${getAvatarAura(
-                status.voice_state
-              )}`}
-            >
-              {status.skin_name.charAt(0)}
-              {status.voice_state === "listening" && (
-                <div className="absolute inset-0 rounded-full border border-emerald-400 animate-sonar pointer-events-none" />
-              )}
-              {status.voice_state === "processing" && (
-                <div className="absolute inset-0 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital pointer-events-none" />
-              )}
-              <span
-                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-slate-900 ${
-                  connected ? "bg-emerald-400" : "bg-rose-500"
-                }`}
-              />
-            </div>
+          {/* Agent Avatar with Reactive Aura & Morph (TASK-044) */}
+          <div
+            onClick={handleToggleMode}
+            title="Click to switch Specialist mode"
+            className="flex items-center space-x-2.5 cursor-pointer group"
+          >
+            <AgentAvatar
+              skin={skinKey}
+              skinName={status.skin_name}
+              voiceState={status.voice_state}
+              isMorphing={isMorphing}
+              connected={connected}
+              size="sm"
+            />
 
             {/* Label & Active State */}
             <div className="flex flex-col">
               <div className="flex items-center space-x-1.5">
-                <span className="font-semibold text-xs tracking-wide text-white">
+                <span className="font-semibold text-xs tracking-wide text-white group-hover:text-[var(--hud-text-accent)] transition">
                   {status.skin_name}
                 </span>
-                <span className="text-[9px] uppercase font-mono px-1 py-0.2 rounded bg-white/10 text-slate-300">
+                <span
+                  className={`text-[9px] uppercase font-mono px-1 py-0.2 rounded font-medium border ${
+                    isKooki
+                      ? "bg-purple-900/50 border-purple-500/40 text-purple-200"
+                      : "bg-sky-900/50 border-sky-500/40 text-sky-200"
+                  }`}
+                >
                   {status.agent}
                 </span>
               </div>
@@ -544,27 +727,34 @@ export default function App() {
             onMouseDown={handleDragMouseDown}
             className="px-3.5 py-2.5 glass-header flex items-center justify-between cursor-move select-none border-b border-white/10"
           >
-            {/* Agent Identity with Halo */}
-            <div className="flex items-center space-x-2.5 pointer-events-none">
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm hud-avatar shadow-inner relative transition-all duration-300 ${getAvatarAura(
-                  status.voice_state
-                )}`}
-              >
-                {status.skin_name.charAt(0)}
-                {status.voice_state === "listening" && (
-                  <div className="absolute inset-0 rounded-full border border-emerald-400 animate-sonar pointer-events-none" />
-                )}
-                {status.voice_state === "processing" && (
-                  <div className="absolute inset-0 rounded-full border-2 border-sky-400 border-t-transparent animate-orbital pointer-events-none" />
-                )}
-              </div>
+            {/* Agent Identity with Morphing Avatar (TASK-044) */}
+            <div
+              onClick={handleToggleMode}
+              title="Click to toggle Specialist Mode (Kairo <-> Kooki)"
+              className="flex items-center space-x-2.5 cursor-pointer group"
+            >
+              <AgentAvatar
+                skin={skinKey}
+                skinName={status.skin_name}
+                voiceState={status.voice_state}
+                isMorphing={isMorphing}
+                connected={connected}
+                size="md"
+              />
+
               <div>
                 <div className="flex items-center space-x-1.5">
-                  <span className="font-semibold text-sm tracking-wide text-white">
-                    {status.skin_name}
+                  <span className="font-semibold text-sm tracking-wide text-white group-hover:text-[var(--hud-text-accent)] transition flex items-center space-x-1">
+                    <span>{status.skin_name}</span>
+                    <RefreshCw className="w-3 h-3 text-slate-400 opacity-0 group-hover:opacity-100 transition" />
                   </span>
-                  <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-white/10 text-slate-300">
+                  <span
+                    className={`text-[10px] uppercase font-mono px-1.5 py-0.5 rounded font-medium border transition ${
+                      isKooki
+                        ? "bg-purple-900/50 border-purple-500/40 text-purple-200 group-hover:bg-purple-800/60"
+                        : "bg-sky-900/50 border-sky-500/40 text-sky-200 group-hover:bg-sky-800/60"
+                    }`}
+                  >
                     {status.agent}
                   </span>
                 </div>
@@ -612,6 +802,16 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          {/* Mode Switch Notification Banner (TASK-044) */}
+          {switchBanner && (
+            <div className="px-3 py-1.5 bg-gradient-to-r from-[var(--hud-accent-gradient-start)] to-transparent border-b border-white/10 flex items-center space-x-2 text-xs animate-banner-slide">
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0 animate-pulse" />
+              <span className="text-white text-[11px] font-medium tracking-wide">
+                {switchBanner}
+              </span>
+            </div>
+          )}
 
           {/* Voice State & Activity Waveform Bar (TASK-043) */}
           <div className="px-3.5 py-2 flex items-center justify-between bg-black/20 border-b border-white/5">

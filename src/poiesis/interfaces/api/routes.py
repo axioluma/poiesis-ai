@@ -69,6 +69,9 @@ async def get_status(request: Request) -> StatusResponse:
         raw_sess = getattr(request.app.state, "session_id", None)
         session_id = raw_sess if isinstance(raw_sess, str) else str(uuid4())
 
+    avatar_path = skin.avatar_path if isinstance(getattr(skin, "avatar_path", None), str) else None
+    accent_color = skin.accent_color if isinstance(getattr(skin, "accent_color", None), str) else None
+
     return StatusResponse(
         agent=str(agent),
         skin=str(skin.id),
@@ -76,6 +79,8 @@ async def get_status(request: Request) -> StatusResponse:
         voice_state=voice_state,
         privacy_mode=str(privacy_mode),
         session_id=session_id,
+        avatar_path=avatar_path,
+        accent_color=accent_color,
     )
 
 

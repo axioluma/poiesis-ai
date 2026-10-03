@@ -262,4 +262,51 @@ body {
   will-change: box-shadow;
 }
 
+/* --- TASK-044: Mode & Skin Transition Animations --- */
+@keyframes skin-morph {
+  0% {
+    transform: scale(0.8) rotate(-12deg);
+    filter: brightness(1.8) drop-shadow(0 0 14px var(--hud-accent-glow));
+    opacity: 0.7;
+  }
+  60% {
+    transform: scale(1.12) rotate(4deg);
+    filter: brightness(1.2) drop-shadow(0 0 8px var(--hud-accent-glow));
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    filter: brightness(1);
+    opacity: 1;
+  }
+}
+
+.animate-skin-morph {
+  animation: skin-morph 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform, filter;
+}
+
+@keyframes banner-slide {
+  0% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  15% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  85% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.animate-banner-slide {
+  animation: banner-slide 2.8s ease-in-out forwards;
+}
+
+
 

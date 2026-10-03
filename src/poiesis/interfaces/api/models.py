@@ -17,6 +17,8 @@ class StatusResponse(BaseModel):
     )
     privacy_mode: str = Field(default="balanced", description="Privacy mode ('privacy' | 'balanced' | 'intelligence')")
     session_id: str = Field(description="Active conversation session ID")
+    avatar_path: Optional[str] = Field(default=None, description="Path or asset URI for avatar image")
+    accent_color: Optional[str] = Field(default=None, description="Hex or CSS accent color")
 
 
 class MessageRequest(BaseModel):
