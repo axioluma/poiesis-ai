@@ -62,8 +62,16 @@ def main() -> None:
     args = parse_args()
     if args.api:
         from poiesis.interfaces.api.server import run_server
-        print(f"✨ Launching Poiesis API Server on http://{args.host}:{args.port}...")
-        run_server(host=args.host, port=args.port)
+        enable_voice = not args.no_voice
+        barge_in = False if args.no_barge_in else None
+        mode_desc = "Voice Pipeline Active" if enable_voice else "Voice Disabled (Text-Only)"
+        print(f"✨ Launching Poiesis API Server on http://{args.host}:{args.port} [{mode_desc}]...")
+        run_server(
+            host=args.host,
+            port=args.port,
+            enable_voice=enable_voice,
+            enable_barge_in=barge_in,
+        )
         return
 
     try:

@@ -18,7 +18,11 @@ from poiesis.observability.logging import get_logger
 logger = get_logger("api.server")
 
 
-def create_api_app(app_instance: Optional[PoiesisApp] = None) -> FastAPI:
+def create_api_app(
+    app_instance: Optional[PoiesisApp] = None,
+    enable_voice: bool = True,
+    enable_barge_in: Optional[bool] = None,
+) -> FastAPI:
     """
     Construct and configure the FastAPI application.
     Wires up PoiesisApp runtime instance and SSE event bridge.
@@ -29,11 +33,11 @@ def create_api_app(app_instance: Optional[PoiesisApp] = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(api_app: FastAPI):
-        logger.info("Poiesis API server starting up...")
+        logger.info("Poiesis API server starting up...", enable_voice=enable_voice)
         if target_app and not getattr(target_app, "is_running", False):
             start_fn = getattr(target_app, "start", None)
             if start_fn:
-                res = start_fn(enable_voice=False)
+                res = start_fn(enable_voice=enable_voice, enable_barge_in=enable_barge_in)
                 if asyncio.iscoroutine(res):
                     await res
         bridge.setup_subscriptions()
@@ -85,9 +89,15 @@ def run_server(
     host: str = "127.0.0.1",
     port: int = 8000,
     log_level: str = "info",
+    enable_voice: bool = True,
+    enable_barge_in: Optional[bool] = None,
 ) -> None:
     """Run the FastAPI application with Uvicorn."""
-    fastapi_app = create_api_app(app_instance=app_instance)
+    fastapi_app = create_api_app(
+        app_instance=app_instance,
+        enable_voice=enable_voice,
+        enable_barge_in=enable_barge_in,
+    )
     uvicorn.run(
         fastapi_app,
         host=host,
