@@ -108,11 +108,6 @@ In a separate terminal window, launch the Tauri desktop client:
 cargo tauri dev
 ```
 
-*Or via npm from the project root:*
-```bash
-npm run tauri dev
-```
-
 This will automatically launch the Vite dev server (`http://localhost:1420`), compile the Rust Tauri wrapper, and display the transparent, draggable floating HUD.
 
 ---
