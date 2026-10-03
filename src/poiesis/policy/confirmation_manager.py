@@ -123,6 +123,13 @@ class ConfirmationManager:
         )
         self._pending[req_id] = pending
 
+        tier = details.get("tier", 3) if isinstance(details, dict) else 3
+        risk_level = (
+            details.get("risk_level", "HIGH" if tier == 3 else "CRITICAL")
+            if isinstance(details, dict)
+            else "HIGH"
+        )
+
         # 3. Publish ConfirmationRequired event
         if self.event_bus:
             await self.event_bus.publish(
@@ -131,6 +138,8 @@ class ConfirmationManager:
                     request_id=req_id,
                     prompt=prompt,
                     details=details,
+                    tier=tier,
+                    risk_level=risk_level,
                 )
             )
 
@@ -166,6 +175,15 @@ class ConfirmationManager:
             context.permission_state = (
                 PermissionState.GRANTED if result.confirmed else PermissionState.DENIED
             )
+            if self.event_bus:
+                await self.event_bus.publish(
+                    ConfirmationReceived(
+                        action=action,
+                        request_id=req_id,
+                        confirmed=result.confirmed,
+                        response_text=result.response_text,
+                    )
+                )
 
         return result
 

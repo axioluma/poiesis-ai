@@ -97,6 +97,8 @@ class ConfirmationRequired(Event):
     request_id: Optional[str] = None
     prompt: Optional[str] = None
     details: Dict[str, Any] = Field(default_factory=dict)
+    tier: Optional[int] = 3
+    risk_level: Optional[str] = None
 
 
 class ConfirmationReceived(Event):

@@ -51,6 +51,8 @@ async def test_confirmation_required_event_published(manager: ConfirmationManage
     assert event.request_id == ctx.request_id
     assert event.prompt == "Delete 3 tasks?"
     assert event.details == {"task_ids": ["1", "2", "3"]}
+    assert event.tier == 3
+    assert event.risk_level == "HIGH"
     assert manager.is_waiting(ctx.request_id) is True
     assert ctx.permission_state == PermissionState.PENDING_CONFIRMATION
 
@@ -60,6 +62,43 @@ async def test_confirmation_required_event_published(manager: ConfirmationManage
     assert res.confirmed is True
     assert ctx.permission_state == PermissionState.GRANTED
     assert manager.is_waiting(ctx.request_id) is False
+
+
+@pytest.mark.asyncio
+async def test_confirmation_tier_4_critical(manager: ConfirmationManager, event_bus: EventBus):
+    """Verify requesting Tier 4 confirmation emits critical risk level and publishes ConfirmationReceived."""
+    captured_required: list[ConfirmationRequired] = []
+    captured_received: list[ConfirmationReceived] = []
+
+    event_bus.subscribe(ConfirmationRequired, lambda e: captured_required.append(e))
+    event_bus.subscribe(ConfirmationReceived, lambda e: captured_received.append(e))
+
+    ctx = ExecutionContext()
+    task = asyncio.create_task(
+        manager.request_confirmation(
+            action="drop_database",
+            details={"tier": 4, "database": "production"},
+            context=ctx,
+            prompt="Drop production database?",
+        )
+    )
+
+    await asyncio.sleep(0.01)
+
+    assert len(captured_required) == 1
+    req = captured_required[0]
+    assert req.tier == 4
+    assert req.risk_level == "CRITICAL"
+
+    # User confirms
+    manager.handle_verdict(ctx.request_id, confirmed=True)
+    res = await task
+
+    assert res.confirmed is True
+    await asyncio.sleep(0.01)
+    assert len(captured_received) == 1
+    assert captured_received[0].request_id == ctx.request_id
+    assert captured_received[0].confirmed is True
 
 
 @pytest.mark.asyncio

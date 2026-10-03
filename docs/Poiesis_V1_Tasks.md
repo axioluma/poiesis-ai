@@ -1884,7 +1884,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-042 — Live transcript
 - [x] TASK-043 — Voice activity indicator
 - [x] TASK-044 — Agent identity display
-- [ ] TASK-045 — Confirmation dialogs
+- [x] TASK-045 — Confirmation dialogs
 - [ ] TASK-046 — Privacy mode indicator
 
 ### System / Core Infrastructure

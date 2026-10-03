@@ -18,6 +18,8 @@ import {
   User,
   Bot,
   RefreshCw,
+  AlertTriangle,
+  Clock,
 } from "lucide-react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
@@ -37,6 +39,8 @@ interface ConfirmationData {
   action: string;
   prompt?: string;
   details?: Record<string, any>;
+  tier?: number;
+  risk_level?: string;
 }
 
 interface CurrentActionData {
@@ -214,6 +218,12 @@ export default function App() {
   const [switchBanner, setSwitchBanner] = useState<string | null>(null);
 
   const [confirmation, setConfirmation] = useState<ConfirmationData | null>(null);
+  const [countdown, setCountdown] = useState<number>(30);
+  const confirmationRef = useRef<ConfirmationData | null>(null);
+  useEffect(() => {
+    confirmationRef.current = confirmation;
+  }, [confirmation]);
+
   const [currentAction, setCurrentAction] = useState<CurrentActionData | null>(null);
 
   // State: "expanded" vs "compact" (Minimum State)
@@ -555,22 +565,71 @@ export default function App() {
     }
   };
 
-  // Submit confirmation decision
-  const handleConfirmation = async (confirmed: boolean) => {
+  // Submit confirmation decision (TASK-045)
+  const handleConfirmation = useCallback(async (confirmed: boolean) => {
+    const current = confirmationRef.current;
     try {
       await fetch(`${API_BASE}/confirmation`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          request_id: confirmation?.request_id,
+          request_id: current?.request_id,
           confirmed,
         }),
       });
-      setConfirmation(null);
     } catch {
       // Ignored
+    } finally {
+      setConfirmation(null);
     }
-  };
+  }, []);
+
+  // Auto-cancel confirmation dialog after 30 seconds of no response (TASK-045)
+  useEffect(() => {
+    if (!confirmation) {
+      setCountdown(30);
+      return;
+    }
+
+    setCountdown(30);
+    const interval = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          handleConfirmation(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(interval);
+  }, [confirmation, handleConfirmation]);
+
+  // Keyboard accessibility for confirmation dialog: Enter / 'y' to Confirm, Escape / 'n' to Cancel (TASK-045)
+  useEffect(() => {
+    if (!confirmation) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA") {
+        if (e.key === "Escape") {
+          handleConfirmation(false);
+        }
+        return;
+      }
+
+      if (e.key === "Enter" || e.key === "y" || e.key === "Y") {
+        e.preventDefault();
+        handleConfirmation(true);
+      } else if (e.key === "Escape" || e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        handleConfirmation(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmation, handleConfirmation]);
 
   // Pause fade on hover
   const handleTranscriptMouseEnter = () => {
@@ -887,39 +946,136 @@ export default function App() {
 
           {/* Content Area: Live Transcripts & Confirmations */}
           <div className="p-3.5 flex flex-col space-y-3 max-h-[340px] overflow-y-auto">
-            {/* Confirmation Dialog Box */}
-            {confirmation && (
-              <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 shadow-lg animate-in fade-in zoom-in-95">
-                <div className="flex items-start space-x-2 mb-2">
-                  <Sparkles className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
-                  <div>
-                    <div className="text-xs font-semibold text-amber-300">
-                      Confirmation Required
+            {/* Confirmation Dialog Box (TASK-045) */}
+            {confirmation && (() => {
+              const isTier4 =
+                confirmation.tier === 4 ||
+                confirmation.risk_level?.toUpperCase() === "CRITICAL";
+              const paramEntries = Object.entries(confirmation.details || {}).filter(
+                ([k]) => !["tier", "risk_level"].includes(k)
+              );
+
+              return (
+                <div
+                  role="alertdialog"
+                  aria-modal="true"
+                  aria-labelledby="confirmation-title"
+                  aria-describedby="confirmation-desc"
+                  className={`p-3.5 rounded-xl border backdrop-blur-md shadow-xl transition-all duration-300 animate-in fade-in zoom-in-95 ${
+                    isTier4
+                      ? "bg-rose-950/70 border-rose-500/50 shadow-rose-950/50 text-rose-100"
+                      : "bg-amber-950/60 border-amber-500/40 shadow-amber-950/40 text-amber-100"
+                  }`}
+                >
+                  {/* Top Status & Timer Row */}
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center space-x-1.5">
+                      {isTier4 ? (
+                        <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-rose-500/20 border border-rose-500/30 text-[10px] font-bold text-rose-300 uppercase tracking-wider">
+                          <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                          <span>Tier 4 Critical Action</span>
+                        </div>
+                      ) : (
+                        <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[10px] font-bold text-amber-300 uppercase tracking-wider">
+                          <Sparkles className="w-3 h-3 text-amber-400 shrink-0" />
+                          <span>Tier 3 Action Approval</span>
+                        </div>
+                      )}
                     </div>
-                    <div className="text-sm text-slate-200 mt-0.5">
+
+                    {/* Auto-cancel 30s countdown pill */}
+                    <div
+                      className="flex items-center space-x-1 text-[11px] font-mono text-slate-300 bg-slate-900/60 px-2 py-0.5 rounded-md border border-white/10"
+                      title="Auto-cancels if no response is received within 30 seconds"
+                    >
+                      <Clock className="w-3 h-3 text-slate-400" />
+                      <span>{countdown}s</span>
+                    </div>
+                  </div>
+
+                  {/* Action Description */}
+                  <div className="mb-2">
+                    <div id="confirmation-title" className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
+                      {confirmation.action}
+                    </div>
+                    <div id="confirmation-desc" className="text-sm font-medium text-white mt-0.5 leading-snug">
                       {confirmation.prompt || `Confirm action: ${confirmation.action}?`}
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center justify-end space-x-2 mt-3 pt-2 border-t border-amber-500/20">
-                  <button
-                    onClick={() => handleConfirmation(false)}
-                    className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-xs font-medium text-slate-300 border border-white/10 transition"
-                  >
-                    <XCircle className="w-3.5 h-3.5" />
-                    <span>Cancel</span>
-                  </button>
-                  <button
-                    onClick={() => handleConfirmation(true)}
-                    className="flex items-center space-x-1 px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 shadow transition"
-                  >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Confirm</span>
-                  </button>
+                  {/* Formatted Parameters (e.g. recipient, subject, command) */}
+                  {paramEntries.length > 0 && (
+                    <div className="mb-2.5 p-2 rounded-lg bg-slate-900/70 border border-white/5 space-y-1">
+                      <div className="text-[10px] uppercase font-mono tracking-wider text-slate-400">
+                        Parameters
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {paramEntries.map(([key, val]) => (
+                          <div
+                            key={key}
+                            className="px-2 py-0.5 rounded bg-slate-800/80 border border-white/10 text-[11px] font-mono flex items-center space-x-1 max-w-full"
+                          >
+                            <span className="text-slate-400">{key}:</span>
+                            <span className="text-slate-200 font-medium truncate max-w-[200px]">
+                              {typeof val === "object" ? JSON.stringify(val) : String(val)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Tier 4 Warning Banner */}
+                  {isTier4 && (
+                    <div className="mb-3 px-2.5 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs font-semibold flex items-center space-x-2 animate-pulse">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>This cannot be undone.</span>
+                    </div>
+                  )}
+
+                  {/* Voice instructions footnote */}
+                  <div className="text-[10px] text-slate-400 mb-2.5 italic">
+                    Say <span className="font-semibold text-slate-200">"Yes"</span> to confirm, or{" "}
+                    <span className="font-semibold text-slate-200">"No"</span> /{" "}
+                    <span className="font-semibold text-slate-200">"Cancel"</span>.
+                  </div>
+
+                  {/* Action Buttons: Cancel | Confirm */}
+                  <div className="flex items-center justify-end space-x-2 pt-2 border-t border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmation(false)}
+                      className="flex items-center space-x-1.5 px-3 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 active:scale-95 text-xs font-medium text-slate-300 border border-white/10 transition focus:outline-none focus:ring-2 focus:ring-slate-400"
+                    >
+                      <XCircle className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Cancel (Esc)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmation(true)}
+                      className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold active:scale-95 shadow transition focus:outline-none focus:ring-2 ${
+                        isTier4
+                          ? "bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30 focus:ring-rose-400"
+                          : "bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/30 focus:ring-amber-400"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Confirm (↵)</span>
+                    </button>
+                  </div>
+
+                  {/* 30s Countdown Visual Progress Bar */}
+                  <div className="w-full bg-slate-900/80 h-1 rounded-full overflow-hidden mt-2.5">
+                    <div
+                      className={`h-full transition-all duration-1000 ease-linear rounded-full ${
+                        isTier4 ? "bg-rose-500" : "bg-amber-400"
+                      }`}
+                      style={{ width: `${(countdown / 30) * 100}%` }}
+                    />
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Live Transcript Display as Floating Pills (TASK-042) */}
             {hasTranscript && (
