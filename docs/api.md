@@ -128,6 +128,7 @@ data: <json_payload>
 | `tool_started` | Agent initiated tool execution | `{"tool_name": "create_task", "arguments": {...}}` |
 | `tool_finished` | Agent finished tool execution | `{"tool_name": "create_task", "success": true}` |
 | `confirmation_required` | Level B/C action needs approval | `{"request_id": "req-123", "action": "delete_all", "description": "Delete all emails?", "risk_level": "CRITICAL"}` |
+| `privacy_mode_changed` | Active privacy mode toggled | `{"mode": "privacy", "description": "Privacy Mode: uses local models."}` |
 | `tts_started` | Audio playback began | `{"text": "Understood."}` |
 | `tts_finished` | Audio playback ended | `{}` |
 | `scheduler_triggered` | Scheduled job/routine fired | `{"job_id": "job-001", "action": "check_weather"}` |
@@ -149,6 +150,27 @@ Submits a user decision for a pending high-risk tool action awaiting approval.
 ```json
 {
   "status": "ok"
+}
+```
+
+---
+
+### 3.5A `POST /privacy`
+Switches the active privacy/intelligence mode (`privacy`, `balanced`, `intelligence`). Takes effect immediately for subsequent requests.
+
+- **Request Body**:
+```json
+{
+  "mode": "privacy"
+}
+```
+
+- **Response `200 OK`**:
+```json
+{
+  "status": "ok",
+  "privacy_mode": "privacy",
+  "message": "Privacy Mode: uses local models. Your data doesn't leave this device."
 }
 ```
 

@@ -58,3 +58,15 @@ class MemoryListResponse(BaseModel):
     """List of retrieved memory records."""
     memories: List[MemoryItem] = Field(default_factory=list)
     count: int = 0
+
+
+class PrivacyModeRequest(BaseModel):
+    """Request to update active privacy mode (TASK-046)."""
+    mode: str = Field(description="Target mode ('privacy' | 'balanced' | 'intelligence')")
+
+
+class PrivacyModeResponse(BaseModel):
+    """Response after updating privacy mode."""
+    status: str = Field(default="ok", description="Status code ('ok' | 'error')")
+    privacy_mode: str = Field(description="Active privacy mode after update")
+    message: Optional[str] = Field(default=None, description="Tradeoff explanation and confirmation message")

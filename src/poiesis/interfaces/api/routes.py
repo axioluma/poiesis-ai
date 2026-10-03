@@ -7,7 +7,9 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from poiesis.config import PrivacyMode
 from poiesis.core.context import ExecutionContext
+from poiesis.core.events import PrivacyModeChanged
 from poiesis.database.models import MemoryCategory
 from poiesis.interfaces.api.events_bridge import EventSSEBridge
 from poiesis.interfaces.api.models import (
@@ -17,6 +19,8 @@ from poiesis.interfaces.api.models import (
     MemoryListResponse,
     MessageRequest,
     MessageResponse,
+    PrivacyModeRequest,
+    PrivacyModeResponse,
     StatusResponse,
 )
 from poiesis.observability.logging import get_logger
@@ -139,6 +143,45 @@ async def submit_confirmation(req: ConfirmationRequest, request: Request) -> Con
     cm.handle_input(verdict_text)
 
     return ConfirmationResponse(status="ok", message=f"Confirmation recorded: {req.confirmed}")
+
+
+@router.post("/privacy", response_model=PrivacyModeResponse, tags=["Settings"])
+async def set_privacy_mode(req: PrivacyModeRequest, request: Request) -> PrivacyModeResponse:
+    """
+    Set active privacy/intelligence mode ('privacy' | 'balanced' | 'intelligence') (TASK-046).
+    Updates settings and emits PrivacyModeChanged event to notify connected clients.
+    Takes effect immediately for subsequent requests.
+    """
+    app_inst = request.app.state.poiesis_app
+    valid_modes = {"privacy", "balanced", "intelligence"}
+    target = req.mode.lower().strip()
+    if target not in valid_modes:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid privacy mode '{req.mode}'. Valid options: {sorted(list(valid_modes))}",
+        )
+
+    mode_enum = PrivacyMode(target)
+    app_inst.settings.PRIVACY_MODE = mode_enum
+
+    descriptions = {
+        "privacy": "Privacy Mode: uses local models. Your data doesn't leave this device.",
+        "balanced": "Balanced Mode: local-first with intelligent privacy filters and credential scrubbing.",
+        "intelligence": "Intelligence Mode: uses high-reasoning cloud models for maximum AI capability.",
+    }
+    desc = descriptions.get(target, f"Privacy mode set to {target}")
+
+    if hasattr(app_inst, "event_bus") and app_inst.event_bus:
+        await app_inst.event_bus.publish(
+            PrivacyModeChanged(mode=target, description=desc)
+        )
+
+    logger.info("Updated active privacy mode via API", mode=target)
+    return PrivacyModeResponse(
+        status="ok",
+        privacy_mode=target,
+        message=desc,
+    )
 
 
 @router.get("/memory", response_model=MemoryListResponse, tags=["Memory"])

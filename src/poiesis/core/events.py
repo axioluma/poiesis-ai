@@ -116,3 +116,11 @@ class SchedulerTriggered(Event):
     job_id: str
     job_type: str
     payload: Dict[str, Any] = Field(default_factory=dict)
+
+
+# --- Privacy Mode Events (TASK-046) ---
+
+class PrivacyModeChanged(Event):
+    """Fired when active privacy/intelligence mode is toggled."""
+    mode: str
+    description: Optional[str] = None

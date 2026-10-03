@@ -254,6 +254,9 @@ class PoiesisApp:
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
+        if context and hasattr(self, "settings") and self.settings:
+            context.privacy_mode = self.settings.PRIVACY_MODE
+
         msg = Message(role=Role.USER, content=user_text)
 
         # 1. Enforce Policy Layer
@@ -318,6 +321,8 @@ class PoiesisApp:
         Enforces policy layer evaluation before invoking the LLM.
         """
         ctx = context or ExecutionContext()
+        if hasattr(self, "settings") and self.settings:
+            ctx.privacy_mode = self.settings.PRIVACY_MODE
         if not ctx.current_skin or ctx.current_skin == "kairo":
             active_skin = self.skin_manager.get_active_skin(ctx.current_agent)
             ctx.current_skin = active_skin.id

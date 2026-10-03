@@ -12,6 +12,7 @@ from poiesis.core.events import (
     ConfirmationReceived,
     ConfirmationRequired,
     Event,
+    PrivacyModeChanged,
     SchedulerTriggered,
     SkinChanged,
     SpeechEnded,
@@ -57,6 +58,7 @@ class EventSSEBridge:
             ToolFinished,
             ConfirmationRequired,
             ConfirmationReceived,
+            PrivacyModeChanged,
             SchedulerTriggered,
         ]
 
@@ -105,6 +107,7 @@ class EventSSEBridge:
             ToolFinished: "tool_finished",
             ConfirmationRequired: "confirmation_required",
             ConfirmationReceived: "confirmation_received",
+            PrivacyModeChanged: "privacy_mode_changed",
             SchedulerTriggered: "scheduler_triggered",
         }
         return mapping.get(type(event), type(event).__name__.lower())

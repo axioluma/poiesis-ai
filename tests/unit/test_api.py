@@ -154,3 +154,36 @@ async def test_events_sse_bridge(mock_app_instance):
     assert "event: agent_changed" in event_msg
     assert '"to_agent": "organizer"' in event_msg
     assert '"skin_id": "kooki"' in event_msg
+
+
+def test_privacy_mode_endpoint(mock_app_instance):
+    """Verify POST /privacy updates settings and immediately reflects in /status (TASK-046)."""
+    fastapi_app = create_api_app(app_instance=mock_app_instance)
+    with TestClient(fastapi_app) as client:
+        # Initial status should be balanced
+        resp = client.get("/status")
+        assert resp.status_code == 200
+        assert resp.json()["privacy_mode"] == "balanced"
+
+        # Switch to privacy mode
+        resp_post = client.post("/privacy", json={"mode": "privacy"})
+        assert resp_post.status_code == 200
+        data = resp_post.json()
+        assert data["status"] == "ok"
+        assert data["privacy_mode"] == "privacy"
+        assert "local models" in data["message"].lower()
+
+        # Subsequent GET /status must immediately reflect privacy mode
+        resp_after = client.get("/status")
+        assert resp_after.status_code == 200
+        assert resp_after.json()["privacy_mode"] == "privacy"
+
+        # Switch to intelligence mode
+        resp_intel = client.post("/privacy", json={"mode": "intelligence"})
+        assert resp_intel.status_code == 200
+        assert resp_intel.json()["privacy_mode"] == "intelligence"
+        assert client.get("/status").json()["privacy_mode"] == "intelligence"
+
+        # Invalid mode rejected with 400
+        resp_invalid = client.post("/privacy", json={"mode": "unknown_mode"})
+        assert resp_invalid.status_code == 400

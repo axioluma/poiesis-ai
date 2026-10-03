@@ -20,6 +20,10 @@ import {
   RefreshCw,
   AlertTriangle,
   Clock,
+  Scale,
+  Check,
+  Info,
+  X,
 } from "lucide-react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 
@@ -66,6 +70,54 @@ const getAvatarAura = (state: string) => {
       return "ring-2 ring-amber-400 ring-offset-2 ring-offset-slate-900 animate-amber-beacon border-amber-400 shadow-lg shadow-amber-500/40";
     default: // idle
       return "border-[var(--hud-avatar-border)]";
+  }
+};
+
+// Privacy / Intelligence Mode definitions (TASK-046)
+interface PrivacyModeOption {
+  id: "privacy" | "balanced" | "intelligence";
+  label: string;
+  badge: string;
+  tagline: string;
+  description: string;
+  bullets: string[];
+}
+
+const PRIVACY_MODES: PrivacyModeOption[] = [
+  {
+    id: "privacy",
+    label: "Privacy",
+    badge: "100% On-Device",
+    tagline: "Your data doesn't leave this device",
+    description: "Uses local AI models running on your machine. Voice, messages, and files are processed strictly offline.",
+    bullets: ["Zero cloud telemetry", "Local Ollama models", "Full offline capability"],
+  },
+  {
+    id: "balanced",
+    label: "Balanced",
+    badge: "Recommended",
+    tagline: "Local-first with intelligent privacy filters",
+    description: "Balances local-first speed with cloud assistance. Passwords, API tokens, and personal data are scrubbed on-device before any transmission.",
+    bullets: ["Context firewall active", "Automatic PII & credential scrubbing", "Selective cloud fallback"],
+  },
+  {
+    id: "intelligence",
+    label: "Intelligence",
+    badge: "Max Reasoning",
+    tagline: "Maximum AI capability via cloud models",
+    description: "Connects to high-reasoning cloud models for multi-step problem solving, complex tool orchestration, and in-depth analysis.",
+    bullets: ["Frontier LLM reasoning", "Full autonomous planning", "Advanced coding & synthesis"],
+  },
+];
+
+const getPrivacyTooltip = (mode: string) => {
+  switch (mode) {
+    case "privacy":
+      return "Privacy Mode: uses local models. Your data doesn't leave this device.";
+    case "intelligence":
+      return "Intelligence Mode: uses high-reasoning cloud models for maximum AI capability.";
+    default:
+      return "Balanced Mode: local-first with intelligent privacy filters and credential scrubbing.";
   }
 };
 
@@ -225,6 +277,11 @@ export default function App() {
   }, [confirmation]);
 
   const [currentAction, setCurrentAction] = useState<CurrentActionData | null>(null);
+
+  // Privacy & Intelligence Mode Popover State (TASK-046)
+  const [isPrivacyPopoverOpen, setIsPrivacyPopoverOpen] = useState(false);
+  const [isChangingPrivacy, setIsChangingPrivacy] = useState(false);
+  const privacyPopoverRef = useRef<HTMLDivElement>(null);
 
   // State: "expanded" vs "compact" (Minimum State)
   const [isExpanded, setIsExpanded] = useState(true);
@@ -512,6 +569,18 @@ export default function App() {
         setStatus((prev) => ({ ...prev, voice_state: "idle" }));
       });
 
+      // Dynamic Privacy Mode Change Event (TASK-046)
+      eventSource.addEventListener("privacy_mode_changed", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          setStatus((prev) => ({ ...prev, privacy_mode: data.mode }));
+          setSwitchBanner(data.description || `Privacy mode set to ${data.mode}`);
+          setTimeout(() => setSwitchBanner(null), 3500);
+        } catch {
+          // Ignored
+        }
+      });
+
       eventSource.onerror = () => {
         setConnected(false);
         eventSource?.close();
@@ -630,6 +699,57 @@ export default function App() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmation, handleConfirmation]);
+
+  // Close privacy popover on outside click or Escape key (TASK-046)
+  useEffect(() => {
+    if (!isPrivacyPopoverOpen) return;
+
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        privacyPopoverRef.current &&
+        !privacyPopoverRef.current.contains(e.target as Node)
+      ) {
+        setIsPrivacyPopoverOpen(false);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsPrivacyPopoverOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isPrivacyPopoverOpen]);
+
+  // Switch privacy / intelligence mode immediately (TASK-046)
+  const handleSelectPrivacyMode = async (mode: "privacy" | "balanced" | "intelligence") => {
+    if (status.privacy_mode === mode || isChangingPrivacy) return;
+    setIsChangingPrivacy(true);
+    try {
+      const res = await fetch(`${API_BASE}/privacy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setStatus((prev) => ({ ...prev, privacy_mode: data.privacy_mode }));
+        setSwitchBanner(data.message || `Switched to ${data.privacy_mode} mode`);
+        setTimeout(() => setSwitchBanner(null), 3500);
+      }
+    } catch {
+      // Backend error fallback
+    } finally {
+      setIsChangingPrivacy(false);
+      setIsPrivacyPopoverOpen(false);
+    }
+  };
 
   // Pause fade on hover
   const handleTranscriptMouseEnter = () => {
@@ -766,6 +886,25 @@ export default function App() {
               </div>
             )}
 
+            {/* Compact Privacy Indicator Button (TASK-046) */}
+            <button
+              type="button"
+              onClick={() => {
+                toggleExpand(true);
+                setIsPrivacyPopoverOpen(true);
+              }}
+              title={getPrivacyTooltip(status.privacy_mode)}
+              className="flex items-center space-x-1 px-1.5 py-0.5 rounded-full text-[10px] bg-black/40 hover:bg-black/70 border border-white/10 text-slate-300 transition hover:scale-105 cursor-pointer"
+            >
+              {status.privacy_mode === "privacy" ? (
+                <Lock className="w-3 h-3 text-emerald-400" />
+              ) : status.privacy_mode === "intelligence" ? (
+                <Zap className="w-3 h-3 text-amber-400" />
+              ) : (
+                <Scale className="w-3 h-3 text-sky-400" />
+              )}
+            </button>
+
             <button
               onClick={() => toggleExpand(true)}
               title="Expand HUD"
@@ -830,23 +969,34 @@ export default function App() {
 
             {/* Window Controls */}
             <div className="flex items-center space-x-1.5">
-              {/* Privacy Pill */}
-              <div className="flex items-center space-x-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/40 border border-white/5 text-slate-300">
+              {/* Privacy Mode Indicator & Popover Trigger (TASK-046) */}
+              <button
+                type="button"
+                onClick={() => setIsPrivacyPopoverOpen((prev) => !prev)}
+                title={getPrivacyTooltip(status.privacy_mode)}
+                className={`flex items-center space-x-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium transition cursor-pointer border shadow-sm ${
+                  status.privacy_mode === "privacy"
+                    ? "bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60 hover:border-emerald-500/60"
+                    : status.privacy_mode === "intelligence"
+                    ? "bg-amber-950/60 border-amber-500/40 text-amber-300 hover:bg-amber-900/60 hover:border-amber-500/60"
+                    : "bg-sky-950/60 border-sky-500/40 text-sky-300 hover:bg-sky-900/60 hover:border-sky-500/60"
+                }`}
+              >
                 {status.privacy_mode === "privacy" ? (
                   <Lock className="w-3 h-3 text-emerald-400" />
                 ) : status.privacy_mode === "intelligence" ? (
                   <Zap className="w-3 h-3 text-amber-400" />
                 ) : (
-                  <Shield className="w-3 h-3 text-sky-400" />
+                  <Scale className="w-3 h-3 text-sky-400" />
                 )}
                 <span className="capitalize">{status.privacy_mode}</span>
-              </div>
+              </button>
 
               {/* Minimize Native Window */}
               <button
                 onClick={handleMinimize}
                 title="Minimize Window"
-                className="p-1 rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition"
+                className="p-1 rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -855,12 +1005,130 @@ export default function App() {
               <button
                 onClick={() => toggleExpand(false)}
                 title="Collapse to Pill"
-                className="p-1 rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition"
+                className="p-1 rounded-md hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
               >
                 <Minimize2 className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
+
+          {/* Privacy & Intelligence Mode Popover Modal (TASK-046) */}
+          {isPrivacyPopoverOpen && (
+            <div
+              ref={privacyPopoverRef}
+              role="dialog"
+              aria-label="Privacy & Intelligence Mode Selector"
+              className="m-2.5 p-3 rounded-xl bg-slate-950/95 border border-white/15 backdrop-blur-xl shadow-2xl animate-in fade-in zoom-in-95 flex flex-col space-y-2.5 z-50"
+            >
+              {/* Popover Header */}
+              <div className="flex items-center justify-between pb-2 border-b border-white/10">
+                <div className="flex items-center space-x-1.5">
+                  <Shield className="w-4 h-4 text-sky-400" />
+                  <span className="text-xs font-semibold text-white tracking-wide">
+                    Privacy & Intelligence Mode
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPrivacyPopoverOpen(false)}
+                  title="Close"
+                  className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Explanatory intro */}
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                Configure how Poiesis balances offline data privacy against cloud model reasoning capabilities.
+              </p>
+
+              {/* 3 Selectable Mode Cards */}
+              <div className="flex flex-col space-y-2">
+                {PRIVACY_MODES.map((mode) => {
+                  const isSelected = status.privacy_mode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      disabled={isChangingPrivacy}
+                      onClick={() => handleSelectPrivacyMode(mode.id)}
+                      className={`w-full text-left p-2.5 rounded-lg border transition flex flex-col space-y-1 relative group cursor-pointer ${
+                        isSelected
+                          ? mode.id === "privacy"
+                            ? "bg-emerald-950/50 border-emerald-500/60 ring-1 ring-emerald-500/40 text-slate-100"
+                            : mode.id === "intelligence"
+                            ? "bg-amber-950/50 border-amber-500/60 ring-1 ring-amber-500/40 text-slate-100"
+                            : "bg-sky-950/50 border-sky-500/60 ring-1 ring-sky-500/40 text-slate-100"
+                          : "bg-slate-900/60 hover:bg-slate-800/80 border-white/5 text-slate-300 hover:border-white/15"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center space-x-2">
+                          {mode.id === "privacy" ? (
+                            <Lock className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : mode.id === "intelligence" ? (
+                            <Zap className="w-3.5 h-3.5 text-amber-400" />
+                          ) : (
+                            <Scale className="w-3.5 h-3.5 text-sky-400" />
+                          )}
+                          <span className="text-xs font-semibold text-white">
+                            {mode.label}
+                          </span>
+                          <span
+                            className={`text-[9px] uppercase font-mono px-1.5 py-0.5 rounded font-medium border ${
+                              mode.id === "privacy"
+                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                                : mode.id === "intelligence"
+                                ? "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                                : "bg-sky-500/20 text-sky-300 border-sky-500/30"
+                            }`}
+                          >
+                            {mode.badge}
+                          </span>
+                        </div>
+
+                        {isSelected && (
+                          <div className="flex items-center space-x-1 text-[10px] font-semibold text-emerald-400">
+                            <Check className="w-3 h-3" />
+                            <span>Active</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="text-[11px] font-medium text-slate-200">
+                        {mode.tagline}
+                      </div>
+
+                      <div className="text-[10px] text-slate-400 leading-normal">
+                        {mode.description}
+                      </div>
+
+                      <div className="pt-0.5 flex flex-wrap gap-1">
+                        {mode.bullets.map((b, idx) => (
+                          <span
+                            key={idx}
+                            className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-black/40 text-slate-400 border border-white/5"
+                          >
+                            {b}
+                          </span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Immediate effect note */}
+              <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-400">
+                <div className="flex items-center space-x-1">
+                  <Info className="w-3 h-3 text-slate-400" />
+                  <span>Immediate effect on next request</span>
+                </div>
+                <span className="font-mono text-[9px] text-slate-500">Poiesis Privacy</span>
+              </div>
+            </div>
+          )}
 
           {/* Mode Switch Notification Banner (TASK-044) */}
           {switchBanner && (
