@@ -44,3 +44,7 @@ poiesis = "poiesis.main:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/poiesis"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+

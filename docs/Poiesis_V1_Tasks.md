@@ -1897,14 +1897,14 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [ ] TASK-003D — Event Bus
 - [ ] TASK-004 — Structured logging
 - [ ] TASK-005 — SQLite schema + migrations (incl. email_drafts, timezone)
-- [ ] TASK-005A — Application Runtime / Dependency Wiring
-- [ ] TASK-005B — Credential Storage Abstraction
-- [ ] TASK-006 — Database connection management
-- [ ] TASK-007 — Database model layer
+- [X] TASK-005A — Application Runtime / Dependency Wiring
+- [x] TASK-005B — Credential Storage Abstraction
+- [x] TASK-006 — Database connection management
+- [x] TASK-007 — Database model layer
 - [x] TASK-047 — Metrics + TTFA measurement
 - [x] TASK-048 — Failure handling
 - [x] TASK-049 — Unit tests
-- [ ] TASK-050 — Integration tests
+- [x] TASK-050 — Integration tests
 - [ ] TASK-051 — E2E benchmark suite (11 canonical scenarios)
 
 ### Harness Engineering
