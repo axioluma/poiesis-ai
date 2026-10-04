@@ -449,3 +449,6 @@ class TTFARunner:
             results=results,
         )
         return report
+
+    # Convenient alias matching IntentRunner.run()
+    run = run_profiling

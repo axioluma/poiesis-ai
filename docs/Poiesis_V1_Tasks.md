@@ -1911,7 +1911,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-052 — Eval dataset design (50+ cases)
 - [x] TASK-053 — Intent/routing/tool/arg scoring harness
 - [x] TASK-054 — TTFA profiling harness
-- [ ] TASK-055 — Regression tracking system
+- [x] TASK-055 — Regression tracking system
 
 
 ---

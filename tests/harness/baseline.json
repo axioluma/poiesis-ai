@@ -1,0 +1,38 @@
+{
+  "updated_at": "2026-10-04T08:59:50.030540+00:00",
+  "intent": {
+    "total_cases": 98,
+    "passed": 98,
+    "failed": 0,
+    "score_pct": 98.72,
+    "pass_rate_pct": 100.0,
+    "failures": []
+  },
+  "ttfa": {
+    "target_ms": 800.0,
+    "overall_pass": true,
+    "results": [
+      {
+        "category": "short_direct",
+        "transcript": "Lower the volume",
+        "p95_ms": 59.84,
+        "mean_ms": 59.21,
+        "pass": true
+      },
+      {
+        "category": "medium_tool",
+        "transcript": "Create a task to review the contract by Friday",
+        "p95_ms": 77.38,
+        "mean_ms": 77.14,
+        "pass": true
+      },
+      {
+        "category": "long_planning",
+        "transcript": "Find me two hours to work on Poiesis tomorrow afternoon",
+        "p95_ms": 96.92,
+        "mean_ms": 95.19,
+        "pass": true
+      }
+    ]
+  }
+}

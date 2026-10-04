@@ -1,0 +1,55 @@
+{
+  "run_at": "2026-10-04T09:01:55.158572+00:00",
+  "target_ms": 800.0,
+  "overall_pass": true,
+  "results": [
+    {
+      "transcript": "Lower the volume",
+      "category": "short_direct",
+      "runs": 5,
+      "mean_ms": 59.47,
+      "p50_ms": 59.7,
+      "p95_ms": 60.51,
+      "min_ms": 58.15,
+      "max_ms": 60.66,
+      "pass": true,
+      "breakdown": {
+        "mean_llm_ttft_ms": 21.34,
+        "mean_tts_latency_ms": 16.01,
+        "mean_tool_execution_ms": 15.0
+      }
+    },
+    {
+      "transcript": "Create a task to review the contract by Friday",
+      "category": "medium_tool",
+      "runs": 5,
+      "mean_ms": 77.14,
+      "p50_ms": 76.77,
+      "p95_ms": 78.56,
+      "min_ms": 76.2,
+      "max_ms": 78.92,
+      "pass": true,
+      "breakdown": {
+        "mean_llm_ttft_ms": 34.48,
+        "mean_tts_latency_ms": 15.77,
+        "mean_tool_execution_ms": 25.0
+      }
+    },
+    {
+      "transcript": "Find me two hours to work on Poiesis tomorrow afternoon",
+      "category": "long_planning",
+      "runs": 5,
+      "mean_ms": 95.92,
+      "p50_ms": 96.24,
+      "p95_ms": 96.95,
+      "min_ms": 93.82,
+      "max_ms": 97.0,
+      "pass": true,
+      "breakdown": {
+        "mean_llm_ttft_ms": 47.01,
+        "mean_tts_latency_ms": 15.51,
+        "mean_tool_execution_ms": 35.0
+      }
+    }
+  ]
+}

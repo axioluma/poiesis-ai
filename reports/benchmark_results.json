@@ -1,26 +1,26 @@
 {
-  "timestamp": "2026-10-04T08:40:38.187945+00:00",
+  "timestamp": "2026-10-04T09:01:52.517582+00:00",
   "total_scenarios": 11,
   "passed": 11,
   "failed": 0,
   "pass_rate_percentage": 100.0,
-  "total_duration_seconds": 0.25,
+  "total_duration_seconds": 0.23,
   "scenarios": [
     {
       "id": 1,
       "command": "Remind me to buy milk at 10 AM.",
       "target": "task creation with reminder",
       "status": "PASSED",
-      "latency_ms": 12.62,
+      "latency_ms": 13.41,
       "response": "Processed instruction successfully.",
-      "verification": "Task created in SQLite with ID: 87313ef2-75d4-4943-aba0-265e828f33bd"
+      "verification": "Task created in SQLite with ID: d7a2b2ff-94da-4240-a273-cf0c45762426"
     },
     {
       "id": 2,
       "command": "Add cycling at 6 PM every day starting tomorrow.",
       "target": "routine creation",
       "status": "PASSED",
-      "latency_ms": 7.91,
+      "latency_ms": 4.6,
       "response": "Processed instruction successfully.",
       "verification": "Routine created in SQLite with recurrence_rule: FREQ=DAILY;BYHOUR=18;BYMINUTE=0"
     },
@@ -29,7 +29,7 @@
       "command": "Move my report task to Friday.",
       "target": "task modification (due date update)",
       "status": "PASSED",
-      "latency_ms": 8.91,
+      "latency_ms": 5.39,
       "response": "Processed instruction successfully.",
       "verification": "Task due date updated to: 2026-10-09T12:30:00+00:00"
     },
@@ -38,7 +38,7 @@
       "command": "Mark the database task as done.",
       "target": "task completion",
       "status": "PASSED",
-      "latency_ms": 9.2,
+      "latency_ms": 7.53,
       "response": "Processed instruction successfully.",
       "verification": "Task completed in SQLite: Migrate database schema"
     },
@@ -47,7 +47,7 @@
       "command": "What meetings do I have tomorrow?",
       "target": "calendar events list",
       "status": "PASSED",
-      "latency_ms": 5.11,
+      "latency_ms": 7.96,
       "response": "You have Sprint Planning tomorrow at 11:00 AM.",
       "verification": "Calendar meetings returned in assistant response"
     },
@@ -56,7 +56,7 @@
       "command": "Find me an hour to work on Poiesis tomorrow.",
       "target": "calendar availability search",
       "status": "PASSED",
-      "latency_ms": 6.78,
+      "latency_ms": 6.35,
       "response": "Found a 1-hour free slot tomorrow at 2:00 PM to work on Poiesis.",
       "verification": "Free slot found and returned in assistant response"
     },
@@ -65,7 +65,7 @@
       "command": "Find the email from Rahul about the project.",
       "target": "email search results",
       "status": "PASSED",
-      "latency_ms": 5.22,
+      "latency_ms": 3.84,
       "response": "Found an email from Rahul about the Poiesis project update.",
       "verification": "Email from Rahul successfully retrieved and returned"
     },
@@ -74,7 +74,7 @@
       "command": "Draft an email to my professor asking for an extension.",
       "target": "email draft creation",
       "status": "PASSED",
-      "latency_ms": 7.3,
+      "latency_ms": 3.92,
       "response": "Processed instruction successfully.",
       "verification": "Draft created in SQLite to professor@university.edu with subject 'Request for Extension'"
     },
@@ -83,7 +83,7 @@
       "command": "Lower the volume.",
       "target": "native system tool execution",
       "status": "PASSED",
-      "latency_ms": 25.62,
+      "latency_ms": 23.11,
       "response": "Volume set to 40%.",
       "verification": "Volume system tool executed"
     },
@@ -92,7 +92,7 @@
       "command": "I want to talk to my Organizer.",
       "target": "specialist mode activated (Kooki)",
       "status": "PASSED",
-      "latency_ms": 1.21,
+      "latency_ms": 2.91,
       "response": "Switched to Organizer (Kooki). How can I help with your tasks or schedule?",
       "verification": "Specialist mode activated with skin: kooki"
     },
@@ -101,7 +101,7 @@
       "command": "Back to Manager.",
       "target": "manager mode restored (Kairo)",
       "status": "PASSED",
-      "latency_ms": 0.93,
+      "latency_ms": 1.8,
       "response": "Switched back to Manager. How can I help?",
       "verification": "Manager mode restored with skin: kairo"
     }
