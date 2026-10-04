@@ -1,0 +1,5 @@
+{"id": "reminder-001", "input": "Set a reminder to drink water in 30 minutes", "expected_route": "organizer", "expected_tool": "create_reminder", "expected_args": {"title": "Drink water", "in_minutes": 30}, "tags": ["reminder", "creation", "relative_time"]}
+{"id": "reminder-002", "input": "Remind me to take my medicine at 8 PM", "expected_route": "organizer", "expected_tool": "create_reminder", "expected_args": {"title": "Take medicine", "remind_at": "20:00"}, "tags": ["reminder", "creation", "absolute_time"]}
+{"id": "reminder-003", "input": "What active reminders do I have?", "expected_route": "organizer", "expected_tool": "list_reminders", "expected_args": {}, "tags": ["reminder", "listing"]}
+{"id": "reminder-004", "input": "Delete the medicine reminder", "expected_route": "organizer", "expected_tool": "delete_reminder", "expected_args": {"title_query": "medicine"}, "tags": ["reminder", "deletion"]}
+{"id": "reminder-005", "input": "Postpone my water reminder by 15 minutes", "expected_route": "organizer", "expected_tool": "update_reminder", "expected_args": {"title_query": "water", "delay_minutes": 15}, "tags": ["reminder", "update", "snooze"]}

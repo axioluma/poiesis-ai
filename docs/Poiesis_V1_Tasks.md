@@ -1908,7 +1908,7 @@ Use this alongside the PRD's Definition of Done (section 76):
 - [x] TASK-051 — E2E benchmark suite (11 canonical scenarios)
 
 ### Harness Engineering
-- [ ] TASK-052 — Eval dataset design (50+ cases)
+- [x] TASK-052 — Eval dataset design (50+ cases)
 - [ ] TASK-053 — Intent/routing/tool/arg scoring harness
 - [ ] TASK-054 — TTFA profiling harness
 - [ ] TASK-055 — Regression tracking system
