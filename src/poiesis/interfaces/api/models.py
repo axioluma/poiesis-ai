@@ -70,3 +70,9 @@ class PrivacyModeResponse(BaseModel):
     status: str = Field(default="ok", description="Status code ('ok' | 'error')")
     privacy_mode: str = Field(description="Active privacy mode after update")
     message: Optional[str] = Field(default=None, description="Tradeoff explanation and confirmation message")
+
+
+class ModeRequest(BaseModel):
+    """Request to directly switch specialist agent mode."""
+    mode: str = Field(description="Target specialist mode: 'organizer' or 'manager'")
+

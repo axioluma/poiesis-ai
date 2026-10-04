@@ -19,8 +19,9 @@ from poiesis.core.error_handler import (
     is_network_error,
     log_failure,
 )
+from datetime import datetime, timezone
 from poiesis.core.event_bus import EventBus
-from poiesis.core.events import AgentChanged, SkinChanged
+from poiesis.core.events import AgentChanged, SkinChanged, SystemLog
 from poiesis.core.message import Message, Response, Role, ToolCall
 from poiesis.core.tool import ToolResult
 from poiesis.core.tool_registry import ToolRegistry, ToolSchema
@@ -38,14 +39,18 @@ logger = get_logger("manager.agent")
 DEFAULT_PROMPT_PATH = Path(__file__).parent / "prompts" / "manager.txt"
 
 RE_SWITCH_TO_ORGANIZER = re.compile(
-    r"\b(?:switch|change|swap|talk|connect|speak)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:to|with)\s+(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organizer|kooki)\b|"
-    r"\b(?:i\s+want\s+to\s+(?:talk|speak)\s+to\s+(?:my\s+)?(?:the\s+)?(organizer|kooki))\b",
+    r"\b(?:switch|change|swap|talk|connect|speak|bring\s+up|open|activate|go)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:(?:back\s+)?(?:to|with)\s+)?(?:my\s+)?(?:the\s+)?(?:specialist\s+)?(organi[zs]er|kooki)\b|"
+    r"\b(?:i\s+want\s+to\s+(?:talk|speak)\s+to\s+(?:my\s+)?(?:the\s+)?(organi[zs]er|kooki))\b|"
+    r"\b(?:(?:switch\s+to|change\s+to|enter)\s+)?(organi[zs]er|kooki)\s+(?:mode|specialist)\b|"
+    r"\b(?:talk\s+to\s+(?:my\s+)?(organi[zs]er|kooki))\b",
     re.IGNORECASE,
 )
 
 RE_SWITCH_TO_MANAGER = re.compile(
-    r"\b(?:switch|change|swap|talk|connect|speak|return|go)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:back\s+)?(?:to|with)\s+(?:my\s+)?(?:the\s+)?(manager|kairo)\b|"
-    r"\b(?:back\s+to\s+(?:the\s+)?(manager|kairo))\b",
+    r"\b(?:switch|change|swap|talk|connect|speak|return|go|bring\s+up|restore|activate)\s+(?:(?:the\s+)?(?:agent|specialist|mode)\s+)?(?:(?:back\s+)?(?:to|with)\s+)?(?:my\s+)?(?:the\s+)?(manager|kairo)\b|"
+    r"\b(?:back\s+to\s+(?:the\s+)?(manager|kairo))\b|"
+    r"\b(?:(?:switch\s+to|change\s+to|enter)\s+)?(manager|kairo)\s+(?:mode|specialist)\b|"
+    r"\b(?:talk\s+to\s+(?:the\s+)?(manager|kairo))\b",
     re.IGNORECASE,
 )
 
@@ -183,6 +188,16 @@ class ManagerAgent(BaseAgent):
                     personality_prompt=skin_obj.personality_prompt,
                 )
             )
+
+        await self.event_bus.publish(
+            SystemLog(
+                level="info",
+                source="manager",
+                message=f"Mode switched from {from_agent} to {to_agent} (Skin: {skin_name})",
+                details={"from": from_agent, "to": to_agent, "skin": skin_id},
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            )
+        )
 
     @property
     def llm(self) -> BaseLLMClient:
@@ -409,6 +424,16 @@ class ManagerAgent(BaseAgent):
         decision: Optional[RoutingDecision] = None
         if hasattr(self, "router") and self.router:
             decision = await self.router.route(user_text, context=ctx)
+            if self.event_bus and decision:
+                await self.event_bus.publish(
+                    SystemLog(
+                        level="info",
+                        source="router",
+                        message=f"Router intent: {decision.intent.value} ({decision.reasoning or 'Keyword heuristic'})",
+                        details={"intent": decision.intent.value, "confidence": decision.confidence},
+                        timestamp=datetime.now(timezone.utc).isoformat(),
+                    )
+                )
             if decision.intent == RouteIntent.ORGANIZER_DELEGATE:
                 organizer = self.get_organizer()
                 if organizer:
@@ -594,6 +619,16 @@ class ManagerAgent(BaseAgent):
                 # 7c. System-level tool execution
                 if self.tool_registry and tc.name in self.tool_registry._tools:
                     logger.info("Manager executing system tool", tool_name=tc.name, arguments=tc.arguments)
+                    if self.event_bus:
+                        await self.event_bus.publish(
+                            SystemLog(
+                                level="info",
+                                source="tool",
+                                message=f"Executing tool '{tc.name}'",
+                                details=tc.arguments,
+                                timestamp=datetime.now(timezone.utc).isoformat(),
+                            )
+                        )
                     tool = self.tool_registry.get(tc.name)
                     tool_t0 = time.perf_counter()
                     try:
@@ -601,6 +636,15 @@ class ManagerAgent(BaseAgent):
                         tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
                         ctx.metadata.setdefault("tool_timings", {})[tc.name] = tool_ms
                         result_msg = self._format_tool_result_response(tc.name, tc.arguments, tool_res)
+                        if self.event_bus:
+                            await self.event_bus.publish(
+                                SystemLog(
+                                    level="info",
+                                    source="tool",
+                                    message=f"Tool '{tc.name}' finished in {tool_ms}ms",
+                                    timestamp=datetime.now(timezone.utc).isoformat(),
+                                )
+                            )
                     except Exception as exec_err:
                         log_failure(logger, "System tool execution failed", exc=exec_err, tool=tc.name)
                         result_msg = format_tool_failure_message(tc.name, exec_err)

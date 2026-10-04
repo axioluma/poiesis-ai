@@ -173,8 +173,8 @@ class PoiesisApp:
             vad = SileroVAD(
                 event_bus=self.event_bus,
                 model_path=vad_model_path if vad_model_path.exists() else None,
-                threshold=0.65,
-                min_speech_ms=96,
+                threshold=0.50,
+                min_speech_ms=64,
             )
             stt = DeepgramStreamingSTT(event_bus=self.event_bus)
             playback = AudioPlayback()

@@ -22,6 +22,7 @@ from poiesis.interfaces.api.models import (
     PrivacyModeRequest,
     PrivacyModeResponse,
     StatusResponse,
+    ModeRequest,
 )
 from poiesis.observability.logging import get_logger
 
@@ -85,6 +86,43 @@ async def get_status(request: Request) -> StatusResponse:
         session_id=session_id,
         avatar_path=avatar_path,
         accent_color=accent_color,
+    )
+
+
+@router.post("/mode", response_model=StatusResponse, tags=["HUD"])
+async def set_mode(req: ModeRequest, request: Request) -> StatusResponse:
+    """
+    Directly switch the active agent mode between 'manager' and 'organizer'.
+    Emits AgentChanged and SkinChanged events over the EventBus/SSE and returns updated status.
+    """
+    app_inst = request.app.state.poiesis_app
+    target_mode = "organizer" if req.mode.lower() in ("organizer", "organiser", "kooki") else "manager"
+    from_mode = app_inst.manager.current_mode or "manager"
+    app_inst.manager.current_mode = target_mode
+
+    skin = app_inst.skin_manager.get_active_skin(target_mode)
+    if hasattr(app_inst.manager, "_publish_agent_change"):
+        await app_inst.manager._publish_agent_change(
+            from_agent=from_mode,
+            to_agent=target_mode,
+            skin_id=skin.id,
+            skin_name=skin.name,
+            accent_color=skin.accent_color,
+        )
+
+    voice_state = _resolve_voice_state(app_inst)
+    privacy_mode = app_inst.settings.PRIVACY_MODE.value
+    session_id = getattr(request.app.state, "session_id", str(uuid4()))
+
+    return StatusResponse(
+        agent=target_mode,
+        skin=str(skin.id),
+        skin_name=str(skin.name),
+        voice_state=voice_state,
+        privacy_mode=str(privacy_mode),
+        session_id=session_id,
+        avatar_path=skin.avatar_path,
+        accent_color=skin.accent_color,
     )
 
 

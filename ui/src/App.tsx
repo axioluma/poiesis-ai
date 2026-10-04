@@ -24,8 +24,29 @@ import {
   Check,
   Info,
   X,
+  Terminal,
+  Pin,
+  Trash2,
+  Activity,
 } from "lucide-react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+
+interface DebugLogItem {
+  id: string;
+  timestamp: string;
+  source: "vad" | "stt" | "router" | "manager" | "organizer" | "tool" | "tts" | "policy" | "system";
+  level: "info" | "debug" | "warning" | "error";
+  message: string;
+  details?: Record<string, any> | null;
+}
+
+interface PerformanceMetrics {
+  ttfa_ms?: number | null;
+  stt_latency_ms?: number | null;
+  llm_ttft_ms?: number | null;
+  tts_latency_ms?: number | null;
+  full_response_ms?: number | null;
+}
 
 interface StatusState {
   agent: string;
@@ -278,6 +299,46 @@ export default function App() {
 
   const [currentAction, setCurrentAction] = useState<CurrentActionData | null>(null);
 
+  // Live Activity & Debug Logs State
+  const [logs, setLogs] = useState<DebugLogItem[]>([]);
+  const [isLogsOpen, setIsLogsOpen] = useState(false);
+  const [keepTranscript, setKeepTranscript] = useState(true);
+  const [perfMetrics, setPerfMetrics] = useState<PerformanceMetrics | null>(null);
+  const logsEndRef = useRef<HTMLDivElement>(null);
+
+  // Helper to append structured diagnostic logs
+  const addLog = useCallback(
+    (
+      source: DebugLogItem["source"],
+      message: string,
+      level: DebugLogItem["level"] = "info",
+      details?: Record<string, any> | null
+    ) => {
+      const now = new Date();
+      const timeStr =
+        String(now.getHours()).padStart(2, "0") +
+        ":" +
+        String(now.getMinutes()).padStart(2, "0") +
+        ":" +
+        String(now.getSeconds()).padStart(2, "0") +
+        "." +
+        String(now.getMilliseconds()).padStart(3, "0");
+
+      setLogs((prev) => [
+        ...prev.slice(-149),
+        {
+          id: Math.random().toString(36).substring(2, 9),
+          timestamp: timeStr,
+          source,
+          level,
+          message,
+          details,
+        },
+      ]);
+    },
+    []
+  );
+
   // Privacy & Intelligence Mode Popover State (TASK-046)
   const [isPrivacyPopoverOpen, setIsPrivacyPopoverOpen] = useState(false);
   const [isChangingPrivacy, setIsChangingPrivacy] = useState(false);
@@ -290,6 +351,13 @@ export default function App() {
   const fadeTimerRef = useRef<any>(null);
   const isHoveredRef = useRef(false);
 
+  // Auto-scroll logs drawer to newest entry
+  useEffect(() => {
+    if (isLogsOpen && logsEndRef.current) {
+      logsEndRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [logs, isLogsOpen]);
+
   // Helper to clear pending 3s fade timer
   const clearFadeTimer = useCallback(() => {
     if (fadeTimerRef.current) {
@@ -300,10 +368,12 @@ export default function App() {
 
   // Trigger 3-second auto-fade after response finishes
   const triggerAutoFade = useCallback(() => {
+    if (keepTranscript) {
+      return; // Do not auto-fade when keepTranscript is active!
+    }
     clearFadeTimer();
     fadeTimerRef.current = setTimeout(() => {
-      // Don't fade while user is hovering over the transcript
-      if (isHoveredRef.current) {
+      if (isHoveredRef.current || keepTranscript) {
         return;
       }
       setIsFading(true);
@@ -314,15 +384,19 @@ export default function App() {
         setIsFading(false);
       }, 700);
     }, 3000);
-  }, [clearFadeTimer]);
+  }, [clearFadeTimer, keepTranscript]);
 
   // Resize window dynamically between compact and expanded states
-  const syncWindowSize = useCallback(async (expanded: boolean) => {
+  const syncWindowSize = useCallback(async (expanded: boolean, withLogs: boolean = false) => {
     if (!isTauriEnv()) return;
     try {
       const appWindow = getCurrentWindow();
       if (expanded) {
-        await appWindow.setSize(new LogicalSize(400, 600));
+        if (withLogs) {
+          await appWindow.setSize(new LogicalSize(420, 720));
+        } else {
+          await appWindow.setSize(new LogicalSize(400, 600));
+        }
       } else {
         await appWindow.setSize(new LogicalSize(310, 76));
       }
@@ -334,10 +408,20 @@ export default function App() {
   const toggleExpand = useCallback((targetState?: boolean) => {
     setIsExpanded((prev) => {
       const nextState = targetState !== undefined ? targetState : !prev;
-      syncWindowSize(nextState);
+      syncWindowSize(nextState, isLogsOpen);
       return nextState;
     });
-  }, [syncWindowSize]);
+  }, [syncWindowSize, isLogsOpen]);
+
+  const toggleLogs = useCallback(() => {
+    setIsLogsOpen((prev) => {
+      const next = !prev;
+      if (isExpanded) {
+        syncWindowSize(true, next);
+      }
+      return next;
+    });
+  }, [isExpanded, syncWindowSize]);
 
   const handleMinimize = async () => {
     if (!isTauriEnv()) return;
@@ -362,7 +446,6 @@ export default function App() {
   // Interactive mode switcher (Manager <-> Organizer)
   const handleToggleMode = async () => {
     const nextMode = status.agent === "manager" ? "organizer" : "manager";
-    const commandText = nextMode === "organizer" ? "Switch to Organizer" : "Back to Manager";
     const nextSkin = nextMode === "organizer" ? "kooki" : "kairo";
     const nextName = nextMode === "organizer" ? "Kooki" : "Kairo";
 
@@ -372,12 +455,17 @@ export default function App() {
     setTimeout(() => setSwitchBanner(null), 3200);
 
     try {
-      await fetch(`${API_BASE}/message`, {
+      const res = await fetch(`${API_BASE}/mode`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: commandText }),
+        body: JSON.stringify({ mode: nextMode }),
       });
-      fetchStatus();
+      if (res.ok) {
+        const data = await res.json();
+        setStatus(data);
+      } else {
+        await fetchStatus();
+      }
     } catch {
       // Optimistic local state fallback
       setStatus((prev) => ({
@@ -436,10 +524,12 @@ export default function App() {
         setIsFading(false);
         setStatus((prev) => ({ ...prev, voice_state: "listening" }));
         toggleExpand(true);
+        addLog("vad", "Speech onset detected (microphone active)");
       });
 
       eventSource.addEventListener("speech_ended", () => {
         setStatus((prev) => ({ ...prev, voice_state: "processing" }));
+        addLog("vad", "Speech ended (silence detected, finalizing STT)");
       });
 
       // Streaming STT partial transcript
@@ -448,7 +538,11 @@ export default function App() {
         setIsFading(false);
         try {
           const data = JSON.parse(e.data);
-          setPartialTranscript(data.transcript || "");
+          const tr = data.transcript || "";
+          setPartialTranscript(tr);
+          if (tr) {
+            addLog("stt", `Partial: "${tr}"`, "debug");
+          }
         } catch {
           // Ignored
         }
@@ -460,8 +554,12 @@ export default function App() {
         setIsFading(false);
         try {
           const data = JSON.parse(e.data);
-          setFinalTranscript(data.transcript || "");
+          const tr = data.transcript || "";
+          setFinalTranscript(tr);
           setPartialTranscript("");
+          if (tr) {
+            addLog("stt", `Final transcript: "${tr}"`, "info");
+          }
         } catch {
           // Ignored
         }
@@ -476,6 +574,7 @@ export default function App() {
           const data = JSON.parse(e.data);
           if (data && data.text) {
             setAssistantResponse((prev) => (prev ? `${prev} ${data.text}` : data.text));
+            addLog("tts", `Speaking: "${data.text.substring(0, 50)}..."`, "info");
           }
         } catch {
           // Plain notification
@@ -485,6 +584,7 @@ export default function App() {
       // Assistant finished speaking -> start 3-second fade countdown
       eventSource.addEventListener("tts_finished", () => {
         setStatus((prev) => ({ ...prev, voice_state: "idle" }));
+        addLog("tts", "Speech playback complete", "info");
         triggerAutoFade();
       });
 
@@ -493,6 +593,7 @@ export default function App() {
         clearFadeTimer();
         setIsFading(false);
         setStatus((prev) => ({ ...prev, voice_state: "listening" }));
+        addLog("vad", "Barge-in interrupt triggered!", "warning");
       });
 
       // Agent Switch Event (TASK-044)
@@ -511,6 +612,7 @@ export default function App() {
           setSwitchBanner(
             `Switched to ${skinName} (${toAgent === "organizer" ? "Organizer Mode" : "Manager Mode"})`
           );
+          addLog("manager", `Mode switched to ${toAgent} (${skinName})`, "info", data);
           setTimeout(() => setIsMorphing(false), 550);
           setTimeout(() => setSwitchBanner(null), 3200);
         } catch {
@@ -530,6 +632,7 @@ export default function App() {
           }));
           setIsMorphing(true);
           setSwitchBanner(`Skin updated: ${data.name}`);
+          addLog("manager", `Skin updated: ${data.name} (${data.agent_type})`, "info", data);
           setTimeout(() => setIsMorphing(false), 550);
           setTimeout(() => setSwitchBanner(null), 3200);
         } catch {
@@ -545,13 +648,20 @@ export default function App() {
             status: "running",
           });
           toggleExpand(true);
+          addLog("tool", `Started: ${data.tool_name}`, "info", data.arguments);
         } catch {
           // Ignored
         }
       });
 
-      eventSource.addEventListener("tool_finished", () => {
-        setCurrentAction((prev) => (prev ? { ...prev, status: "completed" } : null));
+      eventSource.addEventListener("tool_finished", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          setCurrentAction((prev) => (prev ? { ...prev, status: "completed" } : null));
+          addLog("tool", `Finished: ${data.tool_name || "action"} (${data.status || "completed"})`, "info", data.result_data);
+        } catch {
+          setCurrentAction((prev) => (prev ? { ...prev, status: "completed" } : null));
+        }
         setTimeout(() => {
           setCurrentAction(null);
         }, 3000);
@@ -562,11 +672,13 @@ export default function App() {
         setConfirmation(data);
         setStatus((prev) => ({ ...prev, voice_state: "waiting_for_confirmation" }));
         toggleExpand(true);
+        addLog("policy", `Confirmation required: ${data.action}`, "warning", data);
       });
 
       eventSource.addEventListener("confirmation_received", () => {
         setConfirmation(null);
         setStatus((prev) => ({ ...prev, voice_state: "idle" }));
+        addLog("policy", "Confirmation decision received", "info");
       });
 
       // Dynamic Privacy Mode Change Event (TASK-046)
@@ -575,7 +687,32 @@ export default function App() {
           const data = JSON.parse(e.data);
           setStatus((prev) => ({ ...prev, privacy_mode: data.mode }));
           setSwitchBanner(data.description || `Privacy mode set to ${data.mode}`);
+          addLog("policy", `Privacy mode set to ${data.mode}`, "info");
           setTimeout(() => setSwitchBanner(null), 3500);
+        } catch {
+          // Ignored
+        }
+      });
+
+      // Structured System Activity Logs
+      eventSource.addEventListener("system_log", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          addLog(data.source || "system", data.message, data.level || "info", data.details);
+        } catch {
+          // Ignored
+        }
+      });
+
+      // Turn Performance & TTFA Metrics (TASK-047)
+      eventSource.addEventListener("metrics_recorded", (e: MessageEvent) => {
+        try {
+          const data = JSON.parse(e.data);
+          setPerfMetrics(data);
+          const ttfa = data.ttfa_ms ? `${Math.round(data.ttfa_ms)}ms` : "n/a";
+          const stt = data.stt_latency_ms ? `${Math.round(data.stt_latency_ms)}ms` : "n/a";
+          const llm = data.llm_ttft_ms ? `${Math.round(data.llm_ttft_ms)}ms` : "n/a";
+          addLog("system", `Turn complete — TTFA: ${ttfa} | STT: ${stt} | LLM: ${llm}`, "info", data.metrics);
         } catch {
           // Ignored
         }
@@ -918,7 +1055,7 @@ export default function App() {
 
       {/* 2. EXPANDED STATE (Full Glassmorphic HUD) */}
       {isExpanded && (
-        <div className="w-full max-w-[380px] rounded-2xl glass-panel flex flex-col overflow-hidden transition-all duration-300 animate-in fade-in zoom-in-95">
+        <div className={`w-full ${isLogsOpen ? "max-w-[420px]" : "max-w-[380px]"} rounded-2xl glass-panel flex flex-col overflow-hidden transition-all duration-300 animate-in fade-in zoom-in-95`}>
           {/* Header with Draggable Region */}
           <div
             data-tauri-drag-region
@@ -990,6 +1127,37 @@ export default function App() {
                   <Scale className="w-3 h-3 text-sky-400" />
                 )}
                 <span className="capitalize">{status.privacy_mode}</span>
+              </button>
+
+              {/* Pin Transcript Toggle Button */}
+              <button
+                type="button"
+                onClick={() => setKeepTranscript((prev) => !prev)}
+                title={keepTranscript ? "Transcripts Pinned (Auto-fade OFF)" : "Transcripts Unpinned (Auto-fade after 3s)"}
+                className={`p-1 rounded-md transition cursor-pointer ${
+                  keepTranscript
+                    ? "bg-sky-500/20 text-sky-300 border border-sky-500/40"
+                    : "hover:bg-white/10 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Pin className={`w-3.5 h-3.5 ${keepTranscript ? "text-sky-400" : ""}`} />
+              </button>
+
+              {/* Activity & Debug Logs Toggle Button */}
+              <button
+                type="button"
+                onClick={toggleLogs}
+                title={isLogsOpen ? "Hide Pipeline Logs" : "Show Live Pipeline Logs"}
+                className={`p-1 rounded-md transition cursor-pointer relative ${
+                  isLogsOpen
+                    ? "bg-purple-500/25 text-purple-300 border border-purple-500/40"
+                    : "hover:bg-white/10 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                {logs.length > 0 && !isLogsOpen && (
+                  <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+                )}
               </button>
 
               {/* Minimize Native Window */}
@@ -1212,6 +1380,42 @@ export default function App() {
             </div>
           )}
 
+          {/* Real-time Turn Latencies & TTFA Strip */}
+          {perfMetrics && (
+            <div className="px-3.5 py-1 bg-black/40 border-b border-white/5 flex items-center justify-between text-[10px] font-mono">
+              <div className="flex items-center space-x-1 text-slate-400">
+                <Activity className="w-3 h-3 text-cyan-400" />
+                <span className="text-slate-300 font-medium">Turn Latency:</span>
+              </div>
+              <div className="flex items-center space-x-1.5">
+                {perfMetrics.ttfa_ms != null && (
+                  <span
+                    title="Time To First Audio (Voice responsiveness)"
+                    className="px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/30 text-emerald-300 font-semibold"
+                  >
+                    TTFA {Math.round(perfMetrics.ttfa_ms)}ms
+                  </span>
+                )}
+                {perfMetrics.stt_latency_ms != null && (
+                  <span
+                    title="STT transcription latency"
+                    className="px-1.5 py-0.5 rounded bg-sky-950/70 border border-sky-500/30 text-sky-300"
+                  >
+                    STT {Math.round(perfMetrics.stt_latency_ms)}ms
+                  </span>
+                )}
+                {perfMetrics.llm_ttft_ms != null && (
+                  <span
+                    title="LLM Time To First Token"
+                    className="px-1.5 py-0.5 rounded bg-purple-950/70 border border-purple-500/30 text-purple-300"
+                  >
+                    LLM {Math.round(perfMetrics.llm_ttft_ms)}ms
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Content Area: Live Transcripts & Confirmations */}
           <div className="p-3.5 flex flex-col space-y-3 max-h-[340px] overflow-y-auto">
             {/* Confirmation Dialog Box (TASK-045) */}
@@ -1415,6 +1619,100 @@ export default function App() {
 
             <div ref={messagesEndRef} />
           </div>
+
+          {/* Expandable Debug & Voice Pipeline Console Drawer */}
+          {isLogsOpen && (
+            <div className="border-t border-white/10 bg-slate-950/95 flex flex-col">
+              {/* Drawer Header */}
+              <div className="px-3 py-1.5 bg-black/50 border-b border-white/10 flex items-center justify-between select-none">
+                <div className="flex items-center space-x-1.5 text-xs text-slate-300 font-mono">
+                  <Terminal className="w-3.5 h-3.5 text-cyan-400" />
+                  <span className="font-semibold text-white">Live Pipeline Logs</span>
+                  <span className="text-[10px] text-slate-400 font-mono">({logs.length})</span>
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLogs([])}
+                    title="Clear activity logs"
+                    className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleLogs}
+                    title="Close logs"
+                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Logs Stream List */}
+              <div className="p-2.5 overflow-y-auto space-y-1.5 font-mono text-[10px] max-h-[175px]">
+                {logs.length === 0 ? (
+                  <div className="text-center py-5 text-slate-500 italic text-[11px]">
+                    No activity recorded yet. Speak or type to see real-time pipeline events.
+                  </div>
+                ) : (
+                  logs.map((log) => {
+                    const sourceBadgeColors: Record<string, string> = {
+                      vad: "bg-emerald-900/60 text-emerald-300 border-emerald-500/30",
+                      stt: "bg-sky-900/60 text-sky-300 border-sky-500/30",
+                      router: "bg-purple-900/60 text-purple-300 border-purple-500/30",
+                      manager: "bg-blue-900/60 text-blue-300 border-blue-500/30",
+                      organizer: "bg-fuchsia-900/60 text-fuchsia-300 border-fuchsia-500/30",
+                      tool: "bg-amber-900/60 text-amber-300 border-amber-500/30",
+                      tts: "bg-indigo-900/60 text-indigo-300 border-indigo-500/30",
+                      policy: "bg-rose-900/60 text-rose-300 border-rose-500/30",
+                      system: "bg-slate-800 text-slate-300 border-slate-700",
+                    };
+                    const badgeClass =
+                      sourceBadgeColors[log.source] || "bg-slate-800 text-slate-300 border-slate-700";
+
+                    return (
+                      <div
+                        key={log.id}
+                        className="p-1.5 rounded-lg bg-slate-900/90 border border-white/5 flex flex-col space-y-1 leading-snug hover:bg-slate-800/80 transition"
+                      >
+                        <div className="flex items-center space-x-1.5">
+                          <span className="text-slate-500 text-[9px] shrink-0">{log.timestamp}</span>
+                          <span
+                            className={`px-1 py-0.2 rounded uppercase text-[8px] font-bold border shrink-0 ${badgeClass}`}
+                          >
+                            {log.source}
+                          </span>
+                          <span
+                            className={`truncate ${
+                              log.level === "error"
+                                ? "text-rose-400 font-bold"
+                                : log.level === "warning"
+                                ? "text-amber-300 font-medium"
+                                : log.level === "debug"
+                                ? "text-slate-400"
+                                : "text-slate-200"
+                            }`}
+                          >
+                            {log.message}
+                          </span>
+                        </div>
+                        {log.details && (
+                          <div className="text-[9px] text-slate-400 pl-2 border-l border-white/10 truncate font-mono opacity-80">
+                            {typeof log.details === "object"
+                              ? JSON.stringify(log.details)
+                              : String(log.details)}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+                <div ref={logsEndRef} />
+              </div>
+            </div>
+          )}
 
           {/* Interactive Text Input Bar */}
           <form onSubmit={handleSendMessage} className="p-2.5 bg-black/25 border-t border-white/5">

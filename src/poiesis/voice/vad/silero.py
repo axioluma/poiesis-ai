@@ -15,7 +15,7 @@ from poiesis.observability.logging import get_logger
 
 logger = get_logger("voice.vad")
 
-DEFAULT_THRESHOLD = 0.65           # Speech probability threshold (0.0 to 1.0)
+DEFAULT_THRESHOLD = 0.50           # Speech probability threshold (0.0 to 1.0)
 DEFAULT_SAMPLE_RATE = 16000        # 16 kHz
 DEFAULT_FRAME_SIZE = 512           # 512 samples (~32 ms at 16 kHz)
 DEFAULT_SILENCE_MS = 600           # 600 ms of silence to declare speech ended

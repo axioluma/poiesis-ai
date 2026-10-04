@@ -23,6 +23,8 @@ from poiesis.core.events import (
     TranscriptPartial,
     TTSFinished,
     TTSStarted,
+    MetricsRecorded,
+    SystemLog,
 )
 from poiesis.observability.logging import get_logger
 
@@ -60,6 +62,8 @@ class EventSSEBridge:
             ConfirmationReceived,
             PrivacyModeChanged,
             SchedulerTriggered,
+            MetricsRecorded,
+            SystemLog,
         ]
 
         for et in event_types:
@@ -117,6 +121,8 @@ class EventSSEBridge:
             ConfirmationReceived: "confirmation_received",
             PrivacyModeChanged: "privacy_mode_changed",
             SchedulerTriggered: "scheduler_triggered",
+            MetricsRecorded: "metrics_recorded",
+            SystemLog: "system_log",
         }
         return mapping.get(type(event), type(event).__name__.lower())
 

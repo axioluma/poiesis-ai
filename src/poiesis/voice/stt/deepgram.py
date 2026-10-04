@@ -28,7 +28,7 @@ def build_deepgram_ws_url(
     model: str = "nova-2",
     smart_format: bool = True,
     interim_results: bool = True,
-    endpointing: int = 300,
+    endpointing: int = 600,
     keywords: Optional[List[str]] = None,
 ) -> str:
     """Build Deepgram listen WebSocket URL with query parameters including keyword boosting."""
@@ -90,6 +90,7 @@ class DeepgramStreamingSTT:
         self._backoff_delay = 1.0
         self._max_backoff_delay = 10.0
         self._last_final_transcript = ""
+        self._utterance_chunks: List[str] = []
 
     async def _resolve_api_key(self) -> str:
         """Resolve Deepgram API key from parameter, credential store, or settings."""
@@ -211,15 +212,32 @@ class DeepgramStreamingSTT:
             if self._should_run and not self._is_reconnecting:
                 asyncio.create_task(self._reconnect())
 
+    def reset_utterance(self) -> None:
+        """Clear the current utterance accumulator on fresh speech onset."""
+        self._utterance_chunks.clear()
+
+    async def flush_utterance(self) -> None:
+        """Flush accumulated chunks immediately into a TranscriptFinal event."""
+        if self._utterance_chunks:
+            full_text = " ".join(self._utterance_chunks).strip()
+            self._utterance_chunks.clear()
+            if full_text:
+                self._last_final_transcript = full_text
+                logger.info("Deepgram flushed accumulated utterance", text=full_text)
+                if self.event_bus:
+                    await self.event_bus.publish(TranscriptFinal(transcript=full_text))
+
     async def finalize(self) -> None:
         """Send a Finalize message to force Deepgram to finalize any pending buffered audio."""
         if not self._is_connected or self._ws is None:
+            await self.flush_utterance()
             return
         try:
             await self._ws.send(json.dumps({"type": "Finalize"}))
             logger.debug("Sent Finalize signal to Deepgram")
         except Exception as exc:
             logger.warning("Failed to send Finalize to Deepgram", error=str(exc))
+            await self.flush_utterance()
 
     async def _keepalive_loop(self) -> None:
         """
@@ -261,17 +279,33 @@ class DeepgramStreamingSTT:
                 if not transcript:
                     continue
 
-                is_final = data.get("is_final", False) or data.get("speech_final", False)
+                is_final = bool(data.get("is_final", False))
+                speech_final = data.get("speech_final")
 
                 if is_final:
-                    self._last_final_transcript = transcript
-                    logger.info("Deepgram final transcript received", text=transcript)
-                    if self.event_bus:
-                        await self.event_bus.publish(TranscriptFinal(transcript=transcript))
+                    # Accumulate chunk into utterance
+                    if not self._utterance_chunks or self._utterance_chunks[-1] != transcript:
+                        self._utterance_chunks.append(transcript)
+                    full_utterance = " ".join(self._utterance_chunks).strip()
+
+                    # Emit as final if speech_final is true, or if speech_final field was omitted (mock/test environments)
+                    if speech_final is True or speech_final is None:
+                        self._last_final_transcript = full_utterance
+                        self._utterance_chunks.clear()
+                        logger.info("Deepgram final transcript received", text=full_utterance)
+                        if self.event_bus:
+                            await self.event_bus.publish(TranscriptFinal(transcript=full_utterance))
+                    else:
+                        # Chunk finalized mid-speech: emit partial showing complete accumulated progress
+                        if self.event_bus:
+                            await self.event_bus.publish(TranscriptPartial(transcript=full_utterance))
                 else:
-                    logger.debug("Deepgram partial transcript", text=transcript)
+                    # Interim hypothesis: show accumulated chunks + current interim
+                    prefix = " ".join(self._utterance_chunks).strip()
+                    full_partial = f"{prefix} {transcript}".strip() if prefix else transcript
+                    logger.debug("Deepgram partial transcript", text=full_partial)
                     if self.event_bus:
-                        await self.event_bus.publish(TranscriptPartial(transcript=transcript))
+                        await self.event_bus.publish(TranscriptPartial(transcript=full_partial))
 
             except asyncio.CancelledError:
                 break

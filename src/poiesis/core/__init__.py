@@ -19,6 +19,7 @@ from poiesis.core.events import (
     TTSFinished,
     TTSStarted,
     MetricsRecorded,
+    SystemLog,
 )
 from poiesis.core.event_bus import EventBus
 from poiesis.core.exceptions import (
@@ -77,6 +78,7 @@ __all__ = [
     "PrivacyModeChanged",
     "SchedulerTriggered",
     "MetricsRecorded",
+    "SystemLog",
     "EventBus",
     "PoiesisError",
     "PolicyViolation",

@@ -139,3 +139,14 @@ class MetricsRecorded(Event):
     full_response_ms: Optional[float] = None
     metrics: Dict[str, Any] = Field(default_factory=dict)
 
+
+# --- Real-Time Activity & Debug Events ---
+
+class SystemLog(Event):
+    """Fired to stream live debug and system activity to HUD and diagnostics."""
+    level: str = "info"  # "info", "debug", "warning", "error"
+    source: str = "system"  # "vad", "stt", "router", "manager", "organizer", "tool", "tts", "policy"
+    message: str
+    details: Optional[Dict[str, Any]] = None
+    timestamp: Optional[str] = None
+

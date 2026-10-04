@@ -4,6 +4,7 @@ Microphone -> Silero VAD -> Deepgram STT -> LLM/Agent -> Streaming Sentence Chun
 Implements instant barge-in cancellation and TTFA (< 800 ms) performance tracking.
 """
 import asyncio
+from datetime import datetime, timezone
 import re
 import time
 from typing import Any, AsyncIterator, Callable, Optional
@@ -15,6 +16,7 @@ from poiesis.core.events import (
     MetricsRecorded,
     SpeechEnded,
     SpeechStarted,
+    SystemLog,
     TranscriptFinal,
     TTSFinished,
     TTSStarted,
@@ -94,6 +96,18 @@ class VoicePipeline:
 
     async def _on_speech_started(self, event: SpeechStarted) -> None:
         """Handle user speech onset. Triggers immediate barge-in if assistant is speaking and barge-in is enabled."""
+        if hasattr(self.stt, "reset_utterance"):
+            self.stt.reset_utterance()
+
+        await self.event_bus.publish(
+            SystemLog(
+                level="info",
+                source="vad",
+                message="User speech onset detected",
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+
         if not self.enable_barge_in:
             return
 
@@ -123,6 +137,15 @@ class VoicePipeline:
         """Record timestamp when user stops speaking and initiate STT timeout monitor."""
         self._speech_end_time = time.perf_counter()
         logger.debug("Speech ended marker recorded for TTFA profiling")
+
+        await self.event_bus.publish(
+            SystemLog(
+                level="info",
+                source="vad",
+                message="User speech ended (silence detected)",
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            )
+        )
 
         # Cancel any previous STT timeout monitor
         if self._stt_timeout_task and not self._stt_timeout_task.done():
@@ -186,6 +209,14 @@ class VoicePipeline:
             self._speech_end_time = 0.0
 
         logger.info("Processing user utterance", text=text)
+        await self.event_bus.publish(
+            SystemLog(
+                level="info",
+                source="stt",
+                message=f"Final transcript: \"{text}\"",
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            )
+        )
         # Cancel any prior active turn context and task cleanly
         if self._active_context:
             self._active_context.cancellation_token.cancel()
@@ -398,10 +429,22 @@ class VoicePipeline:
             await self.event_bus.publish(TTSStarted(text=sentence))
 
         voice_id = None
+        skin_name = context.current_agent.capitalize()
         if self.skin_manager:
             skin = self.skin_manager.get_skin(context.current_skin) or self.skin_manager.get_active_skin(context.current_agent)
             if skin:
                 voice_id = skin.voice_id
+                skin_name = skin.name
+
+        await self.event_bus.publish(
+            SystemLog(
+                level="info",
+                source="tts",
+                message=f"Synthesizing ({skin_name}): \"{sentence[:60]}\"",
+                details={"voice_id": voice_id, "skin": skin_name},
+                timestamp=datetime.now(timezone.utc).isoformat(),
+            )
+        )
 
         if metrics:
             metrics.mark_tts_start()
@@ -474,6 +517,9 @@ class VoicePipeline:
                 elif transition == "speech_ended":
                     # Speech stopped: flush Deepgram to emit final transcript & reset VAD recurrent state
                     await self.stt.finalize()
+                    if hasattr(self.stt, "flush_utterance"):
+                        await asyncio.sleep(0.12)
+                        await self.stt.flush_utterance()
                     self.vad.reset_state()
 
         except asyncio.CancelledError:
