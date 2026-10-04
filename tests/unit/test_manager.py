@@ -24,6 +24,7 @@ from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse
 from poiesis.manager.manager import ManagerAgent
+from poiesis.manager.router import RouteIntent, RoutingDecision
 from poiesis.memory.conversation.store import ConversationStore
 from poiesis.memory.service import MemoryService
 from poiesis.memory.vector.chroma import ChromaVectorStore
@@ -588,4 +589,97 @@ async def test_manager_publishes_agent_and_skin_changed_on_switch(tmp_path: Path
         assert skin_events[1].skin_id == "kairo"
     finally:
         await db.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_manager_routing_all_benchmark_commands_section_54(tmp_path: Path):
+    """
+    Acceptance Criterion (TASK-049):
+    Manager routing tests cover all 10 benchmark commands from PRD section 54:
+    1. "Remind me to buy milk at 10 AM." -> delegated to Organizer / task
+    2. "Add cycling at 6 PM every day starting tomorrow." -> delegated to Organizer / routine
+    3. "Move my report task to Friday." -> delegated to Organizer / task update
+    4. "Mark the database task as done." -> delegated to Organizer / task complete
+    5. "What meetings do I have tomorrow?" -> delegated to Organizer / calendar
+    6. "Find me an hour to work on Poiesis tomorrow." -> delegated to Organizer / availability
+    7. "Find the email from Rahul about the project." -> delegated to Organizer / email
+    8. "Draft an email to my professor asking for an extension." -> delegated to Organizer / email draft
+    9. "Lower the volume." -> system tool executed
+    10. "I want to talk to my Organizer." -> specialist mode activated (switch to organizer)
+    11. "Back to Manager." -> manager mode restored
+    """
+    db, memory_service, conversation_store, agent_registry, tool_registry = await setup_manager_env(tmp_path)
+    try:
+        class BenchmarkLLM(BaseLLMClient):
+            async def generate(self, messages, tools=None, context=None):
+                user_text = messages[-1].content
+                if "volume" in user_text.lower():
+                    return LLMResponse(
+                        content="Lowering the volume for you.",
+                        tool_calls=[ToolCall(id="tc_vol", name="set_volume", arguments={"level": 30})],
+                    )
+                return LLMResponse(
+                    content=f"Processed: {user_text}",
+                    tool_calls=[ToolCall(id="tc_del", name="delegate_to_organizer", arguments={"instruction": user_text})],
+                )
+
+            async def stream(self, messages, context=None):
+                yield "mock"
+
+            async def generate_structured(self, messages, schema, context=None):
+                user_text = messages[-1].content.lower()
+                if "volume" in user_text:
+                    return RoutingDecision(intent=RouteIntent.SYSTEM_TOOL, confidence=1.0)
+                return RoutingDecision(intent=RouteIntent.ORGANIZER_DELEGATE, confidence=1.0)
+
+        organizer = OrganizerAgent()
+        agent_registry.register(organizer)
+
+        manager = ManagerAgent(
+            llm=BenchmarkLLM(),
+            memory_service=memory_service,
+            conversation_store=conversation_store,
+            agent_registry=agent_registry,
+            tool_registry=tool_registry,
+        )
+
+        ctx = ExecutionContext(session_id="benchmark_suite")
+
+        # 1-8: Organizer delegation commands
+        organizer_commands = [
+            "Remind me to buy milk at 10 AM.",
+            "Add cycling at 6 PM every day starting tomorrow.",
+            "Move my report task to Friday.",
+            "Mark the database task as done.",
+            "What meetings do I have tomorrow?",
+            "Find me an hour to work on Poiesis tomorrow.",
+            "Find the email from Rahul about the project.",
+            "Draft an email to my professor asking for an extension.",
+        ]
+
+        for cmd in organizer_commands:
+            resp = await manager.run(Message(role=Role.USER, content=cmd), context=ctx)
+            assert resp.agent_name == "manager", f"Failed on command: {cmd}"
+            assert resp.tool_calls is not None
+            assert any(tc.name == "delegate_to_organizer" for tc in resp.tool_calls), f"Expected delegation on: {cmd}"
+
+        # 9: System control command
+        resp_sys = await manager.run(Message(role=Role.USER, content="Lower the volume."), context=ctx)
+        assert resp_sys.tool_calls is not None
+        assert any("volume" in tc.name.lower() for tc in resp_sys.tool_calls)
+
+        # 10: Specialist switch command
+        resp_switch = await manager.run(Message(role=Role.USER, content="I want to talk to my Organizer."), context=ctx)
+        assert manager.current_mode == "organizer"
+        assert resp_switch.agent_name == "kooki"
+        assert "Switched to Organizer" in resp_switch.content
+
+        # 11: Switch back to Manager command
+        resp_back = await manager.run(Message(role=Role.USER, content="Back to Manager."), context=ctx)
+        assert manager.current_mode == "manager"
+        assert resp_back.agent_name == "manager"
+        assert "Switched back to Manager" in resp_back.content
+    finally:
+        await db.disconnect()
+
 
