@@ -117,6 +117,7 @@ async def run_voice_turn(
     # VAD & Audio capture loop
     print("  Status: [Listening for speech...]", end="", flush=True)
     audio_stream_active = True
+    listen_start_time = time.perf_counter()
 
     try:
         while audio_stream_active:
@@ -129,16 +130,20 @@ async def run_voice_turn(
             await stt.send_audio(chunk)
 
             # Silero VAD analysis
-            speech_prob = vad.process_chunk(chunk)
-            is_speech = speech_prob >= 0.5
+            transition = await vad.process_chunk(chunk)
 
-            if is_speech and not speech_detected:
+            if transition == "speech_started" or (vad.is_speaking and not speech_detected):
                 speech_detected = True
                 print("\r  Status: [🗣️  SPEECH DETECTED - SPEAKING...]      ", end="", flush=True)
 
-            elif speech_detected and vad.is_speech_ended():
+            elif speech_detected and transition == "speech_ended":
                 speech_end_time = time.perf_counter()
                 print("\r  Status: [🔇 SPEECH ENDED] Processing audio pipeline...   ")
+                break
+
+            # If user hasn't spoken for 15 seconds, timeout gracefully
+            if not speech_detected and (time.perf_counter() - listen_start_time) > 15.0:
+                print("\r  Status: [⏱️ Listening timed out after 15s]                 ")
                 break
 
             await asyncio.sleep(0.005)

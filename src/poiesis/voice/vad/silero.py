@@ -86,6 +86,9 @@ class SileroVAD:
         self._silence_chunk_count = 0
         self._pre_buffer.clear()
 
+    # Convenient alias
+    reset = reset_state
+
     def calculate_probability(self, pcm_data: bytes) -> float:
         """
         Run inference on a 512-sample int16 PCM chunk and return speech probability (0.0 - 1.0).
