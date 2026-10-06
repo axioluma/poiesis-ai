@@ -22,7 +22,7 @@ Phase 3 → STT Provider Abstraction          (add Whisper, build abstraction)
 Phase 4 → Laya Fast-Path Classifier         (rule-based → embeddings only if needed)
 Phase 5 → Local LLM Provider               (Ollama → Qwen2.5-3B)
 Phase 6 → TTS Provider Architecture        (Aura streaming, Piper local)
-Phase 7 → Voice Interaction & Naturalness  (turn IDs, earcons, fillers, barge-in)
+Phase 7 → Voice Interaction & Naturalness  (turn IDs, vocal backchannels, fillers, barge-in)
 Phase 8 → Advanced Latency Tuning          (parallel queues, streaming, speculative)
 Phase 9 → V1.1 Measurement & Verification  (THE test phase — real numbers)
 ```
@@ -710,9 +710,9 @@ We need the real numbers. TTFA is user-perceived latency — the moment the agen
 
 ## Phase 7 — Voice Interaction & Naturalness
 
-**Goal:** Make the conversational loop feel natural. Add turn IDs, earcons, contextual fillers, barge-in improvements, and PTT.  
+**Goal:** Make the conversational loop feel natural. Add turn IDs, human vocal backchannels (no robotic chimes or blips), contextual fillers, barge-in improvements, and PTT.  
 **Entry requirement:** Phase 6 complete (all providers working).  
-**Exit criteria:** Turn cancellation working, earcon playing within 40ms, filler triggering on tool delay > 1.5s.
+**Exit criteria:** Turn cancellation working, human vocal backchannel triggering within 100ms when needed, filler triggering on tool delay > 1.5s.
 
 ---
 
@@ -750,17 +750,35 @@ Currently barge-in stops audio playback but may leave an LLM call or tool execut
 
 ---
 
-### Task 7.2 — Add audio earcons
+### Task 7.2 — Human vocal backchannels (No artificial chimes/blips)
 
 **What to do:**  
-Create `src/poiesis/voice/earcons.py`. Store two short WAV files (< 40ms duration each) in `src/poiesis/assets/audio/`:
-- `listening.wav` — soft chime when agent enters listening state
-- `processing.wav` — low tone when LLM/tool call is in progress
+Create `src/poiesis/voice/backchannel.py`. **Do not use synthetic beeps, chimes, or electronic blips** (which sound like an appliance). Instead, synthesize or pre-render ultra-short, natural human vocalizations using the **exact same voice profile/timbre** as the active TTS:
+- `"Mm-hmm..."`
+- `"Yeah..."`
+- `"Uh-huh..."`
+- `"Right..."`
 
-Play earcons via the existing `AudioPlayback` class from `src/poiesis/voice/audio.py`.
+Store the clean pre-rendered PCM audio clips in `src/poiesis/assets/audio/backchannels/`.
+
+When speech completes and complex reasoning or tool invocation is expected to take > 800ms, immediately play a natural backchannel in < 50ms while LLM generation begins in the background:
+```python
+class BackchannelManager:
+    def __init__(self, audio_playback: AudioPlayback, enabled: bool = True):
+        self.audio = audio_playback
+        self.enabled = enabled
+
+    async def acknowledge_turn(self):
+        if not self.enabled:
+            return
+        clip = self.select_random_backchannel()
+        await self.audio.play_raw_pcm(clip)
+```
+
+Make backchannels completely toggleable via `VoiceConfig.enable_vocal_backchannels: bool = True`.
 
 **Why:**  
-Without audio feedback, users don't know when the agent is listening vs processing. The gap between STT endpoint and TTS start (~1–3 seconds) feels like a crash. A short earcon bridges the gap and dramatically improves perceived responsiveness.
+Chimes and beeps break conversational suspension of disbelief and make users feel like they are operating a microwave or smart speaker. Human conversation relies on subtle acoustic nods (*"Mm-hmm"*, *"Yeah"*) to signal listening and cognitive processing without sounding mechanical.
 
 ---
 
@@ -1108,7 +1126,7 @@ src/poiesis/
 │   │   ├── deepgram_aura.py # NEW: DeepgramAuraTTSProvider
 │   │   ├── piper.py         # NEW: PiperTTSProvider
 │   │   └── router.py        # NEW: TTSRouter
-│   ├── earcons.py           # NEW: audio earcon playback
+│   ├── backchannel.py       # NEW: natural human vocal backchannels
 │   ├── fillers.py           # NEW: contextual filler phrases
 │   └── turn.py              # NEW: TurnCancellationManager
 ├── config/
