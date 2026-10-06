@@ -211,10 +211,10 @@ async def run_voice_turn(
     total_ttfa_ms = round((first_tts_audio_time - speech_end_time) * 1000, 1) if first_tts_audio_time and speech_end_time else 0.0
 
     # Wait for audio to finish playing
-    while playback.is_playing:
-        await asyncio.sleep(0.1)
+    while playback.is_playing_audio:
+        await asyncio.sleep(0.05)
 
-    await playback.stop()
+    playback.stop()
 
     # 4. Display Timing Report
     print("\n" + "=" * 74)

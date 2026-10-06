@@ -128,6 +128,15 @@ class AudioCapture:
             except asyncio.CancelledError:
                 break
 
+    async def read_chunk(self) -> Optional[bytes]:
+        """Read a single 16 kHz audio chunk from capture queue."""
+        if not self._is_running or self._queue is None:
+            return None
+        try:
+            return await self._queue.get()
+        except asyncio.CancelledError:
+            return None
+
 
 class AudioPlayback:
     """Plays audio chunks to the speaker with instant cancellation for barge-in.
