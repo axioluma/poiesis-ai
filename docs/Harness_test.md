@@ -11,3 +11,11 @@
 
 ## Full 98 capability benchmark
     python -m poiesis.harness eval-live-llm --concurrency 6
+
+## Whenever you run new evaluations 
+python -m poiesis.harness eval-live-llm or python -m poiesis.harness run
+### simply update the dashboard with:
+python scripts/generate_dashboard.py
+
+## Live Hardware Voice Loop Test (Mic -> STT -> LLM -> TTS -> Speaker)
+python scripts/test_voice_loop.py

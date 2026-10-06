@@ -1,0 +1,306 @@
+"""
+Interactive Physical Voice Loop Latency Benchmark.
+Tests real physical hardware: Microphone -> Silero VAD -> Deepgram STT -> Cloudflare LLM -> Edge/Deepgram TTS -> Speakers.
+Measures real-world end-to-end TTFA (Time-To-First-Audio) latency in milliseconds.
+
+Run:
+    python scripts/test_voice_loop.py
+"""
+import asyncio
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from typing import Any, AsyncIterator, List, Optional
+
+import numpy as np
+import sounddevice as sd
+
+# Ensure project root is importable
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+if str(PROJECT_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from poiesis.config import settings
+from poiesis.core.context import ExecutionContext
+from poiesis.core.event_bus import EventBus
+from poiesis.core.events import SpeechEnded, SpeechStarted, TranscriptFinal
+from poiesis.core.message import Message, Role
+from poiesis.llm.factory import get_llm_client
+from poiesis.voice.audio import AudioCapture, AudioPlayback
+from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
+from poiesis.voice.tts.factory import get_tts_provider
+from poiesis.voice.vad.silero import SileroVAD
+
+SENTENCE_SPLIT_REGEX = re.compile(r"([.!?\n]+)")
+
+
+def play_chime_test(device: Optional[int] = None) -> None:
+    """Play a short 0.5s gentle chime to verify speaker functionality."""
+    sample_rate = 16000
+    duration = 0.4
+    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
+    # Gentle harmonic chime (440Hz + 880Hz)
+    audio = 0.2 * np.sin(2 * np.pi * 587.33 * t) + 0.15 * np.sin(2 * np.pi * 880.0 * t)
+    # Fade envelope
+    envelope = np.exp(-5 * t)
+    audio = (audio * envelope * 32767).astype(np.int16)
+    try:
+        sd.play(audio, samplerate=sample_rate, device=device)
+        sd.wait()
+    except Exception as e:
+        print(f"Warning: Failed to play speaker chime: {e}")
+
+
+async def test_mic_level(capture: AudioCapture, seconds: float = 2.0) -> float:
+    """Capture mic frames and measure live peak RMS level."""
+    await capture.start()
+    max_rms = 0.0
+    start_t = time.perf_counter()
+    while time.perf_counter() - start_t < seconds:
+        chunk = await capture.read_chunk()
+        if chunk:
+            samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
+            rms = float(np.sqrt(np.mean(samples**2)))
+            max_rms = max(max_rms, rms)
+            bars = int(min(rms * 100, 30))
+            meter = "█" * bars + "░" * (30 - bars)
+            print(f"\r  Microphone Level: [{meter}] RMS: {rms:.4f}", end="", flush=True)
+        await asyncio.sleep(0.02)
+    await capture.stop()
+    print()
+    return max_rms
+
+
+async def run_voice_turn(
+    capture: AudioCapture,
+    vad: SileroVAD,
+    stt: DeepgramStreamingSTT,
+    playback: AudioPlayback,
+    tts: Any,
+    llm: Any,
+) -> None:
+    """Execute a single physical voice turn with millisecond latency instrumentation."""
+    print("\n" + "=" * 74)
+    print("                     LISTENING... SPEAK NOW")
+    print("=" * 74)
+    print("Suggested test phrases:")
+    print('  - "Set volume to 50%"')
+    print('  - "Remind me to call John tomorrow at 3 PM"')
+    print('  - "What is the capital of France?"')
+    print("-" * 74)
+
+    # State tracking
+    speech_detected = False
+    speech_end_time: Optional[float] = None
+    final_transcript: Optional[str] = None
+    transcript_arrived_time: Optional[float] = None
+    first_llm_token_time: Optional[float] = None
+    first_tts_audio_time: Optional[float] = None
+
+    await capture.start()
+    vad.reset()
+
+    # Callback when Deepgram yields final transcript
+    def on_stt_event(data: dict) -> None:
+        nonlocal final_transcript, transcript_arrived_time
+        if data.get("is_final") and data.get("transcript"):
+            transcript_arrived_time = time.perf_counter()
+            final_transcript = data["transcript"].strip()
+
+    stt.register_transcript_callback(on_stt_event)
+    await stt.connect()
+
+    # VAD & Audio capture loop
+    print("  Status: [Listening for speech...]", end="", flush=True)
+    audio_stream_active = True
+
+    try:
+        while audio_stream_active:
+            chunk = await capture.read_chunk()
+            if not chunk:
+                await asyncio.sleep(0.01)
+                continue
+
+            # Send audio frames to Deepgram
+            await stt.send_audio(chunk)
+
+            # Silero VAD analysis
+            speech_prob = vad.process_chunk(chunk)
+            is_speech = speech_prob >= 0.5
+
+            if is_speech and not speech_detected:
+                speech_detected = True
+                print("\r  Status: [🗣️  SPEECH DETECTED - SPEAKING...]      ", end="", flush=True)
+
+            elif speech_detected and vad.is_speech_ended():
+                speech_end_time = time.perf_counter()
+                print("\r  Status: [🔇 SPEECH ENDED] Processing audio pipeline...   ")
+                break
+
+            await asyncio.sleep(0.005)
+
+    finally:
+        await capture.stop()
+
+    # Wait for Deepgram STT final transcript (up to 2.5s)
+    wait_stt_start = time.perf_counter()
+    while final_transcript is None and (time.perf_counter() - wait_stt_start) < 2.5:
+        await asyncio.sleep(0.02)
+
+    await stt.disconnect()
+
+    if not final_transcript:
+        print("\n⚠️ No speech transcript received from Deepgram. Please speak louder or check microphone.")
+        return
+
+    stt_latency_ms = round((transcript_arrived_time - speech_end_time) * 1000, 1) if speech_end_time and transcript_arrived_time else 0.0
+    print(f"\n  🎯 User Spoke: \"{final_transcript}\"")
+    print(f"     (STT Latency: {stt_latency_ms} ms)")
+
+    # 3. Stream through Live LLM
+    print("\n  Status: [Querying LLM & Generating Streaming Audio...]")
+    llm_start_time = time.perf_counter()
+    full_response_text = ""
+    sentence_buffer = ""
+
+    # Start playback stream for speaker output
+    await playback.start()
+
+    messages = [
+        Message(
+            role=Role.SYSTEM,
+            content="You are Poiesis, a helpful voice assistant. Respond concisely in 1-2 natural spoken sentences. Avoid markdown.",
+        ),
+        Message(role=Role.USER, content=final_transcript),
+    ]
+
+    async for token in llm.stream(messages):
+        if first_llm_token_time is None:
+            first_llm_token_time = time.perf_counter()
+        full_response_text += token
+        sentence_buffer += token
+
+        # Sentence boundary split for instant TTS streaming
+        match = SENTENCE_SPLIT_REGEX.search(sentence_buffer)
+        if match:
+            end_pos = match.end()
+            sentence = sentence_buffer[:end_pos].strip()
+            sentence_buffer = sentence_buffer[end_pos:]
+
+            if sentence:
+                # Stream sentence to TTS
+                async for audio_chunk in tts.stream_synthesize(sentence):
+                    if first_tts_audio_time is None:
+                        first_tts_audio_time = time.perf_counter()
+                    await playback.write(audio_chunk)
+
+    # Synthesize any remaining trailing text
+    if sentence_buffer.strip():
+        async for audio_chunk in tts.stream_synthesize(sentence_buffer.strip()):
+            if first_tts_audio_time is None:
+                first_tts_audio_time = time.perf_counter()
+            await playback.write(audio_chunk)
+
+    # Calculate Timing Ladder
+    llm_ttft_ms = round((first_llm_token_time - transcript_arrived_time) * 1000, 1) if first_llm_token_time and transcript_arrived_time else 0.0
+    tts_latency_ms = round((first_tts_audio_time - first_llm_token_time) * 1000, 1) if first_tts_audio_time and first_llm_token_time else 0.0
+    total_ttfa_ms = round((first_tts_audio_time - speech_end_time) * 1000, 1) if first_tts_audio_time and speech_end_time else 0.0
+
+    # Wait for audio to finish playing
+    while playback.is_playing:
+        await asyncio.sleep(0.1)
+
+    await playback.stop()
+
+    # 4. Display Timing Report
+    print("\n" + "=" * 74)
+    print("                     PHYSICAL VOICE TIMING REPORT")
+    print("=" * 74)
+    print(f"  [1] User Speech Finished (t0):            0.0 ms  (Silero VAD)")
+    print(f"  [2] STT Transcript Received:           +{stt_latency_ms:>6.1f} ms  (Deepgram Streaming STT)")
+    print(f"  [3] LLM First Token Generated:         +{llm_ttft_ms:>6.1f} ms  ({settings.LLM_PROVIDER.value} TTFT)")
+    print(f"  [4] TTS Audio Synthesized (t1):        +{tts_latency_ms:>6.1f} ms  ({settings.TTS_PROVIDER.value} First Chunk)")
+    print("-" * 74)
+    print(f"  TOTAL PHYSICAL TTFA (t1 - t0):          {total_ttfa_ms:>6.1f} ms")
+    target_status = "✅ MET (< 800 ms SLA)" if total_ttfa_ms <= 800.0 else f"⚠️ EXCEEDED 800 ms (+{total_ttfa_ms - 800:.1f}ms)"
+    print(f"  Target SLA:                             < 800.0 ms  ->  {target_status}")
+    print("=" * 74)
+    print(f"  🤖 Assistant Spoke: \"{full_response_text.strip()}\"")
+    print("=" * 74 + "\n")
+
+
+async def main() -> None:
+    print("\n" + "=" * 74)
+    print("              POIESIS PHYSICAL HARDWARE VOICE BENCHMARK")
+    print("=" * 74)
+
+    # 1. Device Information
+    input_dev = sd.default.device[0]
+    output_dev = sd.default.device[1]
+    devices = sd.query_devices()
+
+    in_name = devices[input_dev]["name"] if input_dev is not None and input_dev < len(devices) else "Default"
+    out_name = devices[output_dev]["name"] if output_dev is not None and output_dev < len(devices) else "Default"
+
+    print(f"  Microphone:  [{input_dev}] {in_name}")
+    print(f"  Speakers:    [{output_dev}] {out_name}")
+    print(f"  STT Engine:  Deepgram WebSocket (linear16, 16kHz mono)")
+    print(f"  LLM Engine:  {settings.LLM_PROVIDER.value}")
+    print(f"  TTS Engine:  {settings.TTS_PROVIDER.value}")
+    print("-" * 74)
+
+    # 2. Pre-flight Speaker Test
+    print("  Testing Speaker Output...")
+    play_chime_test(device=output_dev)
+    print("  ✓ Speaker chime played.")
+
+    # 3. Pre-flight Mic Test
+    capture = AudioCapture(device=input_dev)
+    print("\n  Testing Microphone Level (speak into your mic for 2 seconds)...")
+    peak_rms = await test_mic_level(capture, seconds=2.5)
+
+    if peak_rms < 0.005:
+        print("  ⚠️ Warning: Very low microphone input detected. Please ensure mic is not muted in OS.")
+    else:
+        print(f"  ✓ Microphone active (Peak RMS: {peak_rms:.4f})")
+
+    # 4. Initialize Core Pipeline
+    vad = SileroVAD()
+    stt = DeepgramStreamingSTT()
+    playback = AudioPlayback(device=output_dev)
+    tts = get_tts_provider()
+    llm = get_llm_client()
+
+    # 5. Interactive Conversation Turn Loop
+    while True:
+        try:
+            await run_voice_turn(
+                capture=capture,
+                vad=vad,
+                stt=stt,
+                playback=playback,
+                tts=tts,
+                llm=llm,
+            )
+            choice = input("Press ENTER to test another voice turn, or type 'q' to quit: ").strip().lower()
+            if choice == "q":
+                break
+        except KeyboardInterrupt:
+            print("\nExiting voice benchmark.")
+            break
+        except Exception as e:
+            print(f"\n❌ Error during turn execution: {e}")
+            break
+
+    print("\nBenchmark completed. Good job!")
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
