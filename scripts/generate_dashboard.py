@@ -197,7 +197,8 @@ def generate_html(data: Dict[str, Any]) -> str:
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Poiesis Evaluation & Latency Dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- Load Chart.js locally with CDN fallback for zero-failure offline rendering -->
+  <script src="./chart.umd.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js'"></script>
   <style>
     :root {{
       --bg: #090d16;
@@ -523,131 +524,142 @@ def generate_html(data: Dict[str, Any]) -> str:
   </div>
 
   <script>
-    const accuracyCtx = document.getElementById('accuracyChart').getContext('2d');
-    new Chart(accuracyCtx, {{
-      type: 'line',
-      data: {{
-        labels: {json.dumps(intent_timeline_labels)},
-        datasets: [
-          {{
-            label: 'Total Rubric Score %',
-            data: {json.dumps(intent_scores)},
-            borderColor: '#38bdf8',
-            backgroundColor: 'rgba(56, 189, 248, 0.1)',
-            fill: true,
-            tension: 0.3,
-            borderWidth: 2,
+    window.addEventListener('DOMContentLoaded', () => {{
+      if (typeof Chart === 'undefined') {{
+        console.error('Chart.js is not loaded yet');
+        return;
+      }}
+
+      try {{
+        const accuracyCtx = document.getElementById('accuracyChart').getContext('2d');
+        new Chart(accuracyCtx, {{
+          type: 'line',
+          data: {{
+            labels: {json.dumps(intent_timeline_labels)},
+            datasets: [
+              {{
+                label: 'Total Rubric Score %',
+                data: {json.dumps(intent_scores)},
+                borderColor: '#38bdf8',
+                backgroundColor: 'rgba(56, 189, 248, 0.1)',
+                fill: true,
+                tension: 0.3,
+                borderWidth: 2,
+              }},
+              {{
+                label: 'Binary Pass Rate %',
+                data: {json.dumps(intent_pass_rates)},
+                borderColor: '#10b981',
+                backgroundColor: 'transparent',
+                borderDash: [5, 5],
+                tension: 0.3,
+                borderWidth: 2,
+              }}
+            ]
           }},
-          {{
-            label: 'Binary Pass Rate %',
-            data: {json.dumps(intent_pass_rates)},
-            borderColor: '#10b981',
-            backgroundColor: 'transparent',
-            borderDash: [5, 5],
-            tension: 0.3,
-            borderWidth: 2,
+          options: {{
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {{
+              y: {{ min: 0, max: 105, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
+              x: {{ grid: {{ display: false }} }}
+            }},
+            plugins: {{
+              legend: {{ labels: {{ color: '#94a3b8' }} }}
+            }}
           }}
-        ]
-      }},
-      options: {{
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {{
-          y: {{ min: 0, max: 105, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
-          x: {{ grid: {{ display: false }} }}
-        }},
-        plugins: {{
-          legend: {{ labels: {{ color: '#94a3b8' }} }}
-        }}
-      }}
-    }});
+        }});
 
-    const latencyCtx = document.getElementById('latencyChart').getContext('2d');
-    new Chart(latencyCtx, {{
-      type: 'line',
-      data: {{
-        labels: {json.dumps(ttfa_labels)},
-        datasets: [
-          {{
-            label: 'Observed p95 TTFA (ms)',
-            data: {json.dumps(ttfa_p95_values)},
-            borderColor: '#10b981',
-            backgroundColor: 'rgba(16, 185, 129, 0.1)',
-            fill: true,
-            tension: 0.2,
-            borderWidth: 2,
+        const latencyCtx = document.getElementById('latencyChart').getContext('2d');
+        new Chart(latencyCtx, {{
+          type: 'line',
+          data: {{
+            labels: {json.dumps(ttfa_labels)},
+            datasets: [
+              {{
+                label: 'Observed p95 TTFA (ms)',
+                data: {json.dumps(ttfa_p95_values)},
+                borderColor: '#10b981',
+                backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                fill: true,
+                tension: 0.2,
+                borderWidth: 2,
+              }},
+              {{
+                label: 'PRD SLA Target (800 ms)',
+                data: {json.dumps([800.0] * len(ttfa_labels))},
+                borderColor: '#f43f5e',
+                borderDash: [6, 4],
+                borderWidth: 2,
+                pointRadius: 0,
+                fill: false,
+              }}
+            ]
           }},
-          {{
-            label: 'PRD SLA Target (800 ms)',
-            data: {json.dumps([800.0] * len(ttfa_labels))},
-            borderColor: '#f43f5e',
-            borderDash: [6, 4],
-            borderWidth: 2,
-            pointRadius: 0,
-            fill: false,
+          options: {{
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {{
+              y: {{ min: 0, max: 1000, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
+              x: {{ grid: {{ display: false }} }}
+            }},
+            plugins: {{
+              legend: {{ labels: {{ color: '#94a3b8' }} }}
+            }}
           }}
-        ]
-      }},
-      options: {{
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {{
-          y: {{ min: 0, max: 1000, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
-          x: {{ grid: {{ display: false }} }}
-        }},
-        plugins: {{
-          legend: {{ labels: {{ color: '#94a3b8' }} }}
-        }}
-      }}
-    }});
+        }});
 
-    const categoryCtx = document.getElementById('categoryChart').getContext('2d');
-    new Chart(categoryCtx, {{
-      type: 'bar',
-      data: {{
-        labels: {json.dumps(category_labels)},
-        datasets: [{{
-          label: 'Capability Score %',
-          data: {json.dumps(category_scores)},
-          backgroundColor: '#818cf8',
-          borderRadius: 6,
-        }}]
-      }},
-      options: {{
-        indexAxis: 'y',
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {{
-          x: {{ min: 0, max: 100, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
-          y: {{ grid: {{ display: false }} }}
-        }},
-        plugins: {{
-          legend: {{ display: false }}
-        }}
-      }}
-    }});
+        const categoryCtx = document.getElementById('categoryChart').getContext('2d');
+        new Chart(categoryCtx, {{
+          type: 'bar',
+          data: {{
+            labels: {json.dumps(category_labels)},
+            datasets: [{{
+              label: 'Capability Score %',
+              data: {json.dumps(category_scores)},
+              backgroundColor: '#818cf8',
+              borderRadius: 6,
+            }}]
+          }},
+          options: {{
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {{
+              x: {{ min: 0, max: 100, grid: {{ color: 'rgba(255,255,255,0.05)' }} }},
+              y: {{ grid: {{ display: false }} }}
+            }},
+            plugins: {{
+              legend: {{ display: false }}
+            }}
+          }}
+        }});
 
-    const breakdownCtx = document.getElementById('breakdownChart').getContext('2d');
-    new Chart(breakdownCtx, {{
-      type: 'bar',
-      data: {{
-        labels: ['Short Direct', 'Medium Tool', 'Long Planning'],
-        datasets: [
-          {{ label: 'LLM TTFT', data: [21.3, 34.7, 46.6], backgroundColor: '#38bdf8' }},
-          {{ label: 'TTS Latency', data: [16.0, 15.8, 15.7], backgroundColor: '#818cf8' }},
-          {{ label: 'Tool Execution', data: [15.0, 25.0, 35.0], backgroundColor: '#f59e0b' }}
-        ]
-      }},
-      options: {{
-        responsive: true,
-        maintainAspectRatio: false,
-        scales: {{
-          x: {{ stacked: true, grid: {{ display: false }} }},
-          y: {{ stacked: true, min: 0, max: 120, grid: {{ color: 'rgba(255,255,255,0.05)' }} }}
-        }},
-        plugins: {{
-          legend: {{ labels: {{ color: '#94a3b8' }} }}
-        }}
+        const breakdownCtx = document.getElementById('breakdownChart').getContext('2d');
+        new Chart(breakdownCtx, {{
+          type: 'bar',
+          data: {{
+            labels: ['Short Direct', 'Medium Tool', 'Long Planning'],
+            datasets: [
+              {{ label: 'LLM TTFT', data: [21.3, 34.7, 46.6], backgroundColor: '#38bdf8' }},
+              {{ label: 'TTS Latency', data: [16.0, 15.8, 15.7], backgroundColor: '#818cf8' }},
+              {{ label: 'Tool Execution', data: [15.0, 25.0, 35.0], backgroundColor: '#f59e0b' }}
+            ]
+          }},
+          options: {{
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {{
+              x: {{ stacked: true, grid: {{ display: false }} }},
+              y: {{ stacked: true, min: 0, max: 120, grid: {{ color: 'rgba(255,255,255,0.05)' }} }}
+            }},
+            plugins: {{
+              legend: {{ labels: {{ color: '#94a3b8' }} }}
+            }}
+          }}
+        }});
+      }} catch (err) {{
+        console.error('Error initializing charts:', err);
       }}
     }});
   </script>
