@@ -91,6 +91,11 @@ class DeepgramStreamingSTT:
         self._max_backoff_delay = 10.0
         self._last_final_transcript = ""
         self._utterance_chunks: List[str] = []
+        self._callbacks: List[Callable[[Dict[str, Any]], None]] = []
+
+    def register_transcript_callback(self, callback: Callable[[Dict[str, Any]], None]) -> None:
+        """Register a direct callback for Deepgram transcript events."""
+        self._callbacks.append(callback)
 
     async def _resolve_api_key(self) -> str:
         """Resolve Deepgram API key from parameter, credential store, or settings."""
@@ -278,6 +283,13 @@ class DeepgramStreamingSTT:
                 transcript = alt.get("transcript", "").strip()
                 if not transcript:
                     continue
+
+                # Notify direct callbacks if registered
+                for cb in self._callbacks:
+                    try:
+                        cb(data)
+                    except Exception as err:
+                        logger.warning("Error in transcript callback", error=str(err))
 
                 is_final = bool(data.get("is_final", False))
                 speech_final = data.get("speech_final")

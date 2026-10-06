@@ -104,12 +104,17 @@ async def run_voice_turn(
     await capture.start()
     vad.reset()
 
-    # Callback when Deepgram yields final transcript
+    # Callback when Deepgram yields transcript
     def on_stt_event(data: dict) -> None:
         nonlocal final_transcript, transcript_arrived_time
-        if data.get("is_final") and data.get("transcript"):
-            transcript_arrived_time = time.perf_counter()
-            final_transcript = data["transcript"].strip()
+        channel = data.get("channel", {})
+        alts = channel.get("alternatives", [])
+        if alts:
+            alt = alts[0]
+            txt = alt.get("transcript", "").strip()
+            if txt:
+                transcript_arrived_time = time.perf_counter()
+                final_transcript = txt
 
     stt.register_transcript_callback(on_stt_event)
     await stt.connect()
@@ -139,6 +144,8 @@ async def run_voice_turn(
             elif speech_detected and transition == "speech_ended":
                 speech_end_time = time.perf_counter()
                 print("\r  Status: [🔇 SPEECH ENDED] Processing audio pipeline...   ")
+                # Force Deepgram to finalize any pending buffered audio
+                await stt.finalize()
                 break
 
             # If user hasn't spoken for 15 seconds, timeout gracefully
