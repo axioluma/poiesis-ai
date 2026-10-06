@@ -100,24 +100,47 @@ async def run_voice_turn(
     transcript_arrived_time: Optional[float] = None
     first_llm_token_time: Optional[float] = None
     first_tts_audio_time: Optional[float] = None
-
-    await capture.start()
-    vad.reset()
+    last_transcript_time: Optional[float] = None
+    deepgram_ended = False
 
     # Callback when Deepgram yields transcript
     def on_stt_event(data: dict) -> None:
-        nonlocal final_transcript, transcript_arrived_time
+        nonlocal final_transcript, transcript_arrived_time, last_transcript_time, speech_detected, deepgram_ended
         channel = data.get("channel", {})
         alts = channel.get("alternatives", [])
+        is_final = bool(data.get("is_final", False))
+        speech_final = data.get("speech_final")
+
         if alts:
             alt = alts[0]
             txt = alt.get("transcript", "").strip()
             if txt:
-                transcript_arrived_time = time.perf_counter()
+                speech_detected = True
+                last_transcript_time = time.perf_counter()
+                transcript_arrived_time = last_transcript_time
                 final_transcript = txt
+                # Real-time transcript display in terminal
+                status_icon = "📝" if not is_final else "✅"
+                print(f"\r  Heard ({status_icon}): \"{txt[:50]}\"..." if len(txt) > 50 else f"\r  Heard ({status_icon}): \"{txt}\"                  ", end="", flush=True)
+
+                # If Deepgram server detected end of speech
+                if speech_final is True:
+                    deepgram_ended = True
 
     stt.register_transcript_callback(on_stt_event)
-    await stt.connect()
+
+    # 1. Connect STT first before mic capture to ensure WebSocket handshake is established
+    try:
+        await stt.connect()
+    except Exception as exc:
+        print(f"\n⚠️ Deepgram initial handshake error ({exc}), retrying once...")
+        await asyncio.sleep(1.0)
+        await stt.connect()
+
+    # 2. Start hardware mic capture
+    await capture.start()
+    vad.reset()
+    stt.reset_utterance()
 
     # VAD & Audio capture loop
     print("  Status: [Listening for speech...]", end="", flush=True)
@@ -141,15 +164,29 @@ async def run_voice_turn(
                 speech_detected = True
                 print("\r  Status: [🗣️  SPEECH DETECTED - SPEAKING...]      ", end="", flush=True)
 
-            elif speech_detected and transition == "speech_ended":
-                speech_end_time = time.perf_counter()
-                print("\r  Status: [🔇 SPEECH ENDED] Processing audio pipeline...   ")
+            now = time.perf_counter()
+
+            # Endpoint conditions:
+            # 1. Silero VAD signaled speech_ended
+            # 2. Deepgram STT signaled speech_final
+            # 3. We heard transcript, and 1.2s of silence elapsed without further words
+            vad_ended = speech_detected and transition == "speech_ended"
+            silence_timeout = (
+                speech_detected
+                and last_transcript_time is not None
+                and (now - last_transcript_time) >= 1.2
+            )
+
+            if vad_ended or deepgram_ended or silence_timeout:
+                speech_end_time = now
+                reason = "Deepgram endpoint" if deepgram_ended else ("Silence timeout" if silence_timeout else "VAD speech offset")
+                print(f"\n  Status: [🔇 TURN COMPLETE - {reason}] Streaming response...")
                 # Force Deepgram to finalize any pending buffered audio
                 await stt.finalize()
                 break
 
-            # If user hasn't spoken for 15 seconds, timeout gracefully
-            if not speech_detected and (time.perf_counter() - listen_start_time) > 15.0:
+            # If user hasn't spoken at all for 15 seconds, timeout gracefully
+            if not speech_detected and (now - listen_start_time) > 15.0:
                 print("\r  Status: [⏱️ Listening timed out after 15s]                 ")
                 break
 

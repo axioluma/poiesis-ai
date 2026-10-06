@@ -138,7 +138,13 @@ class DeepgramStreamingSTT:
         headers = {"Authorization": f"Token {api_key}"}
 
         try:
-            self._ws = await websockets.connect(self.ws_url, additional_headers=headers)
+            self._ws = await websockets.connect(
+                self.ws_url,
+                additional_headers=headers,
+                open_timeout=15.0,
+                ping_interval=20,
+                ping_timeout=20,
+            )
             self._is_connected = True
             self._backoff_delay = 1.0  # Reset backoff delay on fresh connection
             logger.info("Connected to Deepgram streaming STT WebSocket")
