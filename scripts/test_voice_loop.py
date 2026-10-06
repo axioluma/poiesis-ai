@@ -207,7 +207,9 @@ async def run_voice_turn(
         print("\n⚠️ No speech transcript received from Deepgram. Please speak louder or check microphone.")
         return
 
-    stt_latency_ms = round((transcript_arrived_time - speech_end_time) * 1000, 1) if speech_end_time and transcript_arrived_time else 0.0
+    # Baseline: speech ended is either when VAD/timeout ended or when final transcript arrived
+    speech_end_baseline = speech_end_time or transcript_arrived_time or time.perf_counter()
+    stt_latency_ms = round(max(0.0, (transcript_arrived_time - speech_end_baseline) * 1000), 1) if transcript_arrived_time and speech_end_baseline else 0.0
     print(f"\n  🎯 User Spoke: \"{final_transcript}\"")
     print(f"     (STT Latency: {stt_latency_ms} ms)")
 

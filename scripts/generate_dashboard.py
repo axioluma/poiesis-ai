@@ -142,9 +142,54 @@ def generate_html(data: Dict[str, Any]) -> str:
     kpi_intent_pass = latest_intent.get("pass_rate_pct", 0.0)
     kpi_cases = latest_intent.get("total_cases", 0)
 
-    latest_ttfa_res = latest_ttfa.get("results", [])
-    kpi_ttfa_p95 = max([r.get("p95_ms", 0.0) for r in latest_ttfa_res]) if latest_ttfa_res else 0.0
-    kpi_ttfa_pass = latest_ttfa.get("overall_pass", False)
+    voice_history = data.get("voice_history", [])
+    if voice_history:
+        latest_voice = voice_history[-1]
+        v_ttfa = latest_voice.get("total_ttfa_ms", 0.0)
+        v_pass = latest_voice.get("pass", False)
+        latest_physical_voice_ttfa = f"{v_ttfa:.1f} ms"
+        latest_physical_voice_subtext = f"{'✅ PASS' if v_pass else '⚠️ EXCEEDED'} (< 800 ms SLA)"
+    else:
+        latest_ttfa_res = latest_ttfa.get("results", [])
+        kpi_ttfa_p95 = max([r.get("p95_ms", 0.0) for r in latest_ttfa_res]) if latest_ttfa_res else 0.0
+        kpi_ttfa_pass = latest_ttfa.get("overall_pass", False)
+        latest_physical_voice_ttfa = f"{kpi_ttfa_p95:.1f} ms"
+        latest_physical_voice_subtext = f"Synthetic Target: < 800 ms ({'PASS' if kpi_ttfa_pass else 'FAIL'})"
+
+    # Build voice table rows
+    voice_table_rows = ""
+    if voice_history:
+        for v in reversed(voice_history[-10:]):
+            ts = v.get("run_at", "")[:19].replace("T", " ")
+            u_text = v.get("user_transcript", "N/A")
+            a_text = v.get("assistant_response", "N/A")
+            b = v.get("breakdown", {})
+            stt_l = b.get("stt_latency_ms", 0.0)
+            llm_l = b.get("llm_ttft_ms", 0.0)
+            tts_l = b.get("tts_latency_ms", 0.0)
+            ttfa = v.get("total_ttfa_ms", 0.0)
+            passed = v.get("pass", False)
+            tag_cls = "green" if passed else "yellow"
+            status_lbl = "PASS (<800ms)" if passed else f"WARN (+{ttfa - 800:.0f}ms)"
+
+            voice_table_rows += f"""
+        <tr>
+          <td style="white-space: nowrap; font-family: monospace;">{ts}</td>
+          <td><strong style="color: #38bdf8;">"{u_text}"</strong></td>
+          <td style="color: #e2e8f0;">"{a_text}"</td>
+          <td>+{stt_l:.1f} ms</td>
+          <td>+{llm_l:.1f} ms</td>
+          <td>+{tts_l:.1f} ms</td>
+          <td><span class="tag {tag_cls}" style="font-weight: 700;">{ttfa:.1f} ms</span></td>
+          <td><span class="tag {tag_cls}">{status_lbl}</span></td>
+        </tr>"""
+    else:
+        voice_table_rows = """
+        <tr>
+          <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">
+            🎙️ No physical voice loop runs recorded yet. Run <code>uv run python scripts/test_voice_loop.py</code> to test your mic and speaker!
+          </td>
+        </tr>"""
 
     html = f"""<!DOCTYPE html>
 <html lang="en">
@@ -333,9 +378,9 @@ def generate_html(data: Dict[str, Any]) -> str:
       <div class="kpi-subtext">{kpi_intent_pass:.1f}% pass rate across {kpi_cases} cases</div>
     </div>
     <div class="kpi-card blue">
-      <div class="kpi-title">Voice TTFA p95</div>
-      <div class="kpi-value">{kpi_ttfa_p95:.1f} ms</div>
-      <div class="kpi-subtext">Target: &lt; 800 ms ({'PASS' if kpi_ttfa_pass else 'FAIL'})</div>
+      <div class="kpi-title">Physical Voice TTFA</div>
+      <div class="kpi-value">{latest_physical_voice_ttfa}</div>
+      <div class="kpi-subtext">{latest_physical_voice_subtext}</div>
     </div>
     <div class="kpi-card violet">
       <div class="kpi-title">Capability Test Cases</div>
@@ -343,10 +388,41 @@ def generate_html(data: Dict[str, Any]) -> str:
       <div class="kpi-subtext">9 JSONL capability datasets</div>
     </div>
     <div class="kpi-card amber">
-      <div class="kpi-title">Recorded Harness Runs</div>
-      <div class="kpi-value">{len(intent_history)}</div>
-      <div class="kpi-subtext">{len(ttfa_history)} voice TTFA profiling runs</div>
+      <div class="kpi-title">Recorded Runs</div>
+      <div class="kpi-value">{len(intent_history) + len(voice_history)}</div>
+      <div class="kpi-subtext">{len(voice_history)} physical voice | {len(intent_history)} LLM eval</div>
     </div>
+  </div>
+
+  <!-- PHYSICAL VOICE HARDWARE BENCHMARK SECTION (TOP PRIORITY) -->
+  <div class="table-card" style="border: 2px solid rgba(56, 189, 248, 0.4); box-shadow: 0 4px 20px rgba(0,0,0,0.4);">
+    <div class="chart-title">
+      <span style="display: flex; align-items: center; gap: 8px;">
+        <span style="font-size: 20px;">🎙️</span>
+        <strong style="color: #38bdf8; font-size: 17px;">Live Physical Voice Hardware Loop Runs ({len(voice_history)} recorded)</strong>
+      </span>
+      <span class="tag green" style="font-size: 12px; padding: 4px 10px;">Hardware Verified</span>
+    </div>
+    <div style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px;">
+      Direct microphone to speaker roundtrip through Silero VAD, Deepgram Streaming STT, Cloudflare Workers AI LLM, and Edge TTS.
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Time (UTC)</th>
+          <th>What You Said</th>
+          <th>Assistant Response</th>
+          <th>STT Latency</th>
+          <th>LLM TTFT</th>
+          <th>TTS Audio</th>
+          <th>Total Physical TTFA</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+{voice_table_rows}
+      </tbody>
+    </table>
   </div>
 
   <div class="charts-grid">
@@ -437,68 +513,6 @@ def generate_html(data: Dict[str, Any]) -> str:
         <tr>
           <td colspan="6" style="text-align: center; color: var(--emerald); padding: 20px;">
             🎉 Zero failures recorded in the latest run!
-          </td>
-        </tr>
-"""
-
-    html += f"""
-      </tbody>
-    </table>
-  </div>
-
-  <div class="table-card">
-    <div class="chart-title">
-      <span>Physical Voice Hardware Loop Runs ({len(data.get("voice_history", []))} recorded)</span>
-      <span class="tag green">Live Audio Benchmark</span>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>Time (UTC)</th>
-          <th>What You Said</th>
-          <th>Assistant Response</th>
-          <th>STT Latency</th>
-          <th>LLM TTFT</th>
-          <th>TTS Audio</th>
-          <th>Total TTFA</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-"""
-
-    voice_history = data.get("voice_history", [])
-    if voice_history:
-        for v in reversed(voice_history[-10:]):
-            ts = v.get("run_at", "")[:19].replace("T", " ")
-            u_text = v.get("user_transcript", "N/A")
-            a_text = v.get("assistant_response", "N/A")
-            b = v.get("breakdown", {})
-            stt_l = b.get("stt_latency_ms", 0.0)
-            llm_l = b.get("llm_ttft_ms", 0.0)
-            tts_l = b.get("tts_latency_ms", 0.0)
-            ttfa = v.get("total_ttfa_ms", 0.0)
-            passed = v.get("pass", False)
-            tag_cls = "green" if passed else "yellow"
-            status_lbl = "PASS (<800ms)" if passed else "WARN (>800ms)"
-
-            html += f"""
-        <tr>
-          <td style="white-space: nowrap; font-family: monospace;">{ts}</td>
-          <td><strong>"{u_text}"</strong></td>
-          <td style="color: #cbd5e1;">"{a_text}"</td>
-          <td>+{stt_l:.1f} ms</td>
-          <td>+{llm_l:.1f} ms</td>
-          <td>+{tts_l:.1f} ms</td>
-          <td><span class="tag {tag_cls}">{ttfa:.1f} ms</span></td>
-          <td><span class="tag {tag_cls}">{status_lbl}</span></td>
-        </tr>
-"""
-    else:
-        html += """
-        <tr>
-          <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">
-            🎙️ No physical voice loop runs recorded yet. Run <code>uv run python scripts/test_voice_loop.py</code> to test your mic and speaker!
           </td>
         </tr>
 """
