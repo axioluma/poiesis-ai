@@ -1,0 +1,91 @@
+{
+  "run_at": "2026-10-06T04:16:12.405643+00:00",
+  "total_cases": 12,
+  "passed": 12,
+  "failed": 0,
+  "score_pct": 91.67,
+  "pass_rate_pct": 100.0,
+  "failures": [],
+  "by_tag": {
+    "audio": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "battery": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "benchmark": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "benchmark_variant": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "brightness": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "diagnostic": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "display": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "hardware": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "mute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "network": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "screenshot": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "status": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "system": {
+      "passed": 12,
+      "total": 12,
+      "score_pct": 100.0
+    },
+    "unmute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "volume": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "wifi": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    }
+  }
+}

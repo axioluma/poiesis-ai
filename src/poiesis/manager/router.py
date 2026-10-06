@@ -87,7 +87,7 @@ RE_ORGANIZER = re.compile(
     r"\b(?:find\s+(?:me\s+)?(?:an?\s+)?(?:hour|time|slot|block)(?:\s+for\s+.*?)?)\b|"
     r"\b(?:find\s+the\s+email|read\s+the\s+email|read\s+my\s+email|read\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
     r"\b(?:deep\s+work|focus\s+time|focus\s+block|free\s+time|free\s+slot|availability)\b|"
-    r"\b(?:set\s+it|book\s+it|schedule\s+it|make\s+it|send\s+the\s+email|send\s+it)\b|"
+    r"\b(?:set\s+it|book\s+it|schedule\s+it|send\s+the\s+email|send\s+it)\b|"
     r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
     r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b|"
     r"\b(?:clear(?:\s+out)?|delete|remove|purge|clean(?:\s+up)?)\s+(?:all\s+)?(?:the\s+)?(?:completed|finished|done)(?:\s+(?:tasks?|ones?|items?))?\b|"
@@ -101,7 +101,7 @@ RE_ORGANIZER = re.compile(
 )
 
 RE_SYSTEM_TOOL = re.compile(
-    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute|system\s+status|system\s+info|hardware\s+status)\b|"
+    r"\b(?:volume|brightness|screenshot|battery|wifi|bluetooth|amixer|screen|audio|mute|unmute|quieter|louder|sound|system\s+status|system\s+info|hardware\s+status)\b|"
     r"\b(?:open|launch|close|quit|start)\s+(?:app|application|spotify|terminal|browser|chrome|firefox)\b",
     re.IGNORECASE,
 )

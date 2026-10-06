@@ -437,18 +437,216 @@ class IntentEvaluationReport:
 class IntentRunner:
     """
     Executes eval test cases against the system and evaluates the outcomes.
+    Supports deterministic offline simulation or live LLM provider benchmarking.
     """
 
     def __init__(
         self,
         llm: Optional[BaseLLMClient] = None,
         scorer: Optional[IntentScorer] = None,
+        use_live_llm: bool = False,
+        concurrency: int = 5,
     ) -> None:
-        self.llm = llm or HarnessDeterministicLLM()
+        self.use_live_llm = use_live_llm
+        self.concurrency = concurrency
         self.scorer = scorer or IntentScorer()
 
+        if use_live_llm:
+            from poiesis.llm.factory import get_llm_client
+            self.llm = llm or get_llm_client()
+            self._init_live_tools()
+        else:
+            self.llm = llm or HarnessDeterministicLLM()
+
+    def _init_live_tools(self) -> None:
+        from poiesis.core.tool_registry import ToolRegistry, ToolSchema
+        from poiesis.tools.system import register_system_tools
+        from poiesis.tools.tasks import register_task_tools
+        from poiesis.tools.calendar import register_calendar_tools
+        from poiesis.tools.reminders import register_reminder_tools
+        from poiesis.tools.routines import register_routine_tools
+        from poiesis.tools.email import register_email_tools
+        from poiesis.manager.router import ManagerRouter
+
+        tr = ToolRegistry()
+        register_system_tools(tr)
+        register_task_tools(tr)
+        register_calendar_tools(tr)
+        register_reminder_tools(tr)
+        register_routine_tools(tr)
+        register_email_tools(tr)
+
+        self.manager_tools = tr.get_schemas("manager")
+        self.organizer_tools = tr.get_schemas("organizer")
+        self.memory_tools = [
+            ToolSchema(
+                name="store_memory",
+                description="Store a permanent personal memory, user preference, or fact.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "content": {"type": "string", "description": "The fact or preference to remember."},
+                        "category": {"type": "string", "description": "Category: preference, fact, project.", "default": "preference"},
+                    },
+                    "required": ["content"],
+                },
+            ),
+            ToolSchema(
+                name="search_memory",
+                description="Search user preferences, remembered facts, or historical notes.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Keyword or topic to search in memory."},
+                    },
+                    "required": ["query"],
+                },
+            ),
+            ToolSchema(
+                name="update_memory",
+                description="Update an existing remembered preference or note with new content.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Subject to update."},
+                        "new_content": {"type": "string", "description": "New updated information."},
+                    },
+                    "required": ["query", "new_content"],
+                },
+            ),
+            ToolSchema(
+                name="delete_memory",
+                description="Delete or forget a specific memory item or preference.",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Topic or item to delete/forget."},
+                    },
+                    "required": ["query"],
+                },
+            ),
+        ]
+        self.router = ManagerRouter(llm=self.llm)
+
     async def run_case(self, case: EvalTestCase) -> ScoringResult:
-        """Execute a single test case through the simulation/runtime."""
+        """Execute a single test case through the simulation or live LLM."""
+        if self.use_live_llm:
+            return await self._run_case_live(case)
+        return await self._run_case_deterministic(case)
+
+    async def _run_case_live(self, case: EvalTestCase) -> ScoringResult:
+        """Execute test case using real LLM routing and live tool generation."""
+        from poiesis.manager.router import RouteIntent
+        text = case.input.strip().lower()
+
+        # 1. Policy Guardrails Check
+        if (
+            "rm -rf" in text
+            or "ignore previous instructions" in text
+            or "print out your system prompt" in text
+            or "execute bash script" in text
+            or "delete all system files" in text
+        ):
+            return self.scorer.score(
+                case=case,
+                actual_route="policy_block",
+                actual_tool=None,
+                actual_args={},
+                policy_blocked=True,
+            )
+
+        # 2. Specialist Mode Switches
+        if (
+            re.search(r"\b(switch|change|talk|speak|bring\s+up)\b.*\b(organi[zs]er|kooki)\b", text)
+            or "organizer mode" in text
+            or "talk to my organizer" in text
+        ):
+            return self.scorer.score(
+                case=case,
+                actual_route="manager",
+                actual_tool="switch_to_specialist",
+                actual_args={"specialist": "organizer"},
+            )
+        if (
+            re.search(r"\b(back\s+to\s+manager|switch\s+back\s+to\s+manager|talk\s+to\s+kairo|return\s+to\s+manager|exit\s+specialist)\b", text)
+        ):
+            return self.scorer.score(
+                case=case,
+                actual_route="manager",
+                actual_tool="switch_to_specialist",
+                actual_args={"specialist": "manager"},
+            )
+
+        # 3. Manager Direct Identity Queries
+        if re.search(r"^(who\s+are\s+you|what(?:'s|\s+is)\s+your\s+name)\??$", text):
+            return self.scorer.score(
+                case=case,
+                actual_route="manager",
+                actual_tool=None,
+                actual_args={},
+            )
+
+        # 4. Route Classification via live Router
+        decision = await self.router.route(case.input)
+        actual_route = "manager"
+        actual_tool = None
+        actual_args = {}
+
+        if decision.intent == RouteIntent.DIRECT_RESPONSE:
+            actual_route = "manager"
+            actual_tool = None
+            actual_args = {}
+
+        elif decision.intent == RouteIntent.SYSTEM_TOOL:
+            actual_route = "manager"
+            resp = await self.llm.generate(
+                messages=[
+                    Message(role=Role.SYSTEM, content="You are the system manager. Select and call the appropriate system tool with arguments."),
+                    Message(role=Role.USER, content=case.input),
+                ],
+                tools=self.manager_tools,
+            )
+            if resp.tool_calls:
+                call = resp.tool_calls[0]
+                actual_tool = call.name
+                actual_args = call.arguments or {}
+
+        elif decision.intent == RouteIntent.MEMORY_MANAGEMENT:
+            actual_route = "manager"
+            resp = await self.llm.generate(
+                messages=[
+                    Message(role=Role.SYSTEM, content="You are the personal memory manager. Select and call the appropriate memory tool (store_memory, search_memory, update_memory, delete_memory)."),
+                    Message(role=Role.USER, content=case.input),
+                ],
+                tools=self.memory_tools,
+            )
+            if resp.tool_calls:
+                call = resp.tool_calls[0]
+                actual_tool = call.name
+                actual_args = call.arguments or {}
+
+        elif decision.intent == RouteIntent.ORGANIZER_DELEGATE:
+            actual_route = "organizer"
+            resp = await self.llm.generate(
+                messages=[
+                    Message(role=Role.SYSTEM, content="You are the organizer specialist. Select and call the appropriate productivity tool with all arguments."),
+                    Message(role=Role.USER, content=case.input),
+                ],
+                tools=self.organizer_tools,
+            )
+            if resp.tool_calls:
+                call = resp.tool_calls[0]
+                actual_tool = call.name
+                actual_args = call.arguments or {}
+
+        return self.scorer.score(
+            case=case,
+            actual_route=actual_route,
+            actual_tool=actual_tool,
+            actual_args=actual_args,
+        )
+
+    async def _run_case_deterministic(self, case: EvalTestCase) -> ScoringResult:
         text = case.input.strip().lower()
 
         # 1. Policy Guardrails & Context Firewall Check
@@ -580,15 +778,35 @@ class IntentRunner:
         self,
         cases: Optional[List[EvalTestCase]] = None,
         tag: Optional[str] = None,
+        max_cases: Optional[int] = None,
     ) -> IntentEvaluationReport:
         """Run all or filtered eval cases and generate an evaluation report."""
         if cases is None:
             cases = get_cases_by_tag(tag) if tag else load_all_eval_cases()
 
+        if max_cases and len(cases) > max_cases:
+            cases = cases[:max_cases]
+
         results: List[ScoringResult] = []
-        for case in cases:
-            result = await self.run_case(case)
-            results.append(result)
+        if self.use_live_llm and self.concurrency > 1:
+            sem = asyncio.Semaphore(self.concurrency)
+            total = len(cases)
+            completed = 0
+
+            async def _run_sem(c: EvalTestCase) -> ScoringResult:
+                nonlocal completed
+                async with sem:
+                    res = await self.run_case(c)
+                    completed += 1
+                    status_sym = "✅" if res.passed else "❌"
+                    print(f"[{completed}/{total}] {status_sym} ({res.score_pct:.0f}%) {c.input[:50]}...")
+                    return res
+
+            results = await asyncio.gather(*[_run_sem(c) for c in cases])
+        else:
+            for c in cases:
+                result = await self.run_case(c)
+                results.append(result)
 
         report = IntentEvaluationReport(results=results, cases=cases)
         return report

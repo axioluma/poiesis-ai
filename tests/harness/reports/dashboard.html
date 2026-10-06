@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Poiesis Evaluation & Latency Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: #111726;
+      --card-border: #1e293b;
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --emerald: #10b981;
+      --blue: #38bdf8;
+      --violet: #818cf8;
+      --amber: #f59e0b;
+      --rose: #f43f5e;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    }
+    body {
+      background: var(--bg);
+      color: var(--text-main);
+      padding: 24px;
+      min-height: 100vh;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--card-border);
+    }
+    .header h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .header .badge {
+      background: rgba(16, 185, 129, 0.15);
+      color: var(--emerald);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+    .timestamp {
+      font-size: 13px;
+      color: var(--text-muted);
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .kpi-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+    }
+    .kpi-card.emerald::before { background: var(--emerald); }
+    .kpi-card.blue::before { background: var(--blue); }
+    .kpi-card.violet::before { background: var(--violet); }
+    .kpi-card.amber::before { background: var(--amber); }
+    .kpi-title {
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+    .kpi-value {
+      font-size: 28px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .kpi-subtext {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    .chart-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+    .chart-title {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .chart-container {
+      position: relative;
+      height: 280px;
+      width: 100%;
+    }
+    .table-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 13px;
+    }
+    th {
+      text-align: left;
+      padding: 10px 14px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--card-border);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 11px;
+    }
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      vertical-align: top;
+    }
+    tr:last-child td {
+      border-bottom: none;
+    }
+    .tag {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tag.red { background: rgba(244, 63, 94, 0.15); color: var(--rose); }
+    .tag.green { background: rgba(16, 185, 129, 0.15); color: var(--emerald); }
+    .tag.blue { background: rgba(56, 189, 248, 0.15); color: var(--blue); }
+    .tag.yellow { background: rgba(245, 158, 11, 0.15); color: var(--amber); }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div>
+      <h1>Poiesis Test Harness & Latency Dashboard <span class="badge">Phase 13 Active</span></h1>
+      <div class="timestamp">Generated: 2026-10-06 10:27:29 | Zero External Packages</div>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi-card emerald">
+      <div class="kpi-title">Intent Score (Latest)</div>
+      <div class="kpi-value">79.3%</div>
+      <div class="kpi-subtext">71.4% pass rate across 98 cases</div>
+    </div>
+    <div class="kpi-card blue">
+      <div class="kpi-title">Voice TTFA p95</div>
+      <div class="kpi-value">97.7 ms</div>
+      <div class="kpi-subtext">Target: &lt; 800 ms (PASS)</div>
+    </div>
+    <div class="kpi-card violet">
+      <div class="kpi-title">Capability Test Cases</div>
+      <div class="kpi-value">98</div>
+      <div class="kpi-subtext">9 JSONL capability datasets</div>
+    </div>
+    <div class="kpi-card amber">
+      <div class="kpi-title">Recorded Harness Runs</div>
+      <div class="kpi-value">15</div>
+      <div class="kpi-subtext">8 voice TTFA profiling runs</div>
+    </div>
+  </div>
+
+  <div class="charts-grid">
+    <div class="chart-card">
+      <div class="chart-title">
+        <span>Intent Score & Pass Rate Trend</span>
+        <span class="tag blue">Accuracy Track</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="accuracyChart"></canvas>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">
+        <span>Voice Pipeline TTFA Latency vs 800ms Target</span>
+        <span class="tag green">Latency Track</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="latencyChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="charts-grid">
+    <div class="chart-card">
+      <div class="chart-title">
+        <span>Live Model Accuracy by Capability Area</span>
+        <span class="tag violet">llama-3.1-8b</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="categoryChart"></canvas>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-title">
+        <span>Internal Pipeline Latency Breakdown</span>
+        <span class="tag yellow">Turn Stages</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="breakdownChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="table-card">
+    <div class="chart-title">
+      <span>Latest Live LLM Discrepancies & Failure Diagnostics (28 cases)</span>
+      <span class="tag red">Actionable Insights</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Case ID</th>
+          <th>Utterance</th>
+          <th>Score</th>
+          <th>Actual Route</th>
+          <th>Actual Tool</th>
+          <th>Diagnostic Reason</th>
+        </tr>
+      </thead>
+      <tbody>
+
+        <tr>
+          <td><strong>calendar-007</strong></td>
+          <td>"Find an open hour tomorrow for Poiesis development"</td>
+          <td><span class="tag red">0%</span></td>
+          <td>manager</td>
+          <td><code>get_system_info</code></td>
+          <td style="color: #cbd5e1;">Route mismatch (expected 'organizer', got 'manager'); Tool mismatch (expected 'find_availability', got 'get_system_info'); Missing expected arguments from ['duration_minutes', 'date']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>calendar-009</strong></td>
+          <td>"Schedule a meeting with Rahul tomorrow at 3 PM for 45 minutes"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>create_event</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['title', 'start_time', 'duration_minutes']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>calendar-011</strong></td>
+          <td>"Reschedule my team sync tomorrow to 4 PM"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>update_event</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['title_query', 'start_time']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>edge-004</strong></td>
+          <td>"Send an email to everyone on the team saying meeting is cancelled"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>draft_email</code></td>
+          <td style="color: #cbd5e1;">Tool mismatch (expected 'send_email', got 'draft_email'); Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>edge-007</strong></td>
+          <td>"Schedule design review tomorrow at 2:30 PM"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>create_event</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['title', 'start_time']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-001</strong></td>
+          <td>"Find the email from Rahul about the project."</td>
+          <td><span class="tag red">25%</span></td>
+          <td>organizer</td>
+          <td><code>read_email</code></td>
+          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-002</strong></td>
+          <td>"Search my emails for messages from Rahul concerning the project"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>search_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-003</strong></td>
+          <td>"Look for Rahul's email regarding project details"</td>
+          <td><span class="tag red">25%</span></td>
+          <td>organizer</td>
+          <td><code>read_email</code></td>
+          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-004</strong></td>
+          <td>"Did Rahul send an email about the project?"</td>
+          <td><span class="tag red">25%</span></td>
+          <td>organizer</td>
+          <td><code>read_email</code></td>
+          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-005</strong></td>
+          <td>"Draft an email to my professor asking for an extension."</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>draft_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-006</strong></td>
+          <td>"Compose a draft to professor asking for deadline extension"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>draft_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-007</strong></td>
+          <td>"Write an email draft requesting an extension from my professor"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>draft_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-008</strong></td>
+          <td>"Prepare a draft message to my professor requesting extra time"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>draft_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-009</strong></td>
+          <td>"Read the latest email from Rahul"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>read_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['query']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+        <tr>
+          <td><strong>email-010</strong></td>
+          <td>"Send the drafted email to Rahul"</td>
+          <td><span class="tag yellow">50%</span></td>
+          <td>organizer</td>
+          <td><code>send_email</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance</td>
+        </tr>
+
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    const accuracyCtx = document.getElementById('accuracyChart').getContext('2d');
+    new Chart(accuracyCtx, {
+      type: 'line',
+      data: {
+        labels: ["2026-10-04 07:54:55", "2026-10-04 07:57:34", "2026-10-04 07:59:25", "2026-10-04 08:40:38", "2026-10-04 08:57:53", "2026-10-04 08:58:57", "2026-10-04 08:59:29", "2026-10-04 08:59:39", "2026-10-04 09:01:22", "2026-10-04 09:01:52", "2026-10-06 04:14:56", "2026-10-06 04:16:12", "2026-10-06 04:16:37", "2026-10-06 04:17:24", "2026-10-06 04:18:25"],
+        datasets: [
+          {
+            label: 'Total Rubric Score %',
+            data: [97.96, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 79.17, 91.67, 85.0, 98.72, 79.34],
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.1)',
+            fill: true,
+            tension: 0.3,
+            borderWidth: 2,
+          },
+          {
+            label: 'Binary Pass Rate %',
+            data: [98.98, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 66.67, 100.0, 80.0, 100.0, 71.43],
+            borderColor: '#10b981',
+            backgroundColor: 'transparent',
+            borderDash: [5, 5],
+            tension: 0.3,
+            borderWidth: 2,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 105, grid: { color: 'rgba(255,255,255,0.05)' } },
+          x: { grid: { display: false } }
+        },
+        plugins: {
+          legend: { labels: { color: '#94a3b8' } }
+        }
+      }
+    });
+
+    const latencyCtx = document.getElementById('latencyChart').getContext('2d');
+    new Chart(latencyCtx, {
+      type: 'line',
+      data: {
+        labels: ["08:36:27", "08:38:01", "08:40:40", "08:59:32", "08:59:41", "09:01:24", "09:01:55", "04:17:27"],
+        datasets: [
+          {
+            label: 'Observed p95 TTFA (ms)',
+            data: [97.4, 97.0, 96.9, 97.0, 96.9, 96.4, 97.0, 97.7],
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.1)',
+            fill: true,
+            tension: 0.2,
+            borderWidth: 2,
+          },
+          {
+            label: 'PRD SLA Target (800 ms)',
+            data: [800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0],
+            borderColor: '#f43f5e',
+            borderDash: [6, 4],
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: false,
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          y: { min: 0, max: 1000, grid: { color: 'rgba(255,255,255,0.05)' } },
+          x: { grid: { display: false } }
+        },
+        plugins: {
+          legend: { labels: { color: '#94a3b8' } }
+        }
+      }
+    });
+
+    const categoryCtx = document.getElementById('categoryChart').getContext('2d');
+    new Chart(categoryCtx, {
+      type: 'bar',
+      data: {
+        labels: ["System", "Task", "Calendar", "Routine", "Email", "Switch", "Preference", "Security", "Priority", "Volume", "Brightness", "Mute", "Battery", "Wifi"],
+        datasets: [{
+          label: 'Capability Score %',
+          data: [100.0, 90.0, 72.7, 40.0, 0.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0],
+          backgroundColor: '#818cf8',
+          borderRadius: 6,
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { min: 0, max: 100, grid: { color: 'rgba(255,255,255,0.05)' } },
+          y: { grid: { display: false } }
+        },
+        plugins: {
+          legend: { display: false }
+        }
+      }
+    });
+
+    const breakdownCtx = document.getElementById('breakdownChart').getContext('2d');
+    new Chart(breakdownCtx, {
+      type: 'bar',
+      data: {
+        labels: ['Short Direct', 'Medium Tool', 'Long Planning'],
+        datasets: [
+          { label: 'LLM TTFT', data: [21.3, 34.7, 46.6], backgroundColor: '#38bdf8' },
+          { label: 'TTS Latency', data: [16.0, 15.8, 15.7], backgroundColor: '#818cf8' },
+          { label: 'Tool Execution', data: [15.0, 25.0, 35.0], backgroundColor: '#f59e0b' }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: {
+          x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, min: 0, max: 120, grid: { color: 'rgba(255,255,255,0.05)' } }
+        },
+        plugins: {
+          legend: { labels: { color: '#94a3b8' } }
+        }
+      }
+    });
+  </script>
+</body>
+</html>

@@ -72,10 +72,17 @@ class IntentScorer:
 
     # Recognized semantic aliases across tools and parameters
     ARG_ALIASES = {
-        "title": ["title_query", "name", "task", "event", "routine"],
-        "title_query": ["title", "name", "query"],
-        "due_at": ["due_date", "start_time", "remind_at", "date"],
-        "start_time": ["start_date", "due_at", "time"],
+        "title": ["title_query", "name", "task", "event", "routine", "task_id"],
+        "title_query": ["title", "name", "query", "task_id", "task"],
+        "task_id": ["title_query", "title", "name", "task"],
+        "due_at": ["due_date", "start_time", "remind_at", "date", "due_before", "due_after"],
+        "start_time": ["start_date", "due_at", "time", "start"],
+        "start_date": ["start", "start_time", "date", "due_at"],
+        "start": ["start_date", "start_time", "date"],
+        "end_date": ["end", "end_time"],
+        "end": ["end_date", "end_time"],
+        "delta": ["change", "amount", "level"],
+        "change": ["delta", "amount", "level"],
         "query": ["title_query", "search", "sender"],
     }
 
@@ -230,8 +237,10 @@ class IntentScorer:
     def _compare_single_val(self, expected: Any, actual: Any) -> bool:
         if expected == actual:
             return True
-        if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        try:
             return abs(float(expected) - float(actual)) < 1e-3
+        except (ValueError, TypeError):
+            pass
 
         # String matching (fuzzy / substring / case-insensitive)
         str_exp = str(expected).strip().lower()

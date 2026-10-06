@@ -32,16 +32,20 @@ async def run_harness_command(
     tag: Optional[str] = None,
     save_reports: bool = True,
     ttfa_runs: int = 5,
+    live_llm: bool = False,
+    concurrency: int = 5,
+    max_cases: Optional[int] = None,
 ) -> int:
     """Execute both intent evaluation and TTFA latency profiling."""
     print("=" * 80)
-    print(f"{'STARTING POIESIS EVALUATION & LATENCY HARNESS':^80}")
+    mode_str = "LIVE LLM PROVIDER" if live_llm else "OFFLINE DETERMINISTIC HARNESS"
+    print(f"{f'STARTING POIESIS EVALUATION ({mode_str})':^80}")
     print("=" * 80)
 
     # 1. Run Intent Classification & Tool Calling Harness
-    print("\n[1/2] Running Intent Classification & Tool Selection Harness...")
-    intent_runner = IntentRunner()
-    intent_report = await intent_runner.run(tag=tag)
+    print(f"\n[1/2] Running Intent Classification & Tool Selection Harness (Live: {live_llm})...")
+    intent_runner = IntentRunner(use_live_llm=live_llm, concurrency=concurrency)
+    intent_report = await intent_runner.run(tag=tag, max_cases=max_cases)
     if save_reports:
         saved_intent_path = intent_report.save()
         print(f"Intent report saved to: {saved_intent_path}")
@@ -154,6 +158,52 @@ def build_parser() -> argparse.ArgumentParser:
         help="Number of runs per scenario for TTFA latency measurement",
     )
 
+    run_parser.add_argument(
+        "--live-llm",
+        action="store_true",
+        help="Use the live configured LLM provider instead of deterministic mock",
+    )
+    run_parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=5,
+        help="Concurrency limit for live LLM requests (default: 5)",
+    )
+    run_parser.add_argument(
+        "--max-cases",
+        type=int,
+        default=None,
+        help="Max number of test cases to run (useful for quick evaluation)",
+    )
+
+    # Command: eval-live-llm
+    live_parser = subparsers.add_parser(
+        "eval-live-llm", help="Benchmark live LLM routing and tool-calling accuracy"
+    )
+    live_parser.add_argument(
+        "--tag",
+        type=str,
+        default=None,
+        help="Optional tag filter for eval cases (e.g. system, calendar, task)",
+    )
+    live_parser.add_argument(
+        "--max-cases",
+        type=int,
+        default=None,
+        help="Maximum cases to evaluate (e.g. 10)",
+    )
+    live_parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=5,
+        help="Concurrency limit for LLM requests (default: 5)",
+    )
+    live_parser.add_argument(
+        "--no-save",
+        action="store_true",
+        help="Do not save reports to disk",
+    )
+
     # Command: promote-baseline
     promote_parser = subparsers.add_parser(
         "promote-baseline", help="Promote results to new baseline.json"
@@ -173,6 +223,38 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def eval_live_llm_command(
+    tag: Optional[str] = None,
+    max_cases: Optional[int] = None,
+    concurrency: int = 5,
+    save_reports: bool = True,
+) -> int:
+    """Benchmark the live LLM provider directly."""
+    from poiesis.config import settings
+    print("=" * 80)
+    print(f"{'POIESIS LIVE LLM EVALUATION':^80}")
+    print("=" * 80)
+    print(f"Provider:    {settings.LLM_PROVIDER.value}")
+    model_name = getattr(settings, "LOCAL_LLM_URL", "default") if settings.LLM_PROVIDER.value == "local" else "@cf/meta/llama-3.1-8b-instruct"
+    print(f"Model:       {model_name}")
+    print(f"Concurrency: {concurrency}")
+    if tag:
+        print(f"Tag Filter:  {tag}")
+    if max_cases:
+        print(f"Max Cases:   {max_cases}")
+    print("-" * 80)
+
+    runner = IntentRunner(use_live_llm=True, concurrency=concurrency)
+    report = await runner.run(tag=tag, max_cases=max_cases)
+
+    if save_reports:
+        saved_path = report.save()
+        print(f"\nLive LLM evaluation report saved to: {saved_path}")
+
+    report.print_summary_table(report.cases)
+    return 0
+
+
 def main() -> None:
     """Main CLI entrypoint."""
     parser = build_parser()
@@ -190,6 +272,20 @@ def main() -> None:
                 tag=args.tag,
                 save_reports=not args.no_save,
                 ttfa_runs=args.ttfa_runs,
+                live_llm=args.live_llm,
+                concurrency=args.concurrency,
+                max_cases=args.max_cases,
+            )
+        )
+        sys.exit(exit_code)
+
+    elif args.command == "eval-live-llm":
+        exit_code = asyncio.run(
+            eval_live_llm_command(
+                tag=args.tag,
+                max_cases=args.max_cases,
+                concurrency=args.concurrency,
+                save_reports=not args.no_save,
             )
         )
         sys.exit(exit_code)

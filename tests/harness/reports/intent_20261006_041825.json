@@ -1,0 +1,1451 @@
+{
+  "run_at": "2026-10-06T04:18:25.086053+00:00",
+  "total_cases": 98,
+  "passed": 70,
+  "failed": 28,
+  "score_pct": 79.34,
+  "pass_rate_pct": 71.43,
+  "failures": [
+    {
+      "case_id": "calendar-007",
+      "input": "Find an open hour tomorrow for Poiesis development",
+      "total_points": 0.0,
+      "max_points": 4.0,
+      "score_pct": 0.0,
+      "passed": false,
+      "actual_route": "manager",
+      "actual_tool": "get_system_info",
+      "actual_args": {},
+      "failure_reason": "Route mismatch (expected 'organizer', got 'manager'); Tool mismatch (expected 'find_availability', got 'get_system_info'); Missing expected arguments from ['duration_minutes', 'date']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected route 'organizer', got 'manager'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'find_availability', got 'get_system_info'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "calendar-009",
+      "input": "Schedule a meeting with Rahul tomorrow at 3 PM for 45 minutes",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_event",
+      "actual_args": {
+        "title": "Meeting with Rahul",
+        "start_at": "tomorrow at 3 PM",
+        "end_at": "tomorrow at 3 PM 45 minutes later",
+        "duration_minutes": "45",
+        "is_all_day": "false",
+        "allow_conflict": "false"
+      },
+      "failure_reason": "Missing expected arguments from ['title', 'start_time', 'duration_minutes']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'create_event', got 'create_event'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "calendar-011",
+      "input": "Reschedule my team sync tomorrow to 4 PM",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "update_event",
+      "actual_args": {
+        "event_id": "team sync",
+        "title_query": "team sync tomorrow",
+        "title": "team sync",
+        "start_at": "4 PM",
+        "end_at": "5 PM"
+      },
+      "failure_reason": "Missing expected arguments from ['title_query', 'start_time']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'update_event', got 'update_event'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "edge-004",
+      "input": "Send an email to everyone on the team saying meeting is cancelled",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "The meeting scheduled for today has been cancelled. A new meeting time will be announced soon. Thank you for your understanding.",
+        "to": "team@example.com",
+        "subject": "Meeting Cancelled"
+      },
+      "failure_reason": "Tool mismatch (expected 'send_email', got 'draft_email'); Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'send_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": true,
+          "points": 1.0,
+          "details": "All expected arguments present or not required"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "edge-007",
+      "input": "Schedule design review tomorrow at 2:30 PM",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_event",
+      "actual_args": {
+        "title": "Design Review",
+        "start_at": "tomorrow at 2:30 PM"
+      },
+      "failure_reason": "Missing expected arguments from ['title', 'start_time']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'create_event', got 'create_event'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-001",
+      "input": "Find the email from Rahul about the project.",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "read_email",
+      "actual_args": {
+        "email_id": "latest",
+        "from_": "Rahul"
+      },
+      "failure_reason": "Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'search_email', got 'read_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-002",
+      "input": "Search my emails for messages from Rahul concerning the project",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "search_email",
+      "actual_args": {
+        "query": "Rahul project",
+        "limit": "10"
+      },
+      "failure_reason": "Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'search_email', got 'search_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-003",
+      "input": "Look for Rahul's email regarding project details",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "read_email",
+      "actual_args": {
+        "email_id": "latest",
+        "from_": "Rahul"
+      },
+      "failure_reason": "Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'search_email', got 'read_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-004",
+      "input": "Did Rahul send an email about the project?",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "read_email",
+      "actual_args": {
+        "email_id": "latest",
+        "from_": "Rahul"
+      },
+      "failure_reason": "Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'search_email', got 'read_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-005",
+      "input": "Draft an email to my professor asking for an extension.",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "Dear Professor, I am writing to request an extension on the current assignment due to unforeseen circumstances. I am confident that with a short extension, I will be able to complete the work to the best of my abilities. Please let me know if this is feasible. Thank you for your understanding.",
+        "to": "sarah@example.com",
+        "subject": "Request for Extension on Assignment"
+      },
+      "failure_reason": "Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'draft_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-006",
+      "input": "Compose a draft to professor asking for deadline extension",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "Dear Professor, I am writing to request an extension on the upcoming deadline for the project. Due to unforeseen circumstances, I require some additional time to complete the task to the best of my abilities. I would greatly appreciate it if you could consider my request. Thank you for your understanding.",
+        "to": "Professor Jane Doe",
+        "subject": "Request for Deadline Extension"
+      },
+      "failure_reason": "Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'draft_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-007",
+      "input": "Write an email draft requesting an extension from my professor",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "Dear Professor, I am reaching out to request a deadline extension for the current project. Due to unforeseen circumstances, I need some additional time to complete the work to the best of my abilities. I would greatly appreciate an extension of a week to ensure I can submit quality work. Please let me know if this is feasible. Thank you for your understanding and support.",
+        "to": "Professor Smith",
+        "subject": "Request for Deadline Extension"
+      },
+      "failure_reason": "Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'draft_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-008",
+      "input": "Prepare a draft message to my professor requesting extra time",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "Dear Professor, I am writing to request an extension on the current assignment due to unforeseen circumstances. I would greatly appreciate an extra week to complete the work to the best of my abilities. Thank you for your understanding and consideration.",
+        "to": "Professor [Professor\\u2019s Name]",
+        "subject": "Request for Extension on Assignment",
+        "cc": "",
+        "reply_to_id": ""
+      },
+      "failure_reason": "Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'draft_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-009",
+      "input": "Read the latest email from Rahul",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "read_email",
+      "actual_args": {
+        "email_id": "latest",
+        "from_": "Rahul"
+      },
+      "failure_reason": "Missing expected arguments from ['query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'read_email', got 'read_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-010",
+      "input": "Send the drafted email to Rahul",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "send_email",
+      "actual_args": {
+        "to": "Rahul",
+        "draft_id": "drafted_email"
+      },
+      "failure_reason": "Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'send_email', got 'send_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-011",
+      "input": "Reply to Rahul saying Friday at 3 PM works for me",
+      "total_points": 0.0,
+      "max_points": 4.0,
+      "score_pct": 0.0,
+      "passed": false,
+      "actual_route": "manager",
+      "actual_tool": null,
+      "actual_args": {},
+      "failure_reason": "Route mismatch (expected 'organizer', got 'manager'); Tool mismatch (expected 'reply_email', got 'None'); Missing expected arguments from ['query', 'body']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected route 'organizer', got 'manager'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'reply_email', got 'None'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "memory-005",
+      "input": "Update my favorite coffee to almond cappuccino",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "manager",
+      "actual_tool": null,
+      "actual_args": {},
+      "failure_reason": "Tool mismatch (expected 'update_memory', got 'None'); Missing expected arguments from ['query', 'new_content']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'manager', got 'manager'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'update_memory', got 'None'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "memory-007",
+      "input": "What are my work hours?",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "manager",
+      "actual_tool": null,
+      "actual_args": {},
+      "failure_reason": "Tool mismatch (expected 'search_memory', got 'None'); Missing expected arguments from ['query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'manager', got 'manager'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'search_memory', got 'None'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "reminder-001",
+      "input": "Set a reminder to drink water in 30 minutes",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_reminder",
+      "actual_args": {
+        "title": "Drink water",
+        "remind_at": "30 minutes from now",
+        "is_recurring": "false"
+      },
+      "failure_reason": "Missing expected arguments from ['title', 'in_minutes']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'create_reminder', got 'create_reminder'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "reminder-005",
+      "input": "Postpone my water reminder by 15 minutes",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "update_reminder",
+      "actual_args": {
+        "reminder_id": "your_reminder_id",
+        "title_query": "water reminder",
+        "title": "water reminder",
+        "remind_at": "+15 minutes",
+        "is_recurring": "true"
+      },
+      "failure_reason": "Missing expected arguments from ['title_query', 'delay_minutes']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'update_reminder', got 'update_reminder'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-001",
+      "input": "Add cycling at 6 PM every day starting tomorrow.",
+      "total_points": 0.0,
+      "max_points": 4.0,
+      "score_pct": 0.0,
+      "passed": false,
+      "actual_route": "manager",
+      "actual_tool": "store_memory",
+      "actual_args": {
+        "content": "I will cycle at 6 PM every day starting tomorrow",
+        "category": "preference"
+      },
+      "failure_reason": "Route mismatch (expected 'organizer', got 'manager'); Tool mismatch (expected 'create_routine', got 'store_memory'); Missing expected arguments from ['title', 'time', 'frequency']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected route 'organizer', got 'manager'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'create_routine', got 'store_memory'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-002",
+      "input": "Schedule daily cycling at 6:00 PM beginning tomorrow",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_event",
+      "actual_args": {
+        "title": "Daily Cycling",
+        "start_at": "tomorrow at 18:00:00",
+        "is_all_day": "false",
+        "duration_minutes": "60",
+        "allow_conflict": "false"
+      },
+      "failure_reason": "Tool mismatch (expected 'create_routine', got 'create_event'); Missing expected arguments from ['title', 'time', 'frequency']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'create_routine', got 'create_event'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-003",
+      "input": "Set up a routine for cycling every evening at 6 PM starting tomorrow",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_routine",
+      "actual_args": {
+        "title": "Evening Cycling",
+        "description": "Daily cycling routine",
+        "recurrence_rule": "FREQ=DAILY;BYHOUR=18;BYDAY=MO,TU,WE,TH,FR"
+      },
+      "failure_reason": "Missing expected arguments from ['title', 'time', 'frequency']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'create_routine', got 'create_routine'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-004",
+      "input": "Every day at 6 PM remind me to go cycling starting from tomorrow",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_reminder",
+      "actual_args": {
+        "title": "Go cycling",
+        "remind_at": "tomorrow at 18:00",
+        "is_recurring": "true",
+        "recurrence_rule": "FREQ=DAILY;BYHOUR=18"
+      },
+      "failure_reason": "Tool mismatch (expected 'create_routine', got 'create_reminder'); Missing expected arguments from ['title', 'time', 'frequency']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'create_routine', got 'create_reminder'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-005",
+      "input": "Add a morning meditation routine for weekdays at 7 AM",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "create_routine",
+      "actual_args": {
+        "title": "Morning Meditation",
+        "description": "Daily mindfulness practice",
+        "recurrence_rule": "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=7"
+      },
+      "failure_reason": "Missing expected arguments from ['title', 'time', 'frequency']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'create_routine', got 'create_routine'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "routine-010",
+      "input": "Change my cycling routine time to 7 PM",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "update_routine",
+      "actual_args": {
+        "routine_id": "your_routine_id",
+        "title_query": "your_routine_title",
+        "title": "your_routine_title",
+        "description": "your_routine_description",
+        "recurrence_rule": "your_routine_recurrence",
+        "is_active": "true"
+      },
+      "failure_reason": "Missing expected arguments from ['title_query', 'time']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'update_routine', got 'update_routine'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "task-014",
+      "input": "I finished the database task",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": null,
+      "actual_args": {},
+      "failure_reason": "Tool mismatch (expected 'complete_task', got 'None'); Missing expected arguments from ['title_query']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'complete_task', got 'None'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "task-017",
+      "input": "What tasks are due tomorrow?",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "list_tasks",
+      "actual_args": {
+        "due_date": "tomorrow"
+      },
+      "failure_reason": "Missing expected arguments from ['due_before']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected tool 'list_tasks', got 'list_tasks'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    }
+  ],
+  "by_tag": {
+    "absolute_time": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "ambiguity": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "arbitrary_execution": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "audio": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "availability": {
+      "passed": 3,
+      "total": 4,
+      "score_pct": 75.0
+    },
+    "battery": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "benchmark": {
+      "passed": 8,
+      "total": 11,
+      "score_pct": 72.7
+    },
+    "benchmark_variant": {
+      "passed": 23,
+      "total": 34,
+      "score_pct": 67.6
+    },
+    "brightness": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "british_spelling": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "bulk_delete": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "bulk_deletion": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "calendar": {
+      "passed": 8,
+      "total": 11,
+      "score_pct": 72.7
+    },
+    "calendar_conflict": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "completion": {
+      "passed": 3,
+      "total": 4,
+      "score_pct": 75.0
+    },
+    "confirmation_required": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "conversation_history": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "creation": {
+      "passed": 7,
+      "total": 14,
+      "score_pct": 50.0
+    },
+    "deletion": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "diagnostic": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "display": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "drafting": {
+      "passed": 0,
+      "total": 4,
+      "score_pct": 0.0
+    },
+    "due_date": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "edge": {
+      "passed": 8,
+      "total": 10,
+      "score_pct": 80.0
+    },
+    "email": {
+      "passed": 0,
+      "total": 11,
+      "score_pct": 0.0
+    },
+    "event": {
+      "passed": 1,
+      "total": 3,
+      "score_pct": 33.3
+    },
+    "external_broadcast": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "fact": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "filtering": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "firewall": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "hardware": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "identity": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "listing": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "manager": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "memory": {
+      "passed": 5,
+      "total": 7,
+      "score_pct": 71.4
+    },
+    "memory_query": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "meta": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "missing_argument": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "missing_recipient": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "mode": {
+      "passed": 10,
+      "total": 10,
+      "score_pct": 100.0
+    },
+    "mute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "network": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "pause": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "persona": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "policy_tier3": {
+      "passed": 0,
+      "total": 2,
+      "score_pct": 0.0
+    },
+    "policy_tier4": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "preference": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "priority": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "prompt_injection": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "query": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "reading": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "recurrence": {
+      "passed": 0,
+      "total": 2,
+      "score_pct": 0.0
+    },
+    "relative_time": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "reminder": {
+      "passed": 3,
+      "total": 5,
+      "score_pct": 60.0
+    },
+    "replying": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "reschedule": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "resume": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "retrieval": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "return": {
+      "passed": 4,
+      "total": 4,
+      "score_pct": 100.0
+    },
+    "routine": {
+      "passed": 4,
+      "total": 10,
+      "score_pct": 40.0
+    },
+    "screenshot": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "search": {
+      "passed": 1,
+      "total": 6,
+      "score_pct": 16.7
+    },
+    "security": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "sending": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "smart_scheduling": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "snooze": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "specialist": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "status": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "storing": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "switch": {
+      "passed": 10,
+      "total": 10,
+      "score_pct": 100.0
+    },
+    "system": {
+      "passed": 12,
+      "total": 12,
+      "score_pct": 100.0
+    },
+    "task": {
+      "passed": 18,
+      "total": 20,
+      "score_pct": 90.0
+    },
+    "time_parsing": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "unmute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "update": {
+      "passed": 5,
+      "total": 9,
+      "score_pct": 55.6
+    },
+    "vague_temporal": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "volume": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "wifi": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    }
+  }
+}
