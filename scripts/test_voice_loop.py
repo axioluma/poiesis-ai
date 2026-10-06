@@ -281,6 +281,47 @@ async def run_voice_turn(
     print(f"  🤖 Assistant Spoke: \"{full_response_text.strip()}\"")
     print("=" * 74 + "\n")
 
+    # 5. Persist physical benchmark result into harness reports directory
+    try:
+        from datetime import datetime, timezone
+        report_dir = Path(__file__).resolve().parent.parent / "tests" / "harness" / "reports"
+        report_dir.mkdir(parents=True, exist_ok=True)
+        now_utc = datetime.now(timezone.utc)
+        ts_str = now_utc.strftime("%Y%m%d_%H%M%S")
+        voice_report_path = report_dir / f"voice_{ts_str}.json"
+
+        voice_data = {
+            "run_at": now_utc.isoformat(),
+            "user_transcript": final_transcript,
+            "assistant_response": full_response_text.strip(),
+            "total_ttfa_ms": total_ttfa_ms,
+            "target_ms": 800.0,
+            "pass": bool(total_ttfa_ms <= 800.0),
+            "breakdown": {
+                "stt_latency_ms": stt_latency_ms,
+                "llm_ttft_ms": llm_ttft_ms,
+                "tts_latency_ms": tts_latency_ms,
+            },
+            "models": {
+                "stt": "deepgram/nova-2",
+                "llm": settings.LLM_PROVIDER.value,
+                "tts": settings.TTS_PROVIDER.value,
+            },
+        }
+
+        with open(voice_report_path, "w", encoding="utf-8") as f:
+            json.dump(voice_data, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+
+        print(f"  📊 Physical voice result saved to: {voice_report_path.name}")
+
+        # Automatically regenerate dashboard so the user immediately sees the result
+        from scripts.generate_dashboard import main as generate_dash
+        generate_dash()
+    except Exception as exc:
+        print(f"  ⚠️ Note: Could not save voice benchmark report ({exc})")
+
 
 async def main() -> None:
     print("\n" + "=" * 74)

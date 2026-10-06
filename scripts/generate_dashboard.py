@@ -15,9 +15,10 @@ OUTPUT_HTML = REPORTS_DIR / "dashboard.html"
 
 
 def load_reports() -> Dict[str, Any]:
-    """Parse all intent and TTFA JSON reports."""
+    """Parse all intent, TTFA, and live physical voice JSON reports."""
     intent_files = sorted(REPORTS_DIR.glob("intent_*.json"))
     ttfa_files = sorted(REPORTS_DIR.glob("ttfa_*.json"))
+    voice_files = sorted(REPORTS_DIR.glob("voice_*.json"))
 
     intent_history: List[Dict[str, Any]] = []
     for f in intent_files:
@@ -39,9 +40,20 @@ def load_reports() -> Dict[str, Any]:
         except Exception:
             continue
 
+    voice_history: List[Dict[str, Any]] = []
+    for f in voice_files:
+        try:
+            with open(f, "r", encoding="utf-8") as fp:
+                data = json.load(fp)
+                data["_filename"] = f.name
+                voice_history.append(data)
+        except Exception:
+            continue
+
     return {
         "intent_history": intent_history,
         "ttfa_history": ttfa_history,
+        "voice_history": voice_history,
     }
 
 
@@ -425,6 +437,68 @@ def generate_html(data: Dict[str, Any]) -> str:
         <tr>
           <td colspan="6" style="text-align: center; color: var(--emerald); padding: 20px;">
             🎉 Zero failures recorded in the latest run!
+          </td>
+        </tr>
+"""
+
+    html += f"""
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-card">
+    <div class="chart-title">
+      <span>Physical Voice Hardware Loop Runs ({len(data.get("voice_history", []))} recorded)</span>
+      <span class="tag green">Live Audio Benchmark</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Time (UTC)</th>
+          <th>What You Said</th>
+          <th>Assistant Response</th>
+          <th>STT Latency</th>
+          <th>LLM TTFT</th>
+          <th>TTS Audio</th>
+          <th>Total TTFA</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+"""
+
+    voice_history = data.get("voice_history", [])
+    if voice_history:
+        for v in reversed(voice_history[-10:]):
+            ts = v.get("run_at", "")[:19].replace("T", " ")
+            u_text = v.get("user_transcript", "N/A")
+            a_text = v.get("assistant_response", "N/A")
+            b = v.get("breakdown", {})
+            stt_l = b.get("stt_latency_ms", 0.0)
+            llm_l = b.get("llm_ttft_ms", 0.0)
+            tts_l = b.get("tts_latency_ms", 0.0)
+            ttfa = v.get("total_ttfa_ms", 0.0)
+            passed = v.get("pass", False)
+            tag_cls = "green" if passed else "yellow"
+            status_lbl = "PASS (<800ms)" if passed else "WARN (>800ms)"
+
+            html += f"""
+        <tr>
+          <td style="white-space: nowrap; font-family: monospace;">{ts}</td>
+          <td><strong>"{u_text}"</strong></td>
+          <td style="color: #cbd5e1;">"{a_text}"</td>
+          <td>+{stt_l:.1f} ms</td>
+          <td>+{llm_l:.1f} ms</td>
+          <td>+{tts_l:.1f} ms</td>
+          <td><span class="tag {tag_cls}">{ttfa:.1f} ms</span></td>
+          <td><span class="tag {tag_cls}">{status_lbl}</span></td>
+        </tr>
+"""
+    else:
+        html += """
+        <tr>
+          <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px;">
+            🎙️ No physical voice loop runs recorded yet. Run <code>uv run python scripts/test_voice_loop.py</code> to test your mic and speaker!
           </td>
         </tr>
 """
