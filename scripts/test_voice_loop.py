@@ -7,6 +7,7 @@ Run:
     python scripts/test_voice_loop.py
 """
 import asyncio
+import json
 import os
 from pathlib import Path
 import re
