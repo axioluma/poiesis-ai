@@ -1144,31 +1144,68 @@ Full test coverage verifying all 19 invariants with zero regression on existing 
 
 ---
 
-## Phase 5 — Local LLM Provider
+## Phase 5 — Multi-Provider LLM Architecture (Local Ollama & Cloudflare AI Gateway)
 
-**Goal:** Replace Cloudflare with a local Ollama-backed LLM for low-latency, offline, private inference.  
+**Goal:** Provide a unified, model-agnostic LLM interface where users can use **Local Offline Models (Ollama)**, **BYOK (Bring Your Own Key)**, or **Cloud Subscription (Hermes-style Managed Gateway)** without writing separate client code for every model.  
 **Entry requirement:** Phase 4 complete (Laya integrated).  
-**Exit criteria:** `OllamaLLMProvider` working, TTFT < 180ms on RTX 4050, LLM router selecting cloud vs local.
+**Exit criteria:** Universal `OpenAICompatibleProvider` handling Local Ollama (`qwen2.5:3b`, `llama3.2:3b`) and Cloudflare AI Gateway (Claude, Gemini, Llama 3.3, OpenAI), local TTFT < 180ms on RTX 4050, tool calling normalized, and dynamic fallback operational.
 
 ---
 
-### Task 5.1 — Define `BaseLLMProvider` interface
+### Key Architectural Realization: The Universal OpenAI Standard
+
+Instead of building 5 separate custom client implementations (`claude.py`, `gemini.py`, `openai.py`, `nemotron.py`, etc.), we leverage the industry-standard **OpenAI Chat Completions wire format**:
+1. **Local Engine (Ollama):** Natively serves `/v1/chat/completions`.
+2. **Cloudflare AI Gateway:** Serves Claude, Gemini, OpenAI, Groq, and Mistral through a single endpoint with edge caching, retry logic, and zero custom SDK dependencies.
+3. **Cloudflare Workers AI:** Serves open models (`@cf/meta/llama-3.3-70b-instruct`, `@cf/qwen/qwen2.5-7b-instruct`, DeepSeek R1) over the OpenAI wire protocol.
+4. **Subscription Tier (Hermes-style):** Route requests through a managed Cloudflare AI Gateway proxy where user tokens meter usage and secure master keys.
+
+---
+
+### Task 5.1 — Define Universal `BaseLLMProvider` & Normalized Schemas
 
 **What to do:**  
 Create `src/poiesis/llm/base.py`:
 
 ```python
 from abc import ABC, abstractmethod
+from typing import AsyncIterator
+from pydantic import BaseModel, Field
+
+class ToolCall(BaseModel):
+    id: str
+    name: str
+    arguments: dict = Field(default_factory=dict)
+
+class LLMTokenChunk(BaseModel):
+    text: str
+    is_first_token: bool = False
+    finish_reason: str | None = None
+    ttft_ms: float | None = None
+
+class LLMResponse(BaseModel):
+    content: str
+    tool_calls: list[ToolCall] = []
+    ttft_ms: float = 0.0
+    total_latency_ms: float = 0.0
+    model: str
+    provider: str
 
 class BaseLLMProvider(ABC):
     @abstractmethod
-    async def complete(self, messages: list[dict], tools: list[dict] | None = None) -> str: ...
+    async def complete(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
+        """Non-streaming completion with normalized tool calling."""
+        ...
 
     @abstractmethod
-    async def stream(self, messages: list[dict]) -> AsyncIterator[str]: ...
+    async def stream(self, messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[LLMTokenChunk]:
+        """Streaming token-by-token generation emitting TTFT timing on first chunk."""
+        ...
 
     @abstractmethod
-    async def health_check(self) -> bool: ...
+    async def health_check(self) -> bool:
+        """Verify endpoint connectivity and daemon liveness."""
+        ...
 
     @property
     @abstractmethod
@@ -1176,87 +1213,203 @@ class BaseLLMProvider(ABC):
 ```
 
 **Why:**  
-Currently the `LocalLLMClient` is a stub and Cloudflare is the only real provider. A clean interface lets us swap providers without touching agent code.
+Normalizing tool calls into a single `ToolCall` schema ensures that Kooki's 12 tools work identically whether the active model is Qwen-3B, Claude 3.5 Sonnet, or Gemini Flash.
 
 ---
 
-### Task 5.2 — Implement `OllamaLLMProvider`
+### Task 5.2 — Implement Universal `OpenAICompatibleProvider`
 
 **What to do:**  
-Install Ollama on the dev machine. Pull `qwen2.5:3b` and `llama3.2:3b`.
-
-Create `src/poiesis/llm/ollama.py`:
+Create `src/poiesis/llm/providers/openai_compat.py`:
 
 ```python
+import time
+import json
 import httpx
+from typing import AsyncIterator
+from src.poiesis.llm.base import BaseLLMProvider, LLMResponse, LLMTokenChunk, ToolCall
 
-class OllamaLLMProvider(BaseLLMProvider):
-    BASE_URL = "http://localhost:11434"
+class OpenAICompatibleProvider(BaseLLMProvider):
+    """
+    Universal workhorse provider.
+    Connects to:
+      - Local Ollama (http://localhost:11434/v1)
+      - Cloudflare AI Gateway (https://gateway.ai.cloudflare.com/v1/{account}/{slug})
+      - Cloudflare Workers AI directly
+      - OpenAI, Groq, NVIDIA NIM, vLLM
+    """
+    def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 30.0):
+        self.base_url = base_url.rstrip("/")
+        self.api_key = api_key
+        self.model = model
+        self.timeout = timeout
+        self.client = httpx.AsyncClient(timeout=timeout)
+        self._latencies: list[float] = []
 
-    async def complete(self, messages, tools=None):
-        async with httpx.AsyncClient() as client:
-            response = await client.post(
-                f"{self.BASE_URL}/api/chat",
-                json={"model": self.model, "messages": messages, "stream": False},
-                timeout=30.0
-            )
-            return response.json()["message"]["content"]
+    async def complete(self, messages: list[dict], tools: list[dict] | None = None) -> LLMResponse:
+        t0 = time.perf_counter()
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        payload = {"model": self.model, "messages": messages, "stream": False}
+        if tools:
+            payload["tools"] = tools
+
+        resp = await self.client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
+        resp.raise_for_status()
+        data = resp.json()
+        total_ms = (time.perf_counter() - t0) * 1000.0
+
+        choice = data["choices"][0]["message"]
+        content = choice.get("content") or ""
+        tool_calls = []
+        for tc in choice.get("tool_calls", []):
+            tool_calls.append(ToolCall(
+                id=tc["id"],
+                name=tc["function"]["name"],
+                arguments=json.loads(tc["function"]["arguments"])
+            ))
+
+        return LLMResponse(
+            content=content,
+            tool_calls=tool_calls,
+            total_latency_ms=total_ms,
+            model=self.model,
+            provider="openai_compat"
+        )
+
+    async def stream(self, messages: list[dict], tools: list[dict] | None = None) -> AsyncIterator[LLMTokenChunk]:
+        t0 = time.perf_counter()
+        headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
+        payload = {"model": self.model, "messages": messages, "stream": True}
+
+        first_token = True
+        async with self.client.stream("POST", f"{self.base_url}/chat/completions", headers=headers, json=payload) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if not line.startswith("data: ") or line == "data: [DONE]":
+                    continue
+                chunk_data = json.loads(line[6:])
+                delta = chunk_data["choices"][0].get("delta", {})
+                text = delta.get("content", "")
+                if text:
+                    ttft = (time.perf_counter() - t0) * 1000.0 if first_token else None
+                    if first_token:
+                        self._latencies.append(ttft)
+                    yield LLMTokenChunk(text=text, is_first_token=first_token, ttft_ms=ttft)
+                    first_token = False
+
+    async def health_check(self) -> bool:
+        try:
+            r = await self.client.get(f"{self.base_url}/models", headers={"Authorization": f"Bearer {self.api_key}"})
+            return r.status_code == 200
+        except Exception:
+            return False
+
+    @property
+    def avg_ttft_ms(self) -> float:
+        return sum(self._latencies[-10:]) / len(self._latencies[-10:]) if self._latencies else 0.0
 ```
 
-Implement streaming via `/api/chat` with `stream: true` and async line iteration.
-
 **Why:**  
-Cloudflare TTFT was 3235ms in V1 — the dominant latency factor. Ollama on a local GPU targets < 180ms TTFT for a 3B parameter model. That's an 18x reduction in LLM latency.
+One single implementation powers 100% of our local and cloud models. Clean, async, streaming-ready, and lightweight.
 
 ---
 
-### Task 5.3 — Benchmark Qwen2.5-3B vs Llama3.2-3B
+### Task 5.3 — Centralized Multi-Tier Configuration (`config/llm.yaml`)
 
 **What to do:**  
-Create `tests/llm_harness/run_llm_benchmark.py`. Run the 98-case intent suite against both local models. Measure:
-- TTFT (time to first token)
-- Intent success rate (must be ≥ 88% to be usable)
-- Tool call accuracy (argument matching rate)
+Create `config/llm.yaml` with support for Local (Ollama), BYOK, and Cloud Subscription modes:
 
-Record results in `tests/llm_harness/reports/`.
+```yaml
+llm:
+  # Active operational mode: "local" | "byok" | "cloud_subscription" | "auto"
+  mode: "local"
+
+  # Tier 1: Local Free (Zero API cost, fully private)
+  local:
+    provider_type: "openai_compat"
+    base_url: "http://localhost:11434/v1"
+    model: "qwen2.5:3b"
+    api_key: "ollama"
+
+  # Tier 2: BYOK (Bring Your Own Key via Cloudflare AI Gateway or direct APIs)
+  byok:
+    provider_type: "openai_compat"
+    base_url: "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_SLUG}/openai"
+    model: "gpt-4o-mini" # or claude-3-5-sonnet, gemini-1.5-flash via CF gateway
+    api_key: "${USER_API_KEY}"
+
+  # Tier 3: Cloud Subscription (Managed Hermes-style Gateway for subscribers)
+  cloud_subscription:
+    provider_type: "openai_compat"
+    base_url: "https://gateway.poiesis.ai/v1"
+    model: "claude-3-5-sonnet"
+    api_key: "${POIESIS_USER_SUBSCRIPTION_TOKEN}"
+
+  fallback:
+    enabled: true
+    max_local_ttft_ms: 500.0
+    fallback_to: "byok"
+```
 
 **Why:**  
-Not all 3B models handle tool calling equally well. Qwen2.5-3B was specifically trained on function-calling tasks. We need the real numbers before committing to a model.
+Separates business models clearly. Free users run local Ollama; power users bring their own keys; subscribers use your managed Cloudflare gateway.
 
 ---
 
-### Task 5.4 — Build LLM router with health-based fallback
+### Task 5.4 — Local Model Benchmark: Qwen2.5-3B vs Llama3.2-3B
+
+**What to do:**  
+Run `tests/llm_harness/run_llm_benchmark.py` against both models running on local Ollama:
+- Measure TTFT (p50 target < 180ms on RTX 4050)
+- Measure Tool Calling Accuracy on Kooki's 12 tools (argument extraction match)
+- Intent verification against the 98-case harness
+
+Select the winner as the default `llm.local.model`.
+
+**Why:**  
+Qwen2.5-3B is specifically optimized for function calling. We verify whether it matches Cloudflare's accuracy baseline before locking it in.
+
+---
+
+### Task 5.5 — Implement Multi-Provider Router with Graceful Degradation
 
 **What to do:**  
 Create `src/poiesis/llm/router.py`:
 
 ```python
+from src.poiesis.llm.base import BaseLLMProvider
+from src.poiesis.llm.providers.openai_compat import OpenAICompatibleProvider
+from src.poiesis.config.llm import LLMConfig
+
 class LLMRouter:
+    def __init__(self, config: LLMConfig):
+        self.config = config
+        self.local = OpenAICompatibleProvider(**config.local.model_dump())
+        self.byok = OpenAICompatibleProvider(**config.byok.model_dump()) if config.byok else None
+        self.subscription = OpenAICompatibleProvider(**config.cloud_subscription.model_dump()) if config.cloud_subscription else None
+
     async def get_provider(self) -> BaseLLMProvider:
-        if self.mode == "local":
-            return self.local
-        if self.mode == "cloud":
-            return self.cloud
-        # auto: try local, fallback to cloud
-        if await self.local.health_check():
-            return self.local
-        return self.cloud
+        if self.config.mode == "local":
+            if await self.local.health_check():
+                return self.local
+            # If Ollama daemon is offline or OOM, fallback to cloud if configured
+            if self.config.fallback.enabled and self.byok:
+                return self.byok
+
+        if self.config.mode == "cloud_subscription" and self.subscription:
+            return self.subscription
+
+        if self.config.mode == "byok" and self.byok:
+            return self.byok
+
+        return self.local
 ```
 
-Track rolling average TTFT per provider. In auto mode, add a latency-aware switch: if local TTFT > 500ms for 3 consecutive turns, switch to cloud.
-
 **Why:**  
-The local model can be unavailable (Ollama not running, GPU OOM). The router must degrade gracefully to cloud, not crash the pipeline.
+Provides resilience: if a user forgets to launch Ollama or runs out of GPU memory, the assistant doesn't crash—it seamlessly routes through the cloud fallback.
 
 ---
 
-### Task 5.5 — Wrap Cloudflare provider in `BaseLLMProvider`
-
-**What to do:**  
-Refactor `src/poiesis/llm/cloudflare.py` to implement `BaseLLMProvider`. No behaviour change. Run existing tests to confirm.
-
-**Why:**  
-Same reason as STT abstraction — refactor existing provider before adding new ones, then verify with tests.
 
 ---
 
@@ -1772,10 +1925,10 @@ src/poiesis/
 │       ├── official.py      # NEW: OfficialLayaAdapter (wraps laya.Router on GPU)
 │       └── fake.py          # NEW: FakeLayaAdapter for deterministic tests
 ├── llm/
-│   ├── base.py              # NEW: BaseLLMProvider
-│   ├── cloudflare.py        # REFACTORED: implements BaseLLMProvider
-│   ├── ollama.py            # NEW: OllamaLLMProvider
-│   └── router.py            # NEW: LLMRouter
+│   ├── base.py              # NEW: BaseLLMProvider, ToolCall, LLMTokenChunk, LLMResponse
+│   ├── providers/
+│   │   └── openai_compat.py # NEW: Universal OpenAICompatibleProvider (Ollama, Cloudflare, BYOK)
+│   └── router.py            # NEW: LLMRouter (local, byok, cloud_subscription, fallback)
 ├── voice/
 │   ├── stt/
 │   │   ├── base.py          # NEW: BaseSTTProvider, STTResult, STTMode
