@@ -725,31 +725,31 @@ Compare against Phase 2 benchmark results. Numbers must be within 5% — if not,
 
 ## Phase 4 — Laya Typed Choice Decision Engine & Fast-Path Router
 
-**Goal:** Implement Laya as a dedicated, low-latency (<40ms) edge decision network modeled after typed ChoiceQA architectures. Laya is **not** a conventional keyword or generic sentence-embedding classifier. It accepts conversational state plus typed choice questions and outputs selected options with calibrated probabilities in a single forward pass.
+**Goal:** Implement Laya using the official open-source `laya` package (`convaiinnovations/laya-typed-decisions`) on **GPU (RTX 4050)** to achieve ultra-fast (<25ms) structured routing. Laya natively uses typed decision primitives (`choice`, `noul`, `score`) in a single batched forward pass over conversational state.
 **Entry requirement:** Phase 3 complete (STT abstraction stable across all providers).  
-**Exit criteria:** Laya operating behind feature flag `ENABLE_LAYA_ROUTER`, answering typed choice questions (<40ms), driving direct execution for local system tasks, routing to Kooki/Memory, enforcing strict read-only speculation, and falling back transparently to Kairo.
+**Exit criteria:** Laya operating behind feature flag `ENABLE_LAYA_ROUTER`, running official `laya.Router` on GPU, answering batched typed questions (<30ms), executing local commands, routing directly to Kooki/Memory, enforcing strict read-only speculation, and falling back transparently to Kairo.
 
 ---
 
 ### Architectural Foundations & The 19 Invariants
 
 1. **Feature-Flagged Deployment:** Operates behind `ENABLE_LAYA_ROUTER: bool = False` (default off until verified).
-2. **Deterministic Kairo Fallback:** If disabled, confidence is low, or schema validation fails, request routes to Kairo.
+2. **Deterministic Kairo Fallback:** If disabled, confidence is low, entropy is high, or schema fails, route to Kairo.
 3. **Transcript Lifecycle Stages:** Distinguish `interim` (partial), `stable` (prefix locked), and `final` (speech ended).
-4. **Typed Choice Questions:** Laya answers discrete typed questions (`RouteChoice`, `ExecutionPolicy`, `FillerChoice`).
-5. **Structured Decision Schema:** Raw probability outputs map into a validated Pydantic `ClassificationDecision`.
-6. **Zero Direct Side-Effects:** Laya never directly triggers destructive or mutating external actions.
-7. **Policy Engine Safety Layer:** Separate deterministic safety engine verifies confirmation requirements.
+4. **Typed Decision Primitives:** Use official Laya primitives: `choice` for route/action and `noul` (yes/no) for safety validation.
+5. **Structured Decision Schema:** Map outputs cleanly into a validated Pydantic `ClassificationDecision` with probabilities.
+6. **Zero Direct Side-Effects:** Laya never executes external mutating tools directly.
+7. **Policy Engine Safety Layer:** Deterministic safety policy validates execution eligibility.
 8. **Direct Local System Routing:** Hardware controls (volume, mute, pause, sleep, privacy) execute without LLM.
 9. **Direct Kooki Routing:** Supported organizer domains route straight to Kooki, bypassing Kairo deliberation.
 10. **Direct Memory Routing:** Pure recall and semantic memory lookup route straight to memory service.
 11. **Idempotent Read-Only Speculation:** Only safe, non-mutating queries can speculate before final transcript.
-12. **Cancellable Speculative Actions:** Every speculative task holds a cancellation token tied to `turn_id`.
+12. **Per-Turn Cancellable Speculation:** Track speculative tasks in a `dict[str, asyncio.Task]` tied to `turn_id`.
 13. **Vocal Event Interface:** Filler and natural vocal backchannel triggers emit through an asynchronous event bus.
 14. **Telemetry & Latency Tracing:** Structured metrics track inference time, decision entropy, and routing paths.
 15. **Rigorous Test Matrix:** Comprehensive unit, integration, safety boundary, and fallback tests.
 16. **Centralized Configuration:** All taxonomies, candidate options, and thresholds live in `config/laya.yaml`.
-17. **No Hardcoded Thresholds:** Confidence cutoffs are strictly injected from configuration.
+17. **No Hardcoded Thresholds:** Confidence and entropy cutoffs are strictly injected from configuration.
 18. **Strict Mutation Guardrail:** No sending, deleting, updating, purchasing, or writing memory without policy approval.
 19. **Low-Confidence Fail-Safe:** Ambiguous or sub-threshold classifications route immediately to Kairo.
 
@@ -770,15 +770,33 @@ class TranscriptStage(str, Enum):
     FINAL   = "final"     # Speech completed & endpointed; safe for final dispatch
 
 class RouteChoice(str, Enum):
-    LOCAL_SYSTEM   = "LOCAL_SYSTEM"   # Volume, mute, pause, resume, sleep, privacy
+    LOCAL_SYSTEM   = "LOCAL_SYSTEM"   # Volume, mute, pause, resume, cancel, status
     KOOKI_ORGANIZER= "KOOKI_ORGANIZER"# Calendar, tasks, email, reminders, alarms
     MEMORY_RECALL  = "MEMORY_RECALL"  # Direct semantic recall, contextual memory query
     KAIRO_FALLBACK = "KAIRO_FALLBACK" # Complex reasoning, multi-step coordination, open chat
 
-class ExecutionPolicy(str, Enum):
-    DIRECT_EXECUTE   = "DIRECT_EXECUTE"   # Safe local read or hardware action (no LLM)
-    REQUIRE_LLM      = "REQUIRE_LLM"      # Needs LLM tool call & argument extraction
-    REQUIRE_CONFIRM  = "REQUIRE_CONFIRM"  # Mutating / destructive action (must confirm)
+class IntentAction(str, Enum):
+    # Local System
+    SET_VOLUME      = "set_volume"
+    MUTE_AUDIO      = "mute_audio"
+    PAUSE_PLAYBACK  = "pause_playback"
+    RESUME_PLAYBACK = "resume_playback"
+    STOP_PLAYBACK   = "stop_playback"
+    CANCEL_TURN     = "cancel_turn"
+    SYSTEM_STATUS   = "system_status"
+    # Organizer
+    GET_CALENDAR    = "get_calendar"
+    SEARCH_EMAIL    = "search_email"
+    READ_EMAIL      = "read_email"
+    CREATE_EVENT    = "create_event"
+    SEND_EMAIL      = "send_email"
+    CREATE_TASK     = "create_task"
+    COMPLETE_TASK   = "complete_task"
+    SET_TIMER       = "set_timer"
+    # Memory
+    MEMORY_RECALL   = "memory_recall"
+    # Fallback
+    GENERAL         = "general"
 
 class FillerChoice(str, Enum):
     NONE             = "NONE"             # Sub-500ms path; immediate speech
@@ -789,129 +807,177 @@ class ChoiceOptionProbability(BaseModel):
     option: str
     probability: float
 
-class LayaChoiceQuestion(BaseModel):
-    question_type: str                   # "route" | "execution_policy" | "filler"
-    prompt: str
-    options: list[str]
-    state_context: dict = Field(default_factory=dict)
-
 class ClassificationDecision(BaseModel):
     turn_id: str
+    transcript_revision: int = 0
     stage: TranscriptStage
     route: RouteChoice
     route_confidence: float
     route_distribution: list[ChoiceOptionProbability]
-    execution_policy: ExecutionPolicy
-    policy_confidence: float
-    filler_action: FillerChoice
+    action: IntentAction
+    action_confidence: float
+    is_safe_direct_execution: bool
+    entropy: float
+    filler_action: FillerChoice = FillerChoice.NONE
     speculative: bool = False
     latency_ms: float
 ```
 
 **Why:**  
-Typed questions and explicit probability distributions replace vague string labels. Every downstream component receives a strongly validated Pydantic schema with calibrated confidence values.
+Route identifies *where* to dispatch, and Action identifies *what* operation is requested. Having both allows deterministic policy authorization without guessing.
 
 ---
 
-### Task 4.2 — Configuration and policy threshold definitions
+### Task 4.2 — Configuration and policy definitions
 
 **What to do:**  
 Create `config/laya.yaml` and load it via `src/poiesis/config/laya.py`:
 
 ```yaml
 laya:
-  enabled: false # Set by ENABLE_LAYA_ROUTER env var
-  model_path: "models/laya-choice-v1.onnx"
-  device: "cpu" # Ultra-fast on CPU (<20ms), preserves GPU for Ollama
+  enabled: false # Controlled by ENABLE_LAYA_ROUTER env var
+  model_name: "convaiinnovations/laya-typed-decisions"
+  device: "cuda" # Runs on RTX 4050 (~850MB VRAM, ~15-25ms inference)
   thresholds:
     route_confidence_min: 0.85
+    action_confidence_min: 0.88
     direct_execute_confidence_min: 0.92
     speculative_execution_min: 0.90
-  latency_budget_ms: 40.0
+    max_decision_entropy: 0.80
+  latency_budget_ms: 35.0
   policy:
-    mutating_intents:
+    mutating_actions:
       - "send_email"
-      - "delete_task"
-      - "delete_event"
       - "create_event"
-      - "write_memory"
+      - "delete_task"
+      - "create_task"
+      - "complete_task"
     allow_speculative_reads:
       - "search_email"
+      - "read_email"
       - "get_calendar"
-      - "list_tasks"
+      - "system_status"
+      - "memory_recall"
 ```
 
 **Why:**  
-Invariant #16 & #17: Thresholds and policy rules must never be hardcoded in Python logic. They must be configurable per deployment environment without recompilation or codebase edits.
+Confidence thresholds, mutating action blocklists, and speculation allowlists must be configurable without altering code.
 
 ---
 
-### Task 4.3 — Implement Laya choice model runner
+### Task 4.3 — Implement `OfficialLayaAdapter` using `laya.Router` on GPU
 
 **What to do:**  
-Create `src/poiesis/classifier/laya.py`:
+Create `src/poiesis/classifier/adapters/official.py` wrapping the official open-source `laya` package:
+
+```bash
+pip install laya
+```
 
 ```python
 import time
+import math
+from laya import Router
 from src.poiesis.classifier.schemas import (
-    LayaChoiceQuestion, ClassificationDecision, RouteChoice,
-    ExecutionPolicy, FillerChoice, TranscriptStage, ChoiceOptionProbability
+    ClassificationDecision, RouteChoice, IntentAction, FillerChoice,
+    TranscriptStage, ChoiceOptionProbability
 )
 from src.poiesis.config.laya import LayaConfig
 
-class LayaEngine:
+class OfficialLayaAdapter:
     """
-    Executes single forward-pass ChoiceQA inference on ONNX/CPU runtime.
-    Given state + candidate options, returns softmax distribution over options.
+    Wraps the official convaiinnovations/laya-typed-decisions model.
+    Runs batched typed decision primitives (choice + noul) in a single GPU pass.
     """
     def __init__(self, config: LayaConfig):
         self.config = config
-        self._session = self._load_onnx_session(config.model_path)
+        # Load official router on GPU
+        self.router = Router(model_name=config.model_name, device=config.device)
 
-    async def evaluate_choices(self, question: LayaChoiceQuestion) -> list[ChoiceOptionProbability]:
-        # Formulate state + question tensor -> ONNX forward pass
-        # Returns softmax probabilities across question.options
-        ...
+    def _build_questions(self) -> dict:
+        return {
+            "route": {
+                "type": "choice",
+                "instructions": "Which subsystem handles this voice request?",
+                "criteria": {
+                    "LOCAL_SYSTEM": "Hardware, audio volume, pause, resume, cancel, status.",
+                    "KOOKI_ORGANIZER": "Calendar, tasks, email, reminders, alarms, timers.",
+                    "MEMORY_RECALL": "Recall remembered information or user facts.",
+                    "KAIRO_FALLBACK": "General conversation, reasoning, ambiguous requests."
+                }
+            },
+            "action": {
+                "type": "choice",
+                "instructions": "What specific action is requested?",
+                "criteria": {
+                    "set_volume": "Set, raise, lower, or adjust volume percentage.",
+                    "mute_audio": "Mute sound or quiet audio.",
+                    "pause_playback": "Pause ongoing media.",
+                    "resume_playback": "Resume playback.",
+                    "cancel_turn": "Cancel the active turn or command.",
+                    "system_status": "Check battery, device, or network status.",
+                    "get_calendar": "Check agenda or calendar events.",
+                    "search_email": "Find, check, or search emails.",
+                    "create_event": "Schedule an event.",
+                    "send_email": "Send or reply to an email.",
+                    "create_task": "Add a task or todo item.",
+                    "complete_task": "Mark a task complete or done.",
+                    "set_timer": "Start a countdown timer.",
+                    "memory_recall": "Search memories or prior statements.",
+                    "general": "None of the specific actions above."
+                }
+            },
+            "is_safe_direct": {
+                "type": "noul", # Yes/No proposition primitive
+                "instructions": "This request is completely read-only or a harmless local audio setting change with zero external side effects."
+            }
+        }
 
     async def decide(self, transcript: str, stage: TranscriptStage, turn_id: str,
-                     context: dict) -> ClassificationDecision:
+                     revision: int = 0) -> ClassificationDecision:
         t0 = time.perf_counter()
+        questions = self._build_questions()
 
-        # Step 1: Route Question
-        route_q = LayaChoiceQuestion(
-            question_type="route",
-            prompt=f"Given transcript '{transcript}', select routing target.",
-            options=[r.value for r in RouteChoice],
-            state_context=context
-        )
-        route_probs = await self.evaluate_choices(route_q)
-        top_route = max(route_probs, key=lambda x: x.probability)
-
-        # Step 2: Policy Question
-        policy_q = LayaChoiceQuestion(
-            question_type="execution_policy",
-            prompt=f"Given intent '{top_route.option}' from '{transcript}', select execution policy.",
-            options=[p.value for p in ExecutionPolicy],
-            state_context=context
-        )
-        policy_probs = await self.evaluate_choices(policy_q)
-        top_policy = max(policy_probs, key=lambda x: x.probability)
-
-        # Step 3: Filler Evaluation
-        filler = FillerChoice.NONE
-        if top_policy.option == ExecutionPolicy.REQUIRE_LLM.value:
-            filler = FillerChoice.THINKING_FILLER
-
+        # Single batched forward pass on GPU
+        results = self.router.predict(state=transcript, questions=questions)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        # Parse route choice distribution
+        route_res = results["route"]
+        route_probs = [
+            ChoiceOptionProbability(option=opt, probability=prob)
+            for opt, prob in route_res.get("distribution", {}).items()
+        ]
+        top_route = route_res.get("selection", "KAIRO_FALLBACK")
+        route_conf = route_res.get("probability", 0.0)
+
+        # Parse action choice
+        action_res = results["action"]
+        top_action = action_res.get("selection", "general")
+        action_conf = action_res.get("probability", 0.0)
+
+        # Parse noul (safety proposition)
+        is_safe = results.get("is_safe_direct", {}).get("probability", 0.0) > 0.85
+
+        # Calculate decision entropy
+        entropy = -sum(p.probability * math.log(p.probability + 1e-9) for p in route_probs)
+
+        # Select filler
+        filler = FillerChoice.NONE
+        if top_route == "KOOKI_ORGANIZER" and top_action in ["search_email", "get_calendar"]:
+            filler = FillerChoice.THINKING_FILLER
 
         return ClassificationDecision(
             turn_id=turn_id,
+            transcript_revision=revision,
             stage=stage,
-            route=RouteChoice(top_route.option),
-            route_confidence=top_route.probability,
+            route=RouteChoice(top_route) if top_route in RouteChoice._value2member_map_ else RouteChoice.KAIRO_FALLBACK,
+            route_confidence=route_conf,
             route_distribution=route_probs,
-            execution_policy=ExecutionPolicy(top_policy.option),
-            policy_confidence=top_policy.probability,
+            action=IntentAction(top_action) if top_action in IntentAction._value2member_map_ else IntentAction.GENERAL,
+            action_confidence=action_conf,
+            is_safe_direct_execution=is_safe,
+            entropy=entropy,
             filler_action=filler,
             speculative=(stage == TranscriptStage.STABLE),
             latency_ms=elapsed_ms
@@ -919,7 +985,7 @@ class LayaEngine:
 ```
 
 **Why:**  
-Evaluates discrete choice questions in a single forward pass under 40ms. If inference exceeds the latency budget or probabilities are uncertain, the system knows immediately and falls back.
+`laya.Router` running on GPU evaluates Route, Action, and Safety in one batched forward pass. No multiple calls, no fake ONNX tensor tinkering, and predictable ~15–25ms execution.
 
 ---
 
@@ -929,111 +995,151 @@ Evaluates discrete choice questions in a single forward pass under 40ms. If infe
 Create `src/poiesis/classifier/policy.py`:
 
 ```python
-from src.poiesis.classifier.schemas import ClassificationDecision, ExecutionPolicy, RouteChoice
+from src.poiesis.classifier.schemas import ClassificationDecision, RouteChoice
+from src.poiesis.config.laya import LayaConfig
 
 class SafetyPolicyEngine:
     """
-    Enforces Invariants #6, #7, #18:
-    Never execute external side effects directly from classifier output.
-    All mutating actions require verification, policy check, or confirmation.
+    Enforces Invariants #6, #7, #18, #19:
+    Authorizes execution deterministically based on thresholds and policy rules.
     """
     def __init__(self, config: LayaConfig):
         self.config = config
 
-    def validate_execution(self, decision: ClassificationDecision, intent_action: str) -> bool:
-        # Guardrail 1: Confidence threshold check
+    def can_execute_direct(self, decision: ClassificationDecision) -> bool:
+        # Check thresholds
         if decision.route_confidence < self.config.thresholds.route_confidence_min:
             return False
+        if decision.action_confidence < self.config.thresholds.action_confidence_min:
+            return False
+        if decision.entropy > self.config.thresholds.max_decision_entropy:
+            return False
 
-        # Guardrail 2: Hard ban on direct execution for mutating operations
-        if intent_action in self.config.policy.mutating_intents:
-            if decision.execution_policy == ExecutionPolicy.DIRECT_EXECUTE:
-                # Force downgrade to REQUIRE_CONFIRM or REQUIRE_LLM
-                return False
+        # Mutating actions are strictly barred from direct execution
+        if decision.action.value in self.config.policy.mutating_actions:
+            return False
 
-        # Guardrail 3: Speculative execution strictly restricted to read-only
-        if decision.speculative:
-            if intent_action not in self.config.policy.allow_speculative_reads:
-                return False
+        # Only local system or pre-approved read actions can execute direct
+        return decision.route == RouteChoice.LOCAL_SYSTEM and decision.is_safe_direct_execution
 
-        return True
+    def can_speculate(self, decision: ClassificationDecision) -> bool:
+        if not decision.speculative:
+            return False
+        if decision.action_confidence < self.config.thresholds.speculative_execution_min:
+            return False
+        return decision.action.value in self.config.policy.allow_speculative_reads
 ```
 
 **Why:**  
-Guarantees absolute safety. Even if the classifier is 99% confident on a phrase like *"Delete all my emails"*, the SafetyPolicyEngine strictly prevents `DIRECT_EXECUTE`.
+Even if Laya is confident, direct execution is gated by deterministic policy code.
 
 ---
 
-### Task 4.5 — Wire Laya router into voice pipeline with speculative execution & fallback
+### Task 4.5 — Fast Interrupt Detector (`interrupts.py`)
 
 **What to do:**  
-Update `src/poiesis/voice/pipeline.py` to route based on `ClassificationDecision`:
+Create `src/poiesis/classifier/interrupts.py`:
+
+```python
+class FastInterruptDetector:
+    """
+    Zero-latency exact phrase detector for immediate turn cancellation.
+    Bypasses Laya and LLM completely for instantaneous stopping.
+    """
+    EXACT_INTERRUPTS = {"stop", "cancel", "never mind", "shut up", "pause", "be quiet"}
+
+    def check_interrupt(self, transcript: str) -> bool:
+        clean = transcript.strip().lower().rstrip(".!,?")
+        return clean in self.EXACT_INTERRUPTS
+```
+
+**Why:**  
+When a user says *"Stop"* or *"Never mind"*, waiting even 20ms for a model forward pass is unnecessary. The interrupt detector halts playback immediately in <1ms.
+
+---
+
+### Task 4.6 — Wire Laya router into voice pipeline with per-turn speculation tracking
+
+**What to do:**  
+Update `src/poiesis/voice/pipeline.py`:
 
 ```python
 class VoicePipeline:
-    async def on_transcript_update(self, transcript: str, stage: TranscriptStage, turn_id: str):
+    def __init__(self, ...):
+        # Per-turn speculation task tracking (dict[turn_id, Task])
+        self._speculation_tasks: dict[str, asyncio.Task] = {}
+        self.interrupt_detector = FastInterruptDetector()
+
+    async def on_transcript_update(self, transcript: str, stage: TranscriptStage, turn_id: str, revision: int = 0):
+        # 1. Check instant interrupt on any stage
+        if self.interrupt_detector.check_interrupt(transcript):
+            await self.cancel_turn(turn_id)
+            return
+
+        # 2. Check feature flag
         if not self.config.enable_laya_router:
             if stage == TranscriptStage.FINAL:
                 await self.manager_agent.run(transcript)
             return
 
-        decision = await self.laya_engine.decide(transcript, stage, turn_id, self.context)
+        # 3. Laya batched decision
+        decision = await self.laya_adapter.decide(transcript, stage, turn_id, revision)
 
-        # Invariant #19: Sub-threshold fallback to Kairo
-        if decision.route_confidence < self.config.thresholds.route_confidence_min:
-            if stage == TranscriptStage.FINAL:
-                await self.manager_agent.run(transcript)
+        # 4. Handle STABLE stage speculation (per-turn tracked)
+        if stage == TranscriptStage.STABLE and self.policy_engine.can_speculate(decision):
+            # Cancel any existing speculation for this turn
+            if turn_id in self._speculation_tasks:
+                self._speculation_tasks[turn_id].cancel()
+
+            self._speculation_tasks[turn_id] = asyncio.create_task(
+                self._run_speculative_read(decision, transcript)
+            )
             return
 
-        # Stage: STABLE -> Idempotent read-only speculation
-        if stage == TranscriptStage.STABLE and decision.speculative:
-            if self.policy_engine.validate_execution(decision, intent_action=...):
-                self._active_speculation_task = asyncio.create_task(
-                    self._run_cancellable_speculation(decision, turn_id)
-                )
-            return
-
-        # Stage: FINAL -> Concrete routing
+        # 5. Handle FINAL stage dispatch
         if stage == TranscriptStage.FINAL:
-            # Trigger acoustic backchannel / filler via event bus
-            if decision.filler_action != FillerChoice.NONE:
-                self.event_bus.emit("filler_requested", decision.filler_action)
+            # Clean up speculation task
+            spec_task = self._speculation_tasks.pop(turn_id, None)
 
-            # Invariant #8: Direct Local System Routing (<10ms)
-            if decision.route == RouteChoice.LOCAL_SYSTEM:
-                await self.local_system_handler.execute(transcript)
+            # Check direct local system execution
+            if self.policy_engine.can_execute_direct(decision):
+                await self.local_system_handler.execute(decision.action, transcript)
+                return
 
-            # Invariant #9: Direct Kooki Routing
-            elif decision.route == RouteChoice.KOOKI_ORGANIZER:
+            # Direct Kooki routing for organizer requests
+            if decision.route == RouteChoice.KOOKI_ORGANIZER and decision.route_confidence >= self.config.thresholds.route_confidence_min:
                 await self.organizer_agent.run(transcript)
+                return
 
-            # Invariant #10: Direct Memory Routing
-            elif decision.route == RouteChoice.MEMORY_RECALL:
+            # Direct Memory routing
+            if decision.route == RouteChoice.MEMORY_RECALL and decision.route_confidence >= self.config.thresholds.route_confidence_min:
                 await self.memory_service.query(transcript)
+                return
 
-            # Standard Kairo fallback
-            else:
-                await self.manager_agent.run(transcript)
+            # Standard Kairo fallback for everything else
+            await self.manager_agent.run(transcript)
 ```
 
 **Why:**  
-Connects the full pipeline cleanly. System commands bypass the LLM completely. Organizer queries bypass Kairo. Speculative requests run safely in the background and are cancelled instantly if the user changes their utterance.
+Speculation is cleanly tracked per `turn_id` in a dictionary and cancelled on new revisions. Interrupts trigger in <1ms. Clean routing to Local, Kooki, Memory, or Kairo.
 
 ---
 
-### Task 4.6 — Comprehensive test suite for Laya
+### Task 4.7 — Comprehensive test suite for Laya
 
 **What to do:**  
 Create:
-- `tests/classifier/test_laya_choices.py`: Verifies typed choice outputs across question schemas.
-- `tests/classifier/test_safety_policy.py`: Tests that mutating actions (send, delete, update) CANNOT be executed directly.
-- `tests/classifier/test_fallback.py`: Tests that sub-threshold confidence and malformed inputs cleanly fallback to Kairo.
-- `tests/classifier/test_speculation_cancellation.py`: Tests that speculative tasks are immediately cancelled on `cancel_turn`.
+- `tests/classifier/test_laya_adapter.py`: Verifies batched predictions with `OfficialLayaAdapter` and fake adapter.
+- `tests/classifier/test_interrupts.py`: Verifies fast exact-phrase interrupts without false positives (e.g., *"Don't stop the music"*).
+- `tests/classifier/test_safety_policy.py`: Verifies mutating actions are never directly authorized.
+- `tests/classifier/test_speculation_tracking.py`: Tests `dict[str, asyncio.Task]` per-turn cancellation.
+- `tests/classifier/test_fallback.py`: Confirms fallback to Kairo when `ENABLE_LAYA_ROUTER=false` or confidence is low.
 
 **Why:**  
-Guarantees all 19 invariants are covered by automated unit and safety integration tests.
+Full test coverage verifying all 19 invariants with zero regression on existing suites.
 
 ---
+
 
 
 ---
@@ -1658,9 +1764,13 @@ git commit -m "test(v1.1): add full V1.1 measurement report"
 ```
 src/poiesis/
 ├── classifier/
-│   ├── schemas.py           # NEW: Typed choice enums, LayaChoiceQuestion, ClassificationDecision
-│   ├── policy.py            # NEW: SafetyPolicyEngine, mutation guardrails, confirmation rules
-│   └── laya.py              # NEW: LayaEngine (ChoiceQA forward pass, <40ms)
+│   ├── schemas.py           # NEW: Typed choice enums, IntentAction, ClassificationDecision
+│   ├── policy.py            # NEW: SafetyPolicyEngine, mutation guardrails, deterministic authorization
+│   ├── interrupts.py        # NEW: FastInterruptDetector (<1ms exact stop/cancel match)
+│   └── adapters/
+│       ├── base.py          # NEW: LayaAdapter protocol
+│       ├── official.py      # NEW: OfficialLayaAdapter (wraps laya.Router on GPU)
+│       └── fake.py          # NEW: FakeLayaAdapter for deterministic tests
 ├── llm/
 │   ├── base.py              # NEW: BaseLLMProvider
 │   ├── cloudflare.py        # REFACTORED: implements BaseLLMProvider
