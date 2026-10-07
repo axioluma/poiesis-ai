@@ -1413,108 +1413,274 @@ Provides resilience: if a user forgets to launch Ollama or runs out of GPU memor
 
 ---
 
-## Phase 6 — TTS Provider Architecture
+## Phase 6 — Multi-Provider TTS Architecture (Local Kokoro, Cloudflare, Aura, & ChatTTS)
 
-**Goal:** Add Deepgram Aura streaming TTS and Piper local TTS. Build a TTS router.  
-**Entry requirement:** Phase 5 complete (LLM router stable).  
-**Exit criteria:** Three TTS providers working, TTS router selecting by mode, TTFA < 150ms for streaming TTS.
+**Goal:** Establish a modular, low-latency TTS layer supporting **Local State-of-the-Art Models (Kokoro-82M via Hugging Face)**, **Cloud Streaming (Deepgram Aura)**, **Serverless Edge (Cloudflare Workers AI TTS)**, and **Specialized Nuance Mode (ChatTTS)** with an ultra-lightweight CPU fallback (**Piper**).  
+**Entry requirement:** Phase 5 complete (LLM multi-provider router stable).  
+**Exit criteria:** Kokoro-82M generating audio chunks in <50ms on RTX 4050/CPU, Deepgram Aura streaming TTFA < 120ms, ChatTTS available for conversational nuance, and TTS router switching cleanly across tiers.
 
 ---
 
-### Task 6.1 — Define `BaseTTSProvider` interface
+### Architectural Foundations: The Multi-Tier Voice Engine
+
+1. **Local Primary (Kokoro-82M):** 82M parameters, downloaded directly from Hugging Face (`hexgrad/Kokoro-82M`). Near-zero VRAM (<350MB), Real-Time Factor <0.05 on GPU, human intonation rivaling ElevenLabs, rock-solid pronunciation for dates, emails, and tasks.
+2. **Local Nuance Mode (ChatTTS):** Autoregressive voice model specialized in realistic conversational pauses, laughter, and sighs. Available for users with higher VRAM (8GB+) seeking maximum human-like warmth.
+3. **Cloud Streaming Primary (Deepgram Aura):** WebSocket-based streaming emitting raw linear16 audio chunks in ~80–120ms TTFA.
+4. **Cloud Serverless Edge (Cloudflare Workers AI TTS):** Leverages OpenAI `/v1/audio/speech` standard over Cloudflare's serverless network for zero local overhead and edge caching.
+5. **Local Edge / Battery-Saver Fallback (Piper TTS):** <50MB RAM, pure CPU generation in ~15ms.
+
+---
+
+### Task 6.1 — Define `BaseTTSProvider` Protocol & Streaming Audio Chunks
 
 **What to do:**  
 Create `src/poiesis/voice/tts/base.py`:
 
 ```python
+from abc import ABC, abstractmethod
+from typing import AsyncIterator
+from pydantic import BaseModel
+
+class AudioChunk(BaseModel):
+    data: bytes              # Raw PCM or MP3 bytes
+    sample_rate: int = 24000 # Standard voice sample rate
+    is_first_chunk: bool = False
+    ttfa_ms: float | None = None
+
 class BaseTTSProvider(ABC):
     @abstractmethod
-    async def synthesize(self, text: str) -> AsyncIterator[bytes]: ...
+    async def synthesize_stream(self, text: str) -> AsyncIterator[AudioChunk]:
+        """Streaming generator yielding audio chunks as they are synthesized."""
+        ...
 
     @abstractmethod
-    async def health_check(self) -> bool: ...
+    async def health_check(self) -> bool:
+        """Verify model readiness or connection liveness."""
+        ...
+
+    @property
+    @abstractmethod
+    def avg_ttfa_ms(self) -> float: ...
 ```
 
-`synthesize` must be a streaming async generator — yields audio chunks as they are produced. First chunk arriving is the TTFA measurement point.
-
 **Why:**  
-EdgeTTS (existing) generates the entire audio before playing. For naturalness, we need the first audio chunk in < 150ms so playback starts before synthesis is complete.
+The voice pipeline only plays `AudioChunk` packets. Streaming synthesis means the speaker begins playing the first audio packet while the rest of the sentence is still being rendered.
 
 ---
 
-### Task 6.2 — Implement `DeepgramAuraTTSProvider` (WebSocket streaming)
+### Task 6.2 — Implement `KokoroTTSProvider` (Local Primary from Hugging Face)
 
 **What to do:**  
-Create `src/poiesis/voice/tts/deepgram_aura.py`. Use Deepgram's WebSocket TTS API:
+Install Kokoro ONNX / PyTorch runner:
+
+```bash
+pip install kokoro-onnx soundfile
+# Weights cached automatically from Hugging Face hub: hexgrad/Kokoro-82M
+```
+
+Create `src/poiesis/voice/tts/kokoro.py`:
 
 ```python
+import time
+import asyncio
+from typing import AsyncIterator
+from kokoro_onnx import Kokoro
+from src.poiesis.voice/tts.base import BaseTTSProvider, AudioChunk
+
+class KokoroTTSProvider(BaseTTSProvider):
+    """
+    Local Primary: Kokoro-82M (82M params, ~300MB download).
+    Generates studio-grade voice in <50ms with <350MB RAM footprint.
+    """
+    def __init__(self, model_path: str = "models/kokoro-v0_19.onnx", voices_path: str = "models/voices.bin"):
+        self.kokoro = Kokoro(model_path, voices_path)
+        self.default_voice = "af_sarah" # natural conversational female voice
+        self._latencies: list[float] = []
+
+    async def synthesize_stream(self, text: str) -> AsyncIterator[AudioChunk]:
+        t0 = time.perf_counter()
+        # Non-blocking threadpool execution
+        samples, sample_rate = await asyncio.to_thread(
+            self.kokoro.create, text, voice=self.default_voice, speed=1.0, lang="en-us"
+        )
+        ttfa = (time.perf_counter() - t0) * 1000.0
+        self._latencies.append(ttfa)
+
+        raw_pcm = samples.tobytes()
+        # Stream in 4KB chunks
+        chunk_size = 4096
+        first = True
+        for i in range(0, len(raw_pcm), chunk_size):
+            yield AudioChunk(
+                data=raw_pcm[i:i+chunk_size],
+                sample_rate=sample_rate,
+                is_first_chunk=first,
+                ttfa_ms=ttfa if first else None
+            )
+            first = False
+
+    async def health_check(self) -> bool:
+        return self.kokoro is not None
+
+    @property
+    def avg_ttfa_ms(self) -> float:
+        return sum(self._latencies[-10:]) / len(self._latencies[-10:]) if self._latencies else 0.0
+```
+
+**Why:**  
+Kokoro-82M provides ElevenLabs-tier naturalness completely offline, for free, with zero GPU memory contention.
+
+---
+
+### Task 6.3 — Implement `DeepgramAuraTTSProvider` (Cloud Streaming WebSocket)
+
+**What to do:**  
+Create `src/poiesis/voice/tts/deepgram_aura.py`:
+
+```python
+import time
+import json
+import websockets
+from typing import AsyncIterator
+from src.poiesis.voice/tts.base import BaseTTSProvider, AudioChunk
+
 class DeepgramAuraTTSProvider(BaseTTSProvider):
     ENDPOINT = "wss://api.deepgram.com/v1/speak?model=aura-asteria-en&encoding=linear16&sample_rate=24000"
 
-    async def synthesize(self, text: str) -> AsyncIterator[bytes]:
-        async with websockets.connect(self.ENDPOINT, ...) as ws:
+    def __init__(self, api_key: str):
+        self.api_key = api_key
+        self._latencies: list[float] = []
+
+    async def synthesize_stream(self, text: str) -> AsyncIterator[AudioChunk]:
+        t0 = time.perf_counter()
+        headers = {"Authorization": f"Token {self.api_key}"}
+        first = True
+
+        async with websockets.connect(self.ENDPOINT, extra_headers=headers) as ws:
             await ws.send(json.dumps({"type": "Speak", "text": text}))
             await ws.send(json.dumps({"type": "Flush"}))
             async for message in ws:
                 if isinstance(message, bytes):
-                    yield message
+                    ttfa = (time.perf_counter() - t0) * 1000.0 if first else None
+                    if first:
+                        self._latencies.append(ttfa)
+                    yield AudioChunk(data=message, sample_rate=24000, is_first_chunk=first, ttfa_ms=ttfa)
+                    first = False
+
+    async def health_check(self) -> bool:
+        return bool(self.api_key)
+
+    @property
+    def avg_ttfa_ms(self) -> float:
+        return sum(self._latencies[-10:]) / len(self._latencies[-10:]) if self._latencies else 0.0
 ```
 
 **Why:**  
-WebSocket TTS starts returning audio in ~80–120ms (first chunk), vs EdgeTTS full-synthesis which takes 800–1200ms before playback starts. This alone drops perceived TTS latency by ~700ms.
+Cloud streaming over WebSocket delivers the first audio packet in ~80–120ms, providing the fastest possible turn-taking when connected to the internet.
 
 ---
 
-### Task 6.3 — Implement `PiperTTSProvider` (local)
+### Task 6.4 — Implement `ChatTTSProvider` (Conversational Nuance Mode)
 
 **What to do:**  
-Install Piper TTS binary and a voice model (e.g., `en_US-amy-medium`):
+Install ChatTTS:
 
 ```bash
-pip install piper-tts
+pip install ChatTTS
 ```
 
-Create `src/poiesis/voice/tts/piper.py`:
+Create `src/poiesis/voice/tts/chat_tts.py`:
 
 ```python
-class PiperTTSProvider(BaseTTSProvider):
-    async def synthesize(self, text: str) -> AsyncIterator[bytes]:
-        proc = await asyncio.create_subprocess_exec(
-            "piper", "--model", self.model_path, "--output-raw",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await proc.communicate(text.encode())
-        yield stdout  # raw PCM
+import time
+import asyncio
+from typing import AsyncIterator
+import ChatTTS
+from src.poiesis.voice/tts.base import BaseTTSProvider, AudioChunk
+
+class ChatTTSProvider(BaseTTSProvider):
+    """
+    Conversational Nuance Mode: Adds realistic laughter, breathing, and sighs.
+    Best suited for open chatter / roleplay (requires ~1.5GB VRAM).
+    """
+    def __init__(self, device: str = "cuda"):
+        self.chat = ChatTTS.Chat()
+        self.chat.load(compile=False, device=device)
+        self._latencies: list[float] = []
+
+    async def synthesize_stream(self, text: str) -> AsyncIterator[AudioChunk]:
+        t0 = time.perf_counter()
+        # Add conversational prompt tokens if desired
+        wavs = await asyncio.to_thread(self.chat.infer, [text], use_decoder=True)
+        ttfa = (time.perf_counter() - t0) * 1000.0
+        self._latencies.append(ttfa)
+
+        raw_pcm = (wavs[0] * 32767).astype("int16").tobytes()
+        yield AudioChunk(data=raw_pcm, sample_rate=24000, is_first_chunk=True, ttfa_ms=ttfa)
+
+    async def health_check(self) -> bool:
+        return self.chat is not None
+
+    @property
+    def avg_ttfa_ms(self) -> float:
+        return sum(self._latencies[-10:]) / len(self._latencies[-10:]) if self._latencies else 0.0
 ```
 
 **Why:**  
-Piper is fully local, runs on CPU, and has < 100ms synthesis latency for short phrases on modern hardware. It's required for privacy mode and offline operation. It's not as natural as Aura but it's sufficient.
+Gives users with sufficient GPU power the option to experience uncannily human conversational inflections and emotional pauses.
 
 ---
 
-### Task 6.4 — Implement TTS router
+### Task 6.5 — Implement `PiperTTSProvider` (Ultra-Lightweight CPU Fallback)
 
 **What to do:**  
-Create `src/poiesis/voice/tts/router.py`. Route by mode (`cloud`, `local`, `auto`). In auto mode, use Aura if available, fall back to EdgeTTS (existing) or Piper.
-
-**Why:**  
-The pipeline should not care which TTS provider is active. Routing is centralized, testable, and fallback-safe.
+Create `src/poiesis/voice/tts/piper.py` wrapping the local Piper binary on CPU for battery-saving and minimum-hardware environments (<50MB RAM).
 
 ---
 
-### Task 6.5 — Measure TTFA for each TTS provider
+### Task 6.6 — Multi-Provider TTS Router (`config/tts.yaml`)
 
 **What to do:**  
-Create `tests/tts_harness/run_tts_benchmark.py`. Test 20 sentences of varying length (short: 5 words, medium: 15 words, long: 40 words). Record:
-- Time to first audio chunk (TTFA)
-- Total synthesis duration
-- Naturalness (subjective rating 1–5)
+Create `config/tts.yaml`:
 
-Compare: EdgeTTS vs Deepgram Aura vs Piper.
+```yaml
+tts:
+  # Mode: "local" | "cloud" | "nuance" | "edge" | "auto"
+  mode: "local"
 
-**Why:**  
-We need the real numbers. TTFA is user-perceived latency — the moment the agent "starts speaking." This directly impacts conversational naturalness.
+  local:
+    provider: "kokoro"
+    voice: "af_sarah"
+    speed: 1.0
+
+  cloud:
+    provider: "deepgram_aura"
+    model: "aura-asteria-en"
+    api_key: "${DEEPGRAM_API_KEY}"
+
+  nuance:
+    provider: "chat_tts"
+    device: "cuda"
+
+  edge:
+    provider: "piper"
+    model_path: "models/piper/en_US-amy-medium.onnx"
+```
+
+Create `src/poiesis/voice/tts/router.py` to route dynamically and fall back automatically from Cloud to Kokoro, and from Kokoro to Piper if resources are constrained.
+
+---
+
+### Task 6.7 — Benchmark TTFA and Audio Quality Across Providers
+
+**What to do:**  
+Run `tests/tts_harness/run_tts_benchmark.py`:
+- Test 20 utterances across short (5 words), medium (15 words), and complex entity sentences (emails, dates).
+- Measure TTFA (Time to First Audio Chunk).
+- Measure RTF (Real-Time Factor).
+- Verify numerical and date pronunciation accuracy.
+
+Output: `tests/tts_harness/reports/tts_benchmark_results.json`.
 
 ---
 
@@ -1939,11 +2105,12 @@ src/poiesis/
 │   │   ├── cactus.py        # NEW: CactusSTTProvider (edge, min hardware)
 │   │   └── router.py        # NEW: STTRouter (4-tier: cloud/local/edge/auto)
 │   ├── tts/
-│   │   ├── base.py          # NEW: BaseTTSProvider
-│   │   ├── edge.py          # REFACTORED: EdgeTTSProvider (existing)
-│   │   ├── deepgram_aura.py # NEW: DeepgramAuraTTSProvider
-│   │   ├── piper.py         # NEW: PiperTTSProvider
-│   │   └── router.py        # NEW: TTSRouter
+│   │   ├── base.py          # NEW: BaseTTSProvider, AudioChunk
+│   │   ├── kokoro.py        # NEW: KokoroTTSProvider (Hugging Face / ONNX, <50ms)
+│   │   ├── chat_tts.py      # NEW: ChatTTSProvider (Conversational nuance mode)
+│   │   ├── deepgram_aura.py # NEW: DeepgramAuraTTSProvider (Cloud WebSocket streaming)
+│   │   ├── piper.py         # NEW: PiperTTSProvider (Ultra-lightweight CPU fallback)
+│   │   └── router.py        # NEW: TTSRouter (local, cloud, nuance, edge, auto)
 │   ├── backchannel.py       # NEW: natural human vocal backchannels
 │   ├── fillers.py           # NEW: contextual filler phrases
 │   └── turn.py              # NEW: TurnCancellationManager
