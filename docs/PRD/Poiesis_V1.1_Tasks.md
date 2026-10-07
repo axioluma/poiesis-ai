@@ -1758,23 +1758,51 @@ Chimes and beeps break conversational suspension of disbelief and make users fee
 
 ---
 
-### Task 7.3 — Implement contextual filler phrases
+### Task 7.3 — Laya-Driven Contextual Fillers & Thinking Cues
 
 **What to do:**  
-Create `src/poiesis/voice/fillers.py`. Define per-tool filler phrases:
+Update `src/poiesis/voice/fillers.py`. Instead of relying on a static, dumb timer, **Laya's `ClassificationDecision.filler_action` dynamically drives filler behavior**:
 
 ```python
+from src.poiesis.classifier.schemas import FillerChoice
+
 TOOL_FILLERS = {
-    "search_email": ["Let me check your emails…", "Checking your inbox…"],
-    "schedule_event": ["Adding that to your calendar…", "One second…"],
-    "default": ["Got it…", "On it…", "Sure…"],
+    "search_email": ["Let me check your emails…", "Looking through your inbox…"],
+    "get_calendar": ["Checking your calendar…", "Looking at today's schedule…"],
+    "default": ["One moment…", "Looking into that…", "Let's see…"]
 }
+
+class ContextualFillerManager:
+    def __init__(self, playback: AudioPlayback):
+        self.playback = playback
+        self._active_filler_task: asyncio.Task | None = None
+
+    async def handle_laya_filler(self, filler_action: FillerChoice, action_name: str, turn_id: str):
+        if filler_action == FillerChoice.NONE:
+            return  # Fast path; speech will start immediately without filler
+
+        if filler_action == FillerChoice.VOCAL_ACK:
+            # Emit instant conversational backchannel ("Mm-hmm", "Right") in <50ms
+            await self.playback.play_backchannel()
+            return
+
+        if filler_action == FillerChoice.THINKING_FILLER:
+            # Domain-specific vocal thinking phrase for tools that take >800ms
+            phrases = TOOL_FILLERS.get(action_name, TOOL_FILLERS["default"])
+            selected_phrase = random.choice(phrases)
+            self._active_filler_task = asyncio.create_task(
+                self.playback.speak_cancellable(selected_phrase, turn_id)
+            )
+
+    def cancel_filler(self):
+        if self._active_filler_task and not self._active_filler_task.done():
+            self._active_filler_task.cancel()
 ```
 
-In the pipeline, start a 1.5-second timer after STT endpoint. If the LLM/tool hasn't responded by 1.5s, play a random filler. Stop the filler immediately when the real response arrives.
+When the LLM first token arrives or the tool finishes, `cancel_filler()` halts any ongoing filler phrase immediately.
 
 **Why:**  
-Silence > 1.5 seconds feels like the agent froze. A filler (even a generic "Got it…") maintains the conversational flow. This is especially critical for tool calls that hit external APIs.
+Laya knows the user's intent within 25ms of speech ending. By letting Laya decide whether a filler is necessary (and which domain it belongs to), we replace generic 1.5s silence timeouts with purposeful, natural conversational speech.
 
 ---
 
@@ -1803,6 +1831,47 @@ Create `tests/voice_harness/test_bargein.py`. Script: agent starts playing a 10-
 
 **Why:**  
 Barge-in responsiveness is core to natural conversation. 200ms is the threshold below which interruption feels immediate. If it's > 500ms, the user feels they're fighting the agent.
+
+---
+
+### Task 7.6 — Acoustic Echo Cancellation (AEC) for Hands-Free Laptop Speaker Use
+
+**What to do:**  
+Create `src/poiesis/voice/aec.py`. Integrate WebRTC AEC3 signal processing (`webrtc-audio-processing` or native loopback subtraction):
+
+```bash
+pip install webrtc-audio-processing
+```
+
+```python
+from webrtc_audio_processing import AudioProcessor
+
+class AcousticEchoCanceller:
+    """
+    Subtracts speaker playback audio (reference) from microphone input (capture).
+    Prevents assistant from hearing its own voice and triggering false barge-in.
+    """
+    def __init__(self, sample_rate: int = 16000):
+        self.processor = AudioProcessor(
+            enable_aec=True,
+            enable_ns=True,       # Noise suppression
+            enable_agc=True,      # Automatic gain control
+            sample_rate=sample_rate
+        )
+
+    def feed_playback_reference(self, playback_chunk: bytes):
+        """Pass the audio currently going to the physical speakers."""
+        self.processor.process_reverse_stream(playback_chunk)
+
+    def process_mic_capture(self, mic_chunk: bytes) -> bytes:
+        """Process microphone audio and remove acoustic echo bleed."""
+        return self.processor.process_stream(mic_chunk)
+```
+
+In `AudioCapture` (`src/poiesis/voice/audio.py`), pipe raw recorded frames through `AcousticEchoCanceller.process_mic_capture()` before handing them to Silero VAD.
+
+**Why:**  
+Without AEC, the assistant's voice coming out of the laptop speakers bleeds into the microphone, causing Silero VAD to falsely trigger a barge-in event. The assistant interrupts itself mid-sentence. AEC enables genuine, hands-free speakerphone operation without headphones.
 
 ---
 
@@ -2112,7 +2181,8 @@ src/poiesis/
 │   │   ├── piper.py         # NEW: PiperTTSProvider (Ultra-lightweight CPU fallback)
 │   │   └── router.py        # NEW: TTSRouter (local, cloud, nuance, edge, auto)
 │   ├── backchannel.py       # NEW: natural human vocal backchannels
-│   ├── fillers.py           # NEW: contextual filler phrases
+│   ├── fillers.py           # NEW: contextual filler phrases (Laya-driven)
+│   ├── aec.py               # NEW: Acoustic Echo Cancellation (WebRTC AEC3)
 │   └── turn.py              # NEW: TurnCancellationManager
 ├── config/
 │   └── voice.py             # UPDATED: stt_endpointing_ms, provider mode
