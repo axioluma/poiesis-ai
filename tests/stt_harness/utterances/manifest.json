@@ -1,0 +1,1037 @@
+[
+  {
+    "id": "ut001",
+    "file": "ut001.wav",
+    "transcript": "Set a timer for five minutes",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 2.736
+  },
+  {
+    "id": "ut002",
+    "file": "ut002.wav",
+    "transcript": "Mute the volume",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.016
+  },
+  {
+    "id": "ut003",
+    "file": "ut003.wav",
+    "transcript": "Lower the volume by ten percent",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 2.832
+  },
+  {
+    "id": "ut004",
+    "file": "ut004.wav",
+    "transcript": "Turn up the audio",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.112
+  },
+  {
+    "id": "ut005",
+    "file": "ut005.wav",
+    "transcript": "Stop the playback",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 2.184
+  },
+  {
+    "id": "ut006",
+    "file": "ut006.wav",
+    "transcript": "Pause the music",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 1.992
+  },
+  {
+    "id": "ut007",
+    "file": "ut007.wav",
+    "transcript": "Resume playback",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.136
+  },
+  {
+    "id": "ut008",
+    "file": "ut008.wav",
+    "transcript": "Check battery level",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 2.16
+  },
+  {
+    "id": "ut009",
+    "file": "ut009.wav",
+    "transcript": "What is my battery status",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.568
+  },
+  {
+    "id": "ut010",
+    "file": "ut010.wav",
+    "transcript": "Check WiFi connection",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 2.4
+  },
+  {
+    "id": "ut011",
+    "file": "ut011.wav",
+    "transcript": "Take a screenshot now",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 2.208
+  },
+  {
+    "id": "ut012",
+    "file": "ut012.wav",
+    "transcript": "Set brightness to eighty percent",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.832
+  },
+  {
+    "id": "ut013",
+    "file": "ut013.wav",
+    "transcript": "Unmute the sound",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 1.992
+  },
+  {
+    "id": "ut014",
+    "file": "ut014.wav",
+    "transcript": "Cancel the current timer",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.472
+  },
+  {
+    "id": "ut015",
+    "file": "ut015.wav",
+    "transcript": "Stop timer",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 1.944
+  },
+  {
+    "id": "ut016",
+    "file": "ut016.wav",
+    "transcript": "Yes schedule it",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 1.968
+  },
+  {
+    "id": "ut017",
+    "file": "ut017.wav",
+    "transcript": "Confirm",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 1.872
+  },
+  {
+    "id": "ut018",
+    "file": "ut018.wav",
+    "transcript": "Cancel that",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 1.872
+  },
+  {
+    "id": "ut019",
+    "file": "ut019.wav",
+    "transcript": "Never mind",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 1.872
+  },
+  {
+    "id": "ut020",
+    "file": "ut020.wav",
+    "transcript": "Who are you",
+    "category": "short_command",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 1.872
+  },
+  {
+    "id": "ut021",
+    "file": "ut021.wav",
+    "transcript": "Schedule a meeting with Sarah tomorrow at three PM",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.72
+  },
+  {
+    "id": "ut022",
+    "file": "ut022.wav",
+    "transcript": "Find an open slot on Thursday afternoon for deep work",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.888
+  },
+  {
+    "id": "ut023",
+    "file": "ut023.wav",
+    "transcript": "Reschedule my team sync tomorrow to four PM",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.744
+  },
+  {
+    "id": "ut024",
+    "file": "ut024.wav",
+    "transcript": "Cancel my afternoon appointment with Dr Mehta",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.456
+  },
+  {
+    "id": "ut025",
+    "file": "ut025.wav",
+    "transcript": "What events do I have scheduled for this Friday",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.24
+  },
+  {
+    "id": "ut026",
+    "file": "ut026.wav",
+    "transcript": "Remind me to buy groceries tomorrow at ten AM",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.744
+  },
+  {
+    "id": "ut027",
+    "file": "ut027.wav",
+    "transcript": "Set a reminder to drink water in thirty minutes",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.6
+  },
+  {
+    "id": "ut028",
+    "file": "ut028.wav",
+    "transcript": "Postpone my medication reminder by fifteen minutes",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.888
+  },
+  {
+    "id": "ut029",
+    "file": "ut029.wav",
+    "transcript": "Add a high priority task to review the security architecture",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.416
+  },
+  {
+    "id": "ut030",
+    "file": "ut030.wav",
+    "transcript": "Mark the database migration task as completed",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.696
+  },
+  {
+    "id": "ut031",
+    "file": "ut031.wav",
+    "transcript": "Complete the quarterly financial audit task",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.456
+  },
+  {
+    "id": "ut032",
+    "file": "ut032.wav",
+    "transcript": "Check off the database migration task from my list",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.744
+  },
+  {
+    "id": "ut033",
+    "file": "ut033.wav",
+    "transcript": "Show me all high priority tasks due today",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.408
+  },
+  {
+    "id": "ut034",
+    "file": "ut034.wav",
+    "transcript": "Clear out all completed tasks from my to-do list",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.696
+  },
+  {
+    "id": "ut035",
+    "file": "ut035.wav",
+    "transcript": "Add cycling at six PM every day starting tomorrow",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.032
+  },
+  {
+    "id": "ut036",
+    "file": "ut036.wav",
+    "transcript": "Schedule daily meditation at seven AM on weekdays",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.032
+  },
+  {
+    "id": "ut037",
+    "file": "ut037.wav",
+    "transcript": "Pause my daily morning exercise routine",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.408
+  },
+  {
+    "id": "ut038",
+    "file": "ut038.wav",
+    "transcript": "Resume my evening reading routine",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 2.784
+  },
+  {
+    "id": "ut039",
+    "file": "ut039.wav",
+    "transcript": "Change my cycling routine time to seven PM",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.648
+  },
+  {
+    "id": "ut040",
+    "file": "ut040.wav",
+    "transcript": "Read the latest email from Rahul about the project",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.816
+  },
+  {
+    "id": "ut041",
+    "file": "ut041.wav",
+    "transcript": "Check if Sarah sent an email about the contract",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.504
+  },
+  {
+    "id": "ut042",
+    "file": "ut042.wav",
+    "transcript": "Draft an email to my professor asking for an assignment extension",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.368
+  },
+  {
+    "id": "ut043",
+    "file": "ut043.wav",
+    "transcript": "Reply to Rahul saying Friday at three PM works for me",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 4.296
+  },
+  {
+    "id": "ut044",
+    "file": "ut044.wav",
+    "transcript": "Send the drafted email to Professor Johnson",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.408
+  },
+  {
+    "id": "ut045",
+    "file": "ut045.wav",
+    "transcript": "Remember that my favorite drink is iced almond latte",
+    "category": "medium_sentence",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.768
+  },
+  {
+    "id": "ut046",
+    "file": "ut046.wav",
+    "transcript": "Send an email to John about the report and remind me to follow up in two days",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.992
+  },
+  {
+    "id": "ut047",
+    "file": "ut047.wav",
+    "transcript": "Schedule a design review tomorrow at two PM and invite Sarah and Alex",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.92
+  },
+  {
+    "id": "ut048",
+    "file": "ut048.wav",
+    "transcript": "Add a task to prepare the slide deck and set a reminder for tomorrow morning at nine",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 5.448
+  },
+  {
+    "id": "ut049",
+    "file": "ut049.wav",
+    "transcript": "Check my inbox for messages from the accounting team and read the most recent one",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.992
+  },
+  {
+    "id": "ut050",
+    "file": "ut050.wav",
+    "transcript": "Find two free hours tomorrow afternoon and book a deep work block for coding",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.776
+  },
+  {
+    "id": "ut051",
+    "file": "ut051.wav",
+    "transcript": "Mark the documentation task as finished and show me what else is left for today",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 5.232
+  },
+  {
+    "id": "ut052",
+    "file": "ut052.wav",
+    "transcript": "Postpone my afternoon sync to Friday and notify Rahul via email about the change",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.784
+  },
+  {
+    "id": "ut053",
+    "file": "ut053.wav",
+    "transcript": "Set the volume to forty percent, lower the brightness to sixty, and take a screenshot",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.616
+  },
+  {
+    "id": "ut054",
+    "file": "ut054.wav",
+    "transcript": "Create a recurring task to backup the server every Sunday evening at eleven PM",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 5.664
+  },
+  {
+    "id": "ut055",
+    "file": "ut055.wav",
+    "transcript": "Search my calendar for next week's client calls and summarize the agenda for each",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.4
+  },
+  {
+    "id": "ut056",
+    "file": "ut056.wav",
+    "transcript": "Draft a reply to the product manager explaining that the feature release is on schedule",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.304
+  },
+  {
+    "id": "ut057",
+    "file": "ut057.wav",
+    "transcript": "Add three subtasks for the project launch: testing, documentation, and customer deployment",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 6.528
+  },
+  {
+    "id": "ut058",
+    "file": "ut058.wav",
+    "transcript": "Update my preference to dark mode and remind me to review screen settings later",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.064
+  },
+  {
+    "id": "ut059",
+    "file": "ut059.wav",
+    "transcript": "Find the email from Priya regarding the budget proposal and reply that it is approved",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.352
+  },
+  {
+    "id": "ut060",
+    "file": "ut060.wav",
+    "transcript": "Clear all completed items from my task list and tell me how many open tasks remain",
+    "category": "long_compound",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 5.688
+  },
+  {
+    "id": "ut061",
+    "file": "ut061.wav",
+    "transcript": "Call plus one four one five five five five zero one nine nine",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.136
+  },
+  {
+    "id": "ut062",
+    "file": "ut062.wav",
+    "transcript": "Transfer five hundred and twenty five dollars to savings account number four eight two",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.208
+  },
+  {
+    "id": "ut063",
+    "file": "ut063.wav",
+    "transcript": "Send an email to alex dot smith at example dot com with subject status update",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.736
+  },
+  {
+    "id": "ut064",
+    "file": "ut064.wav",
+    "transcript": "Open github dot com slash aither project in the default browser",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.632
+  },
+  {
+    "id": "ut065",
+    "file": "ut065.wav",
+    "transcript": "Deploy the Kubernetes cluster to AWS using Terraform and Helm charts",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 5.568
+  },
+  {
+    "id": "ut066",
+    "file": "ut066.wav",
+    "transcript": "Run pytest with coverage on the poiesis repository and print the summary",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.92
+  },
+  {
+    "id": "ut067",
+    "file": "ut067.wav",
+    "transcript": "Check the SQLite database schema for the calendar events table columns",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.968
+  },
+  {
+    "id": "ut068",
+    "file": "ut068.wav",
+    "transcript": "Schedule a conference call with Priya, Xiao, and Alejandro on Wednesday",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.112
+  },
+  {
+    "id": "ut069",
+    "file": "ut069.wav",
+    "transcript": "Search email from Siobhan regarding the Q3 product roadmap milestone",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.968
+  },
+  {
+    "id": "ut070",
+    "file": "ut070.wav",
+    "transcript": "Verify that IPv6 is enabled on interface eth0 with MTU fifteen hundred",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 6.384
+  },
+  {
+    "id": "ut071",
+    "file": "ut071.wav",
+    "transcript": "Invoice number nine thousand four hundred and twelve is overdue by twenty three days",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.352
+  },
+  {
+    "id": "ut072",
+    "file": "ut072.wav",
+    "transcript": "My appointment is at suite seven hundred and thirty four on the twelfth floor",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.632
+  },
+  {
+    "id": "ut073",
+    "file": "ut073.wav",
+    "transcript": "Calculate sixty four multiplied by two hundred and fifty six",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.584
+  },
+  {
+    "id": "ut074",
+    "file": "ut074.wav",
+    "transcript": "Connect to PostgreSQL server at db dot internal dot corp port five four three two",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.736
+  },
+  {
+    "id": "ut075",
+    "file": "ut075.wav",
+    "transcript": "Look up flight AA one zero four departing from JFK to Heathrow at eight PM",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 6.12
+  },
+  {
+    "id": "ut076",
+    "file": "ut076.wav",
+    "transcript": "Set alarm for zero six hundred hours tomorrow morning",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.888
+  },
+  {
+    "id": "ut077",
+    "file": "ut077.wav",
+    "transcript": "Download dataset version two point four point one from Hugging Face hub",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.776
+  },
+  {
+    "id": "ut078",
+    "file": "ut078.wav",
+    "transcript": "Reboot the virtual machine with instance ID i dash zero a b c d twelve",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.376
+  },
+  {
+    "id": "ut079",
+    "file": "ut079.wav",
+    "transcript": "Remember my employee badge number is E X dash eight seven nine zero",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.776
+  },
+  {
+    "id": "ut080",
+    "file": "ut080.wav",
+    "transcript": "Add doctor's appointment on November twenty second at eleven thirty AM",
+    "category": "edge_case",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 4.992
+  },
+  {
+    "id": "ut081",
+    "file": "ut081.wav",
+    "transcript": "Organise a team catch-up for Thursday morning please",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-GB-RyanNeural",
+    "duration_seconds": 3.936
+  },
+  {
+    "id": "ut082",
+    "file": "ut082.wav",
+    "transcript": "Could you please check my diary for tomorrow afternoon",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-GB-SoniaNeural",
+    "duration_seconds": 3.48
+  },
+  {
+    "id": "ut083",
+    "file": "ut083.wav",
+    "transcript": "Postpone the meeting by half an hour if everyone agrees",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-GB-RyanNeural",
+    "duration_seconds": 3.984
+  },
+  {
+    "id": "ut084",
+    "file": "ut084.wav",
+    "transcript": "Draft a quick note to the finance department about the expenditure",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-GB-SoniaNeural",
+    "duration_seconds": 4.248
+  },
+  {
+    "id": "ut085",
+    "file": "ut085.wav",
+    "transcript": "Kindly schedule a sync with the Bangalore team for five PM today",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-IN-PrabhatNeural",
+    "duration_seconds": 5.256
+  },
+  {
+    "id": "ut086",
+    "file": "ut086.wav",
+    "transcript": "Please remind me to submit the progress report before leaving office",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-IN-NeerjaNeural",
+    "duration_seconds": 5.088
+  },
+  {
+    "id": "ut087",
+    "file": "ut087.wav",
+    "transcript": "Did we receive any update from the client regarding the contract",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-IN-PrabhatNeural",
+    "duration_seconds": 4.92
+  },
+  {
+    "id": "ut088",
+    "file": "ut088.wav",
+    "transcript": "Add a reminder to call my mother at eight o'clock in the evening",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-IN-NeerjaNeural",
+    "duration_seconds": 4.776
+  },
+  {
+    "id": "ut089",
+    "file": "ut089.wav",
+    "transcript": "G'day, can you check what meetings I have lined up today",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-AU-NatashaNeural",
+    "duration_seconds": 4.2
+  },
+  {
+    "id": "ut090",
+    "file": "ut090.wav",
+    "transcript": "Set a reminder to grab a coffee before the presentation starts",
+    "category": "accented_speech",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-AU-NatashaNeural",
+    "duration_seconds": 4.632
+  },
+  {
+    "id": "ut091",
+    "file": "ut091.wav",
+    "transcript": "Set a timer for ten minutes while I finish this code",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.744
+  },
+  {
+    "id": "ut092",
+    "file": "ut092.wav",
+    "transcript": "Turn down the volume please it is too loud in here",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.504
+  },
+  {
+    "id": "ut093",
+    "file": "ut093.wav",
+    "transcript": "Schedule sync with engineering tomorrow at eleven",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.816
+  },
+  {
+    "id": "ut094",
+    "file": "ut094.wav",
+    "transcript": "Create a task to buy groceries after work today",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.624
+  },
+  {
+    "id": "ut095",
+    "file": "ut095.wav",
+    "transcript": "Check if there are any unread emails in my inbox",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.72
+  },
+  {
+    "id": "ut096",
+    "file": "ut096.wav",
+    "transcript": "Mute the microphone right now",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 2.616
+  },
+  {
+    "id": "ut097",
+    "file": "ut097.wav",
+    "transcript": "Add workout routine at six PM every Monday and Wednesday",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.512
+  },
+  {
+    "id": "ut098",
+    "file": "ut098.wav",
+    "transcript": "What is the battery percentage on my device",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.456
+  },
+  {
+    "id": "ut099",
+    "file": "ut099.wav",
+    "transcript": "Mark all pending items from yesterday as complete",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.792
+  },
+  {
+    "id": "ut100",
+    "file": "ut100.wav",
+    "transcript": "Draft an email to Rahul regarding the sprint retrospective",
+    "category": "noisy_variant",
+    "emotion_ground_truth": "neutral",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 4.248
+  },
+  {
+    "id": "ut101",
+    "file": "ut101.wav",
+    "transcript": "I already told you to cancel that meeting",
+    "category": "frustrated_command",
+    "emotion_ground_truth": "frustrated",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 2.76
+  },
+  {
+    "id": "ut102",
+    "file": "ut102.wav",
+    "transcript": "Why is the volume still so loud after I asked you to lower it",
+    "category": "frustrated_command",
+    "emotion_ground_truth": "frustrated",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.816
+  },
+  {
+    "id": "ut103",
+    "file": "ut103.wav",
+    "transcript": "Stop doing that right now and listen to what I said",
+    "category": "frustrated_command",
+    "emotion_ground_truth": "frustrated",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.168
+  },
+  {
+    "id": "ut104",
+    "file": "ut104.wav",
+    "transcript": "This is the third time I am asking you to delete that task",
+    "category": "frustrated_command",
+    "emotion_ground_truth": "frustrated",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.6
+  },
+  {
+    "id": "ut105",
+    "file": "ut105.wav",
+    "transcript": "Quickly send an email to Rahul saying I am running late",
+    "category": "rushed_command",
+    "emotion_ground_truth": "rushed",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.144
+  },
+  {
+    "id": "ut106",
+    "file": "ut106.wav",
+    "transcript": "Hurry up and set a timer for two minutes before the water boils",
+    "category": "rushed_command",
+    "emotion_ground_truth": "rushed",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 3.264
+  },
+  {
+    "id": "ut107",
+    "file": "ut107.wav",
+    "transcript": "Fast forward ten seconds and mute the sound immediately",
+    "category": "rushed_command",
+    "emotion_ground_truth": "rushed",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 3.288
+  },
+  {
+    "id": "ut108",
+    "file": "ut108.wav",
+    "transcript": "Tell me what my next meeting is right now I have to jump on",
+    "category": "rushed_command",
+    "emotion_ground_truth": "rushed",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.072
+  },
+  {
+    "id": "ut109",
+    "file": "ut109.wav",
+    "transcript": "Great news the production deployment was completely successful",
+    "category": "excited_command",
+    "emotion_ground_truth": "excited",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 3.672
+  },
+  {
+    "id": "ut110",
+    "file": "ut110.wav",
+    "transcript": "Awesome job, book a celebration dinner for tonight at eight PM",
+    "category": "excited_command",
+    "emotion_ground_truth": "excited",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 4.248
+  },
+  {
+    "id": "ut111",
+    "file": "ut111.wav",
+    "transcript": "We finally closed the enterprise deal, add a celebration task",
+    "category": "excited_command",
+    "emotion_ground_truth": "excited",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 4.176
+  },
+  {
+    "id": "ut112",
+    "file": "ut112.wav",
+    "transcript": "Play some soothing ambient music please, I need to relax",
+    "category": "calm_command",
+    "emotion_ground_truth": "calm",
+    "voice": "en-US-JennyNeural",
+    "duration_seconds": 5.352
+  },
+  {
+    "id": "ut113",
+    "file": "ut113.wav",
+    "transcript": "Take a deep breath and tell me my agenda for this quiet evening",
+    "category": "calm_command",
+    "emotion_ground_truth": "calm",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.328
+  },
+  {
+    "id": "ut114",
+    "file": "ut114.wav",
+    "transcript": "Show me my tasks for this weekend whenever you are ready",
+    "category": "calm_command",
+    "emotion_ground_truth": "calm",
+    "voice": "en-US-AriaNeural",
+    "duration_seconds": 4.656
+  },
+  {
+    "id": "ut115",
+    "file": "ut115.wav",
+    "transcript": "Turn off all alarms and let me rest peacefully until tomorrow",
+    "category": "calm_command",
+    "emotion_ground_truth": "calm",
+    "voice": "en-US-GuyNeural",
+    "duration_seconds": 5.304
+  }
+]

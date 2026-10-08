@@ -5,6 +5,8 @@ Sets is_active=False on routine and marks scheduler job as paused.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from pydantic import BaseModel, Field, AliasChoices
+
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -18,6 +20,19 @@ from poiesis.tools.routines.common import (
 )
 
 logger = get_logger("tools.routines.pause")
+
+
+class PauseRoutineInput(BaseModel):
+    routine_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("routine_id", "id"),
+        description="The unique ID of the routine to pause.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "routine_name", "query"),
+        description="Search routine by title to pause.",
+    )
 
 
 async def pause_routine(
@@ -84,10 +99,20 @@ class PauseRoutineTool(BaseTool):
         title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
-        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await pause_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
+            raw_payload = dict(kwargs)
+            if routine_id is not None:
+                raw_payload["routine_id"] = routine_id
+            if title is not None:
+                raw_payload["title"] = title
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            validated = PauseRoutineInput.model_validate(raw_payload)
+
+            clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
+            search_title = validated.title
+
+            routine = await pause_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
             return ToolResult(
                 status="success",
                 data={

@@ -4,7 +4,7 @@ Provides single task deletion (Tier 3) and bulk deletion (Tier 4 with confirmati
 """
 import json
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -18,6 +18,37 @@ from poiesis.tools.tasks.common import (
 )
 
 logger = get_logger("tools.tasks.delete")
+
+
+class DeleteTaskInput(BaseModel):
+    task_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("task_id", "id"),
+        description="The unique ID of the task to delete.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "task", "task_name", "query"),
+        description="Search task by title to delete.",
+    )
+
+
+class BulkDeleteTasksInput(BaseModel):
+    ids: Optional[Union[List[str], str]] = Field(
+        None,
+        validation_alias=AliasChoices("ids", "task_ids", "id_list"),
+        description="List of task IDs to delete.",
+    )
+    status: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("status", "state", "filter"),
+        description="Optional status to delete all tasks with that status (use 'done' to clear completed/finished tasks).",
+    )
+    all_tasks: Union[bool, str] = Field(
+        False,
+        validation_alias=AliasChoices("all_tasks", "all", "clear_all"),
+        description="Set to true to delete all tasks.",
+    )
 
 
 async def delete_task(
@@ -142,12 +173,19 @@ class DeleteTaskTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            await delete_task(task_id=task_id, title=title, db=self.db)
+            raw_payload = dict(kwargs)
+            if task_id is not None:
+                raw_payload["task_id"] = task_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = DeleteTaskInput.model_validate(raw_payload)
+
+            await delete_task(task_id=validated.task_id, title=validated.title, db=self.db)
             return ToolResult(
                 status="success",
                 data={
-                    "task_id": task_id,
-                    "title": title,
+                    "task_id": validated.task_id,
+                    "title": validated.title,
                     "message": "Task deleted successfully.",
                 },
             )
@@ -198,7 +236,16 @@ class BulkDeleteTasksTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            count = await bulk_delete_tasks(ids=ids, status=status, all_tasks=all_tasks, db=self.db)
+            raw_payload = dict(kwargs)
+            if ids is not None:
+                raw_payload["ids"] = ids
+            if status is not None:
+                raw_payload["status"] = status
+            if "all_tasks" not in raw_payload and all_tasks is not None:
+                raw_payload["all_tasks"] = all_tasks
+            validated = BulkDeleteTasksInput.model_validate(raw_payload)
+
+            count = await bulk_delete_tasks(ids=validated.ids, status=validated.status, all_tasks=validated.all_tasks, db=self.db)
             return ToolResult(
                 status="success",
                 data={

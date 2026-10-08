@@ -4,6 +4,8 @@ Removes a routine and cancels its associated scheduler job.
 """
 from typing import Any, Dict, Optional
 
+from pydantic import BaseModel, Field, AliasChoices
+
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -11,6 +13,19 @@ from poiesis.observability.logging import get_logger
 from poiesis.tools.routines.common import RoutineNotFoundError, get_db, resolve_routine_by_id_or_title
 
 logger = get_logger("tools.routines.delete")
+
+
+class DeleteRoutineInput(BaseModel):
+    routine_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("routine_id", "id"),
+        description="The unique ID of the routine to delete.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "routine_name", "query"),
+        description="Search routine by title to delete.",
+    )
 
 
 async def delete_routine(
@@ -69,10 +84,20 @@ class DeleteRoutineTool(BaseTool):
         title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
-        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            await delete_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
+            raw_payload = dict(kwargs)
+            if routine_id is not None:
+                raw_payload["routine_id"] = routine_id
+            if title is not None:
+                raw_payload["title"] = title
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            validated = DeleteRoutineInput.model_validate(raw_payload)
+
+            clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
+            search_title = validated.title
+
+            await delete_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
             return ToolResult(
                 status="success",
                 data={

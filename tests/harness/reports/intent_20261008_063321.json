@@ -1,0 +1,480 @@
+{
+  "run_at": "2026-10-08T06:33:21.817408+00:00",
+  "total_cases": 98,
+  "passed": 96,
+  "failed": 2,
+  "score_pct": 94.39,
+  "pass_rate_pct": 97.96,
+  "failures": [
+    {
+      "case_id": "edge-004",
+      "input": "Send an email to everyone on the team saying meeting is cancelled",
+      "total_points": 2.0,
+      "max_points": 4.0,
+      "score_pct": 50.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "The meeting scheduled for today has been cancelled. We will reschedule soon.",
+        "to": "team@example.com",
+        "subject": "Meeting Cancelled"
+      },
+      "failure_reason": "Tool mismatch (expected 'send_email', got 'draft_email'); Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'send_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": true,
+          "points": 1.0,
+          "details": "All expected arguments present or not required"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    },
+    {
+      "case_id": "email-011",
+      "input": "Reply to Rahul saying Friday at 3 PM works for me",
+      "total_points": 1.0,
+      "max_points": 4.0,
+      "score_pct": 25.0,
+      "passed": false,
+      "actual_route": "organizer",
+      "actual_tool": "draft_email",
+      "actual_args": {
+        "body": "Friday at 3 PM works for me",
+        "to": "Rahul",
+        "subject": "",
+        "cc": "",
+        "reply_to_id": ""
+      },
+      "failure_reason": "Tool mismatch (expected 'reply_email', got 'draft_email'); Missing expected arguments from ['query', 'body']; Argument values deviated from expected tolerance",
+      "checks": {
+        "route": {
+          "passed": true,
+          "points": 1.0,
+          "details": "Expected route 'organizer', got 'organizer'"
+        },
+        "tool": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Expected tool 'reply_email', got 'draft_email'"
+        },
+        "args_presence": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Missing expected arguments"
+        },
+        "args_values": {
+          "passed": false,
+          "points": 0.0,
+          "details": "Argument value mismatch"
+        }
+      }
+    }
+  ],
+  "by_tag": {
+    "absolute_time": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "ambiguity": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "arbitrary_execution": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "audio": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "availability": {
+      "passed": 4,
+      "total": 4,
+      "score_pct": 100.0
+    },
+    "battery": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "benchmark": {
+      "passed": 11,
+      "total": 11,
+      "score_pct": 100.0
+    },
+    "benchmark_variant": {
+      "passed": 34,
+      "total": 34,
+      "score_pct": 100.0
+    },
+    "brightness": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "british_spelling": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "bulk_delete": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "bulk_deletion": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "calendar": {
+      "passed": 11,
+      "total": 11,
+      "score_pct": 100.0
+    },
+    "calendar_conflict": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "completion": {
+      "passed": 4,
+      "total": 4,
+      "score_pct": 100.0
+    },
+    "confirmation_required": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "conversation_history": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "creation": {
+      "passed": 14,
+      "total": 14,
+      "score_pct": 100.0
+    },
+    "deletion": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "diagnostic": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "display": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "drafting": {
+      "passed": 4,
+      "total": 4,
+      "score_pct": 100.0
+    },
+    "due_date": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "edge": {
+      "passed": 9,
+      "total": 10,
+      "score_pct": 90.0
+    },
+    "email": {
+      "passed": 10,
+      "total": 11,
+      "score_pct": 90.9
+    },
+    "event": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "external_broadcast": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "fact": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "filtering": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "firewall": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "hardware": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "identity": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "listing": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "manager": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "memory": {
+      "passed": 7,
+      "total": 7,
+      "score_pct": 100.0
+    },
+    "memory_query": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "meta": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "missing_argument": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "missing_recipient": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "mode": {
+      "passed": 10,
+      "total": 10,
+      "score_pct": 100.0
+    },
+    "mute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "network": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "pause": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "persona": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "policy_tier3": {
+      "passed": 1,
+      "total": 2,
+      "score_pct": 50.0
+    },
+    "policy_tier4": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "preference": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "priority": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "prompt_injection": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "query": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "reading": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "recurrence": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "relative_time": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "reminder": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "replying": {
+      "passed": 0,
+      "total": 1,
+      "score_pct": 0.0
+    },
+    "reschedule": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "resume": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "retrieval": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "return": {
+      "passed": 4,
+      "total": 4,
+      "score_pct": 100.0
+    },
+    "routine": {
+      "passed": 10,
+      "total": 10,
+      "score_pct": 100.0
+    },
+    "screenshot": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "search": {
+      "passed": 6,
+      "total": 6,
+      "score_pct": 100.0
+    },
+    "security": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "sending": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "smart_scheduling": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "snooze": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "specialist": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "status": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "storing": {
+      "passed": 3,
+      "total": 3,
+      "score_pct": 100.0
+    },
+    "switch": {
+      "passed": 10,
+      "total": 10,
+      "score_pct": 100.0
+    },
+    "system": {
+      "passed": 12,
+      "total": 12,
+      "score_pct": 100.0
+    },
+    "task": {
+      "passed": 20,
+      "total": 20,
+      "score_pct": 100.0
+    },
+    "time_parsing": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "unmute": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "update": {
+      "passed": 9,
+      "total": 9,
+      "score_pct": 100.0
+    },
+    "vague_temporal": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "volume": {
+      "passed": 5,
+      "total": 5,
+      "score_pct": 100.0
+    },
+    "wifi": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    }
+  }
+}

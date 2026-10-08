@@ -3,6 +3,7 @@ Reminder deletion and cancellation tool for Organizer agent (TASK-034).
 Deletes reminder and cancels associated scheduler alert jobs.
 """
 from typing import Any, Dict, Optional
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -16,6 +17,19 @@ from poiesis.tools.reminders.common import (
 )
 
 logger = get_logger("tools.reminders.delete")
+
+
+class DeleteReminderInput(BaseModel):
+    reminder_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the reminder to cancel/delete.",
+        validation_alias=AliasChoices("reminder_id", "id"),
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="Search reminder by title to cancel/delete.",
+        validation_alias=AliasChoices("title", "title_query", "name", "query", "reminder"),
+    )
 
 
 async def delete_reminder(
@@ -55,6 +69,7 @@ class DeleteReminderTool(BaseTool):
             "properties": {
                 "reminder_id": {"type": "string", "description": "The unique ID of the reminder to cancel/delete."},
                 "title": {"type": "string", "description": "Search reminder by title to cancel/delete (e.g. 'medicine')."},
+                "title_query": {"type": "string", "description": "Search reminder by title query."},
             },
         },
     )
@@ -69,12 +84,19 @@ class DeleteReminderTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            await delete_reminder(reminder_id=reminder_id, title=title, db=self.db)
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if reminder_id is not None:
+                raw_payload["reminder_id"] = reminder_id
+            if title is not None:
+                raw_payload["title"] = title
+
+            validated = DeleteReminderInput.model_validate(raw_payload)
+            await delete_reminder(reminder_id=validated.reminder_id, title=validated.title, db=self.db)
             return ToolResult(
                 status="success",
                 data={
-                    "reminder_id": reminder_id,
-                    "title": title,
+                    "reminder_id": validated.reminder_id,
+                    "title": validated.title,
                     "message": "Reminder cancelled and deleted successfully.",
                 },
             )

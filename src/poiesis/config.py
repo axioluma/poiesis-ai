@@ -52,6 +52,10 @@ class Settings(BaseSettings):
         default=True,
         description="Enable user interruption during playback. Set to False when using open speakers without headphones to prevent acoustic echo self-interruption.",
     )
+    STT_ENDPOINTING_MS: int = Field(
+        default=300,
+        description="Silence duration in ms before Deepgram finalizes utterance (empirical benchmark winner: 300ms)",
+    )
 
     # LLM Configuration
     LLM_PROVIDER: LLMProvider = Field(

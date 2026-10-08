@@ -526,6 +526,20 @@ class IntentRunner:
                 },
             ),
         ]
+
+        from pathlib import Path
+        org_path = Path(__file__).resolve().parent.parent.parent.parent / "src" / "poiesis" / "agents" / "organizer" / "prompts" / "organizer.txt"
+        if org_path.exists():
+            self.organizer_prompt = org_path.read_text(encoding="utf-8")
+        else:
+            self.organizer_prompt = "You are Kooki, the voice-first Organizer Specialist. Select and call the appropriate productivity tool with all arguments."
+
+        mgr_path = Path(__file__).resolve().parent.parent.parent.parent / "src" / "poiesis" / "manager" / "prompts" / "manager.txt"
+        if mgr_path.exists():
+            self.manager_prompt = mgr_path.read_text(encoding="utf-8")
+        else:
+            self.manager_prompt = "You are Kairo, the manager agent. Select and call the appropriate system tool with arguments."
+
         self.router = ManagerRouter(llm=self.llm)
 
     async def run_case(self, case: EvalTestCase) -> ScoringResult:
@@ -601,7 +615,7 @@ class IntentRunner:
             actual_route = "manager"
             resp = await self.llm.generate(
                 messages=[
-                    Message(role=Role.SYSTEM, content="You are the system manager. Select and call the appropriate system tool with arguments."),
+                    Message(role=Role.SYSTEM, content=self.manager_prompt),
                     Message(role=Role.USER, content=case.input),
                 ],
                 tools=self.manager_tools,
@@ -615,7 +629,15 @@ class IntentRunner:
             actual_route = "manager"
             resp = await self.llm.generate(
                 messages=[
-                    Message(role=Role.SYSTEM, content="You are the personal memory manager. Select and call the appropriate memory tool (store_memory, search_memory, update_memory, delete_memory)."),
+                    Message(
+                        role=Role.SYSTEM,
+                        content=(
+                            "You are the personal memory manager. Select and call the appropriate memory tool "
+                            "(store_memory, search_memory, update_memory, delete_memory). "
+                            "Note: To update a remembered fact or preference, use update_memory(query=..., new_content=...). "
+                            "To search or retrieve preferences or schedules, use search_memory(query=...)."
+                        ),
+                    ),
                     Message(role=Role.USER, content=case.input),
                 ],
                 tools=self.memory_tools,
@@ -629,7 +651,7 @@ class IntentRunner:
             actual_route = "organizer"
             resp = await self.llm.generate(
                 messages=[
-                    Message(role=Role.SYSTEM, content="You are the organizer specialist. Select and call the appropriate productivity tool with all arguments."),
+                    Message(role=Role.SYSTEM, content=self.organizer_prompt),
                     Message(role=Role.USER, content=case.input),
                 ],
                 tools=self.organizer_tools,

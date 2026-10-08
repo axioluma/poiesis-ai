@@ -5,6 +5,8 @@ Updates routine title, description, recurrence rule, or active status.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from pydantic import BaseModel, Field, AliasChoices, model_validator
+
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -20,6 +22,54 @@ from poiesis.tools.routines.common import (
 )
 
 logger = get_logger("tools.routines.update")
+
+
+class UpdateRoutineInput(BaseModel):
+    routine_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("routine_id", "id"),
+        description="The unique ID of the routine to update.",
+    )
+    title_query: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title_query", "query", "search", "routine_name"),
+        description="Search routine by title if ID is not known.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "new_title", "name"),
+        description="New title for the routine.",
+    )
+    description: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("description", "notes", "details"),
+        description="New description or notes.",
+    )
+    recurrence_rule: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("recurrence_rule", "rrule", "frequency", "schedule", "repeat"),
+        description="New recurrence rule (RRULE or natural language).",
+    )
+    time: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("time", "at", "start_time"),
+        description="New time of day, e.g. '8 AM'.",
+    )
+    is_active: Optional[bool] = Field(
+        None,
+        validation_alias=AliasChoices("is_active", "active", "enabled"),
+        description="Set active status (true/false).",
+    )
+
+    @model_validator(mode="after")
+    def combine_time_and_recurrence(self) -> "UpdateRoutineInput":
+        if self.time:
+            if self.recurrence_rule:
+                if self.time not in self.recurrence_rule:
+                    self.recurrence_rule = f"{self.recurrence_rule} at {self.time}"
+            else:
+                self.recurrence_rule = f"daily at {self.time}"
+        return self
 
 
 async def update_routine(
@@ -113,6 +163,7 @@ class UpdateRoutineTool(BaseTool):
                 "title_query": {"type": "string", "description": "Search routine by title if ID is not known."},
                 "title": {"type": "string", "description": "New title for the routine."},
                 "description": {"type": "string", "description": "New description or notes."},
+                "time": {"type": "string", "description": "New time of day for the routine (e.g. '19:00', '7 PM')."},
                 "recurrence_rule": {"type": "string", "description": "New recurrence rule (RRULE or natural language)."},
                 "is_active": {"type": "boolean", "description": "Set active status (true/false)."},
             },
@@ -129,19 +180,38 @@ class UpdateRoutineTool(BaseTool):
         title: Optional[str] = None,
         description: Optional[str] = None,
         recurrence_rule: Optional[str] = None,
+        time: Optional[str] = None,
         is_active: Optional[bool] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
-        search_query = title_query or kwargs.get("name") or kwargs.get("routine_name")
         try:
+            raw_payload = dict(kwargs)
+            if routine_id is not None:
+                raw_payload["routine_id"] = routine_id
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            if title is not None:
+                raw_payload["title"] = title
+            if description is not None:
+                raw_payload["description"] = description
+            if recurrence_rule is not None:
+                raw_payload["recurrence_rule"] = recurrence_rule
+            if time is not None:
+                raw_payload["time"] = time
+            if is_active is not None:
+                raw_payload["is_active"] = is_active
+            validated = UpdateRoutineInput.model_validate(raw_payload)
+
+            clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
+            search_query = validated.title_query
+
             routine = await update_routine(
                 routine_id=clean_id,
                 title_query=search_query,
-                title=title,
-                description=description,
-                recurrence_rule=recurrence_rule,
-                is_active=is_active,
+                title=validated.title,
+                description=validated.description,
+                recurrence_rule=validated.recurrence_rule,
+                is_active=validated.is_active,
                 db=self.db,
                 **kwargs,
             )

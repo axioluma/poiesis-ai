@@ -4,6 +4,7 @@ Updates the priority level of an existing task.
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -13,6 +14,24 @@ from poiesis.observability.logging import get_logger
 from poiesis.tools.tasks.common import InvalidTaskError, TaskNotFoundError, get_db, resolve_task_by_id_or_title
 
 logger = get_logger("tools.tasks.prioritize")
+
+
+class PrioritizeTaskInput(BaseModel):
+    priority: Union[Priority, str] = Field(
+        Priority.HIGH,
+        validation_alias=AliasChoices("priority", "importance", "level"),
+        description="New priority level.",
+    )
+    task_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("task_id", "id"),
+        description="The unique ID of the task.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "task", "task_name", "query"),
+        description="Search task by title.",
+    )
 
 
 async def set_priority(
@@ -74,13 +93,22 @@ class PrioritizeTaskTool(BaseTool):
 
     async def execute(
         self,
-        priority: str,
+        priority: Optional[str] = None,
         task_id: Optional[str] = None,
         title: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            task = await set_priority(task_id=task_id, title=title, priority=priority, db=self.db)
+            raw_payload = dict(kwargs)
+            if priority is not None:
+                raw_payload["priority"] = priority
+            if task_id is not None:
+                raw_payload["task_id"] = task_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = PrioritizeTaskInput.model_validate(raw_payload)
+
+            task = await set_priority(task_id=validated.task_id, title=validated.title, priority=validated.priority, db=self.db)
             return ToolResult(
                 status="success",
                 data={

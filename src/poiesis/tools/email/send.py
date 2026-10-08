@@ -4,7 +4,7 @@ Sends an existing draft or direct message via SMTP (Tier 3 High Risk - requires 
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -23,10 +23,26 @@ logger = get_logger("tools.email.send")
 
 
 class SendEmailInput(BaseModel):
-    draft_id: Optional[str] = Field(default=None, description="The unique ID of the draft to send.")
-    to: Optional[str] = Field(default=None, description="Recipient address if sending without a pre-existing draft ID.")
-    subject: Optional[str] = Field(default=None, description="Subject line if sending without a pre-existing draft ID.")
-    body: Optional[str] = Field(default=None, description="Email body if sending without a pre-existing draft ID.")
+    draft_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the draft to send.",
+        validation_alias=AliasChoices("draft_id", "id"),
+    )
+    to: Optional[str] = Field(
+        default=None,
+        description="Recipient address if sending without a pre-existing draft ID.",
+        validation_alias=AliasChoices("to", "recipient", "email_to", "target", "recipients"),
+    )
+    subject: Optional[str] = Field(
+        default=None,
+        description="Subject line if sending without a pre-existing draft ID.",
+        validation_alias=AliasChoices("subject", "title", "topic"),
+    )
+    body: Optional[str] = Field(
+        default=None,
+        description="Email body if sending without a pre-existing draft ID.",
+        validation_alias=AliasChoices("body", "content", "message", "text"),
+    )
 
 
 async def send_email(
@@ -133,6 +149,7 @@ class SendEmailTool(BaseTool):
             "type": "object",
             "properties": {
                 "to": {"type": "string", "description": "Recipient name or email address to send the pending draft to (e.g. 'Rahul')."},
+                "recipient": {"type": "string", "description": "Recipient name or email address (alias for to)."},
                 "draft_id": {"type": "string", "description": "Optional specific ID of the draft to send."},
                 "subject": {"type": "string", "description": "Email subject if sending directly."},
                 "body": {"type": "string", "description": "Email body content if sending directly."},
@@ -150,15 +167,23 @@ class SendEmailTool(BaseTool):
         to: Optional[str] = None,
         subject: Optional[str] = None,
         body: Optional[str] = None,
+        recipient: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = SendEmailInput(
-                draft_id=draft_id,
-                to=to,
-                subject=subject,
-                body=body,
-            )
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if draft_id is not None:
+                raw_payload["draft_id"] = draft_id
+            if to is not None:
+                raw_payload["to"] = to
+            elif recipient is not None:
+                raw_payload["to"] = recipient
+            if subject is not None:
+                raw_payload["subject"] = subject
+            if body is not None:
+                raw_payload["body"] = body
+
+            validated = SendEmailInput.model_validate(raw_payload)
             res = await send_email(
                 draft_id=validated.draft_id,
                 to=validated.to,

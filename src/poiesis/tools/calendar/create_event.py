@@ -5,7 +5,7 @@ Persists events to SQLite calendar_events table.
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Union
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
@@ -25,12 +25,40 @@ logger = get_logger("tools.calendar.create")
 
 
 class CreateEventInput(BaseModel):
-    title: str = Field(min_length=1, description="Event summary or title.")
-    start_at: str = Field(description="Event start time (ISO timestamp or relative, e.g. 'Friday at 3 PM').")
-    end_at: Optional[str] = Field(default=None, description="Event end time (defaults to 1 hour after start).")
-    description: Optional[str] = Field(default=None, description="Optional agenda or notes.")
-    location: Optional[str] = Field(default=None, description="Optional location or meeting link.")
-    is_all_day: bool = Field(default=False, description="True if full-day event.")
+    title: str = Field(
+        min_length=1,
+        description="Event summary or title.",
+        validation_alias=AliasChoices("title", "name", "event", "subject", "event_name", "summary"),
+    )
+    start_at: str = Field(
+        description="Event start time (ISO timestamp or relative, e.g. 'Friday at 3 PM').",
+        validation_alias=AliasChoices("start_at", "start_time", "time", "at", "start_date", "start", "date"),
+    )
+    end_at: Optional[str] = Field(
+        default=None,
+        description="Event end time (defaults to 1 hour after start).",
+        validation_alias=AliasChoices("end_at", "end_time", "end_date", "end"),
+    )
+    duration_minutes: Optional[Union[int, float, str]] = Field(
+        default=None,
+        description="Duration in minutes or e.g. '45 minutes'.",
+        validation_alias=AliasChoices("duration_minutes", "duration", "length"),
+    )
+    description: Optional[str] = Field(
+        default=None,
+        description="Optional agenda or notes.",
+        validation_alias=AliasChoices("description", "notes", "agenda"),
+    )
+    location: Optional[str] = Field(
+        default=None,
+        description="Optional location or meeting link.",
+        validation_alias=AliasChoices("location", "place", "where"),
+    )
+    is_all_day: bool = Field(
+        default=False,
+        description="True if full-day event.",
+        validation_alias=AliasChoices("is_all_day", "all_day"),
+    )
 
 
 async def create_event(
@@ -40,6 +68,7 @@ async def create_event(
     description: Optional[str] = None,
     location: Optional[str] = None,
     is_all_day: bool = False,
+    duration_minutes: Optional[Union[int, float, str]] = None,
     db: Optional[Database] = None,
 ) -> CalendarEventModel:
     """Create a new calendar event and persist to SQLite."""
@@ -53,6 +82,12 @@ async def create_event(
     if end_at:
         end_dt = parse_datetime_or_relative(end_at)
         if not end_dt:
+            end_dt = start_dt + timedelta(hours=1)
+    elif duration_minutes:
+        try:
+            dur_mins = int(float(str(duration_minutes).split()[0]))
+            end_dt = start_dt + timedelta(minutes=dur_mins)
+        except Exception:
             end_dt = start_dt + timedelta(hours=1)
     else:
         end_dt = start_dt + timedelta(hours=1)
@@ -134,9 +169,17 @@ class CreateEventTool(BaseTool):
                     "type": "string",
                     "description": "Start time (e.g. '2026-09-30T15:00:00Z', 'Friday at 3 PM', 'tomorrow at 10 AM').",
                 },
+                "start_time": {
+                    "type": "string",
+                    "description": "Start time (alias for start_at, e.g. 'tomorrow at 3 PM').",
+                },
                 "end_at": {
                     "type": "string",
                     "description": "Optional end time (defaults to 1 hour after start).",
+                },
+                "duration_minutes": {
+                    "type": "integer",
+                    "description": "Optional duration of the event in minutes (e.g. 30, 45, 60).",
                 },
                 "description": {"type": "string", "description": "Optional meeting notes or description."},
                 "location": {"type": "string", "description": "Optional physical location or meeting URL."},
@@ -155,32 +198,54 @@ class CreateEventTool(BaseTool):
 
     async def execute(
         self,
-        title: str,
-        start_at: str,
+        title: Optional[str] = None,
+        start_at: Optional[str] = None,
         end_at: Optional[str] = None,
         description: Optional[str] = None,
         location: Optional[str] = None,
         is_all_day: bool = False,
         allow_conflict: bool = False,
+        duration_minutes: Optional[Union[int, float, str]] = None,
+        start_time: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = CreateEventInput(
-                title=title,
-                start_at=start_at,
-                end_at=end_at,
-                description=description,
-                location=location,
-                is_all_day=_parse_bool_safe(is_all_day, False),
-            )
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if title is not None:
+                raw_payload["title"] = title
+            if start_at is not None:
+                raw_payload["start_at"] = start_at
+            elif start_time is not None:
+                raw_payload["start_at"] = start_time
+            if end_at is not None:
+                raw_payload["end_at"] = end_at
+            if description is not None:
+                raw_payload["description"] = description
+            if location is not None:
+                raw_payload["location"] = location
+            if is_all_day:
+                raw_payload["is_all_day"] = is_all_day
+            if duration_minutes is not None:
+                raw_payload["duration_minutes"] = duration_minutes
 
-            raw_force = allow_conflict if allow_conflict is not False else (kwargs.get("force") or kwargs.get("allow_conflict", False))
+            validated = CreateEventInput.model_validate(raw_payload)
+
+            raw_force = allow_conflict if allow_conflict is not False else (raw_payload.get("force") or raw_payload.get("allow_conflict", False))
             force = _parse_bool_safe(raw_force, default=False)
 
             # Check for scheduling conflicts before creating
             active_db = await get_db(self.db)
             parsed_start = parse_datetime_or_relative(validated.start_at)
-            parsed_end = parse_datetime_or_relative(validated.end_at) if validated.end_at else (parsed_start + timedelta(hours=1) if parsed_start else None)
+            if validated.end_at:
+                parsed_end = parse_datetime_or_relative(validated.end_at)
+            elif validated.duration_minutes and parsed_start:
+                try:
+                    dur_mins = int(float(str(validated.duration_minutes).split()[0]))
+                    parsed_end = parsed_start + timedelta(minutes=dur_mins)
+                except Exception:
+                    parsed_end = parsed_start + timedelta(hours=1)
+            else:
+                parsed_end = parsed_start + timedelta(hours=1) if parsed_start else None
 
             conflicts: List[Dict[str, Any]] = []
             if parsed_start and parsed_end:

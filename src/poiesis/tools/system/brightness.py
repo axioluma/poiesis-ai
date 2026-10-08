@@ -181,6 +181,22 @@ def adjust_brightness(delta: int) -> int:
     return set_brightness(new_level)
 
 
+from pydantic import BaseModel, Field, AliasChoices
+
+
+class SetBrightnessInput(BaseModel):
+    level: Optional[int] = Field(
+        None,
+        validation_alias=AliasChoices("level", "brightness", "value", "percentage"),
+        description="Target screen brightness percentage between 0 and 100.",
+    )
+    change: Optional[int] = Field(
+        None,
+        validation_alias=AliasChoices("change", "delta", "adjustment", "step"),
+        description="Relative percentage adjustment, e.g. -15 or +20.",
+    )
+
+
 class SetBrightnessTool(BaseTool):
     """Tier 2 tool for setting or adjusting screen brightness."""
     name: str = "set_brightness"
@@ -220,12 +236,19 @@ class SetBrightnessTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload = dict(kwargs)
             if level is not None:
-                new_level = set_brightness(level)
-            elif change is not None:
-                new_level = adjust_brightness(change)
-            elif delta is not None:
-                new_level = adjust_brightness(delta)
+                raw_payload["level"] = level
+            if change is not None:
+                raw_payload["change"] = change
+            if delta is not None:
+                raw_payload["delta"] = delta
+            validated = SetBrightnessInput.model_validate(raw_payload)
+
+            if validated.level is not None:
+                new_level = set_brightness(validated.level)
+            elif validated.change is not None:
+                new_level = adjust_brightness(validated.change)
             else:
                 return ToolResult(
                     status="error",

@@ -5,7 +5,7 @@ Validates inputs with Pydantic and persists tasks to SQLite.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -25,10 +25,26 @@ logger = get_logger("tools.tasks.create")
 
 
 class CreateTaskInput(BaseModel):
-    title: str = Field(min_length=1, description="The title or description of the task.")
-    description: Optional[str] = Field(default=None, description="Optional extra details.")
-    priority: Priority = Field(default=Priority.MEDIUM, description="Task priority.")
-    due_at: Optional[Union[str, datetime]] = Field(default=None, description="Due date or time.")
+    title: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("title", "task", "task_name", "name", "content"),
+        description="The title or description of the task.",
+    )
+    description: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("description", "notes", "details"),
+        description="Optional extra details.",
+    )
+    priority: Priority = Field(
+        default=Priority.MEDIUM,
+        validation_alias=AliasChoices("priority", "importance", "level"),
+        description="Task priority.",
+    )
+    due_at: Optional[Union[str, datetime]] = Field(
+        default=None,
+        validation_alias=AliasChoices("due_at", "due_date", "due", "deadline", "date"),
+        description="Due date or time.",
+    )
 
 
 async def create_task(
@@ -124,19 +140,24 @@ class CreateTaskTool(BaseTool):
 
     async def execute(
         self,
-        title: str,
+        title: Optional[str] = None,
         description: Optional[str] = None,
-        priority: str = "medium",
+        priority: Optional[str] = None,
         due_at: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = CreateTaskInput(
-                title=title,
-                description=description,
-                priority=Priority(priority.lower()) if isinstance(priority, str) else priority,
-                due_at=due_at,
-            )
+            raw_payload = dict(kwargs)
+            if title is not None:
+                raw_payload["title"] = title
+            if description is not None:
+                raw_payload["description"] = description
+            if priority is not None:
+                raw_payload["priority"] = priority
+            if due_at is not None:
+                raw_payload["due_at"] = due_at
+            validated = CreateTaskInput.model_validate(raw_payload)
+
             task = await create_task(
                 title=validated.title,
                 description=validated.description,

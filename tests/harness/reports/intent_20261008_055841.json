@@ -1,0 +1,36 @@
+{
+  "run_at": "2026-10-08T05:58:41.155797+00:00",
+  "total_cases": 2,
+  "passed": 2,
+  "failed": 0,
+  "score_pct": 100.0,
+  "pass_rate_pct": 100.0,
+  "failures": [],
+  "by_tag": {
+    "benchmark": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "benchmark_variant": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    },
+    "calendar": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "listing": {
+      "passed": 2,
+      "total": 2,
+      "score_pct": 100.0
+    },
+    "query": {
+      "passed": 1,
+      "total": 1,
+      "score_pct": 100.0
+    }
+  }
+}

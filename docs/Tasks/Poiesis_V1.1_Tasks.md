@@ -442,18 +442,21 @@ Currently production uses 600ms VAD + 600ms Deepgram endpointing. 300ms might sa
 
 ## Phase 3 — STT Provider Abstraction & Implementation
 
-**Goal:** Implement all STT providers identified in Phase 2 behind a clean abstraction layer. The pipeline must not care which provider is active — same interface, different engines.  
-**Entry requirement:** Phase 2 complete (winner selected from comparison report).  
-**Exit criteria:** All 5 providers implemented, STT router working across 4 tiers (cloud, local-primary, emotion, edge), pipeline unchanged.
+**Goal:** Implement all STT providers identified in Phase 2 behind a clean abstraction layer. The pipeline must not care which provider is active — same interface, unified event contract.  
+**Entry requirement:** Phase 2 complete (winner selected from empirical comparison report).  
+**Exit criteria:** All 5 providers implemented, unified streaming & VAD-chunked support, multi-tier STT router working across 4 tiers (cloud, local-primary, emotion, edge), pipeline unchanged.
 
-> **Key design decision from our discussion:** Deepgram does true WebSocket streaming. Local/edge models (SenseVoice, Moonshine, Whisper, Cactus) operate cleanly on **VAD-chunked audio** via Silero. We do NOT force streaming behaviour onto models not designed for it — that creates brittle wrappers and production bugs. The `BaseSTTProvider` must support both modes natively.
+> **Key Architectural Decisions from Phase 2 Empirical Evaluation:**
+> 1. **Local Primary Winner:** **Moonshine Small V2 (INT8 ONNX)** selected as local primary based on empirical benchmark (~200ms CPU latency, 581MB RAM, 8.8% CER, true causal streaming architecture).
+> 2. **Unified Architecture:** Just as LLM providers share a common OpenAI-compatible client, local ONNX providers (Moonshine, SenseVoice, Cactus) utilize a shared ONNX execution runtime with model-specific tokenizer/session adapters.
+> 3. **Dual-Mode Contract:** Deepgram and Moonshine support real-time streaming frame-by-frame, while SenseVoice, Whisper, and Cactus operate on VAD-chunked speech. `BaseSTTProvider` supports both natively.
 
 ---
 
 ### Task 3.1 — Define `BaseSTTProvider` with dual-mode support
 
 **What to do:**  
-Create `src/poiesis/voice/stt/base.py`. The protocol must support both streaming (Deepgram) and VAD-chunked (local models) without forcing local models into a fake streaming wrapper:
+Create `src/poiesis/voice/stt/base.py`. The protocol must support both streaming (Deepgram, Moonshine) and VAD-chunked (SenseVoice, Whisper, Cactus) without forcing non-streaming models into fake streaming wrappers:
 
 ```python
 from abc import ABC, abstractmethod
@@ -461,9 +464,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from enum import Enum
 
-class STTMode(Enum):
-    STREAMING   = "streaming"   # True real-time streaming (Deepgram)
-    VAD_CHUNKED = "vad_chunked" # Audio chunk sent after VAD silence (local models)
+class STTMode(str, Enum):
+    STREAMING   = "streaming"   # Real-time frame streaming (Deepgram, Moonshine)
+    VAD_CHUNKED = "vad_chunked" # Audio chunk sent after VAD silence (SenseVoice, Whisper, Cactus)
 
 @dataclass
 class STTResult:
@@ -474,15 +477,15 @@ class STTResult:
     latency_ms: float | None = None
 
 class BaseSTTProvider(ABC):
-    mode: STTMode  # Must be declared by each provider
+    mode: STTMode
 
-    # --- Streaming mode (Deepgram) ---
+    # --- Streaming mode ---
     async def connect(self) -> None: ...
     async def send_audio(self, chunk: bytes) -> None: ...
     async def transcripts(self) -> AsyncIterator[STTResult]: ...
     async def disconnect(self) -> None: ...
 
-    # --- VAD-chunked mode (local models) ---
+    # --- VAD-chunked mode ---
     async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult: ...
 
     # --- Universal ---
@@ -492,222 +495,73 @@ class BaseSTTProvider(ABC):
     @property
     @abstractmethod
     def resource_footprint(self) -> dict: ...
-    # Returns: {"vram_mb": 0, "ram_mb": 250, "runs_on": "cpu"}
+    # Returns: {"vram_mb": 0, "ram_mb": 580, "runs_on": "cpu"}
 ```
 
 The `STTResult` dataclass is the unified output format. The pipeline always receives an `STTResult` — it never inspects provider internals.
-
-**Why:**  
-This dual-mode design is pragmatic. Forcing VAD-chunked models to fake streaming (sending one word at a time) creates hallucination artifacts, broken sentence context, and unreliable transcripts. Respecting each model's natural operating mode gives us the best quality from each provider.
 
 ---
 
 ### Task 3.2 — Wrap existing Deepgram in `BaseSTTProvider`
 
 **What to do:**  
-Refactor `src/poiesis/voice/stt/deepgram.py` to implement `BaseSTTProvider` with `mode = STTMode.STREAMING`. Update return values to emit `STTResult` objects instead of raw strings. No behaviour change — pure structural refactoring.
+Refactor `src/poiesis/voice/stt/deepgram.py` to implement `BaseSTTProvider` with `mode = STTMode.STREAMING`. Use the benchmarked `STT_ENDPOINTING_MS` (default 300ms) and emit `STTResult` objects.
 
-Run all existing pipeline tests immediately after. Must be green before moving to next task.
-
-**Why:**  
-Refactor existing provider first, confirm green tests, then add new providers one at a time. This way any failure introduced by a new provider is immediately attributable to that specific provider.
+Run all existing voice pipeline unit tests immediately after. Must be green before moving to next task.
 
 ---
 
-### Task 3.3 — Implement `SenseVoiceSTTProvider` (Local Primary + Emotion)
+### Task 3.3 — Implement `MoonshineSTTProvider` (Local Primary Streaming Winner)
 
 **What to do:**  
-Create `src/poiesis/voice/stt/sensevoice.py`. This is the top candidate for **local primary** because it has the best speed/resource/feature combination: ~70ms inference, CPU-only (0 VRAM), and native emotion tags.
-
-```python
-from funasr import AutoModel
-
-class SenseVoiceSTTProvider(BaseSTTProvider):
-    mode = STTMode.VAD_CHUNKED
-
-    def __init__(self):
-        # Loads ~250MB to RAM, 0 VRAM — GPU stays free for Ollama
-        self.model = AutoModel(model="iic/SenseVoiceSmall", device="cpu")
-
-    async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult:
-        result = self.model.generate(input=audio_chunk, language="en", use_itn=True)
-        text = result[0]["text"]
-        emotion = result[0].get("emotion", "neutral")
-        return STTResult(transcript=text, emotion=emotion)
-
-    async def health_check(self) -> bool:
-        return self.model is not None
-
-    @property
-    def resource_footprint(self):
-        return {"vram_mb": 0, "ram_mb": 250, "runs_on": "cpu"}
-```
-
-**Emotion-to-context pipeline:** When `STTResult.emotion` is not `"neutral"`, pass it as context to the LLM system prompt:
-```python
-# In pipeline.py, after transcription:
-if result.emotion and result.emotion != "neutral":
-    context_note = f"[User tone detected: {result.emotion}. Adapt your response accordingly.]"
-    system_prompt = inject_context(system_prompt, context_note)
-```
-
-**Why:**  
-SenseVoice is the only local model that returns emotion tags natively. Feeding detected user emotion into the LLM context is a feature that sets Poiesis apart from every mainstream voice assistant. If a user sounds frustrated, Kairo knows to be brief, direct, and empathetic — without the user saying "I'm frustrated."
+Create `src/poiesis/voice/stt/moonshine.py`. Implements `BaseSTTProvider` using the benchmark winner **Moonshine Small V2 (INT8 ONNX)** with causal sliding-window attention and KV-cache decoder:
+- Memory: ~580MB RAM, 0 VRAM.
+- Latency: ~200ms CPU.
+- Mode: `STTMode.STREAMING` (frame-by-frame with KV-cache).
 
 ---
 
-### Task 3.4 — Implement `MoonshineSTTProvider` (Local Fast / Edge)
+### Task 3.4 — Implement `SenseVoiceSTTProvider` (Local Emotion / Tone Detector)
 
 **What to do:**  
-Create `src/poiesis/voice/stt/moonshine.py`:
-
-```python
-from moonshine_onnx import MoonshineOnnxModel, load_audio
-
-class MoonshineSTTProvider(BaseSTTProvider):
-    mode = STTMode.VAD_CHUNKED
-
-    def __init__(self, model_name: str = "moonshine/base"):
-        # ~150MB RAM, 0 VRAM
-        self.model = MoonshineOnnxModel(model_name=model_name)
-
-    async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult:
-        audio = load_audio(audio_chunk, sr=16000)
-        tokens = self.model.generate(audio)
-        text = self.model.decode(tokens)
-        return STTResult(transcript=text)
-
-    @property
-    def resource_footprint(self):
-        return {"vram_mb": 0, "ram_mb": 150, "runs_on": "cpu"}
-```
-
-**Why:**  
-Moonshine is the fastest local model for voice assistants, built specifically for this use case. If Phase 2 data shows Moonshine beats SenseVoice on WER while being faster, it becomes local primary. If SenseVoice wins on accuracy or the emotion feature proves valuable, Moonshine serves as a secondary fast option or fallback.
+Create `src/poiesis/voice/stt/sensevoice.py`. Implements `BaseSTTProvider` with `mode = STTMode.VAD_CHUNKED`:
+- Non-autoregressive single pass, CPU-only (~200ms).
+- Extracts native emotion tokens (`happy`, `sad`, `angry`, `neutral`).
+- Feeds detected emotion into prompt context for empathetic agent responses.
 
 ---
 
-### Task 3.5 — Implement `WhisperSTTProvider` (Local Accurate / GPU optional)
+### Task 3.5 — Implement `WhisperSTTProvider` (Local Accuracy Reference)
 
 **What to do:**  
-Create `src/poiesis/voice/stt/whisper.py`. Default to CPU INT8 (safe, no VRAM) but allow GPU float16 for users with VRAM headroom:
-
-```python
-from faster_whisper import WhisperModel
-
-class WhisperSTTProvider(BaseSTTProvider):
-    mode = STTMode.VAD_CHUNKED
-
-    def __init__(self, model_size: str = "turbo", device: str = "cpu", compute_type: str = "int8"):
-        self.model = WhisperModel(model_size, device=device, compute_type=compute_type)
-        self._device = device
-
-    async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult:
-        segments, _ = self.model.transcribe(audio_chunk)
-        text = " ".join(seg.text.strip() for seg in segments)
-        return STTResult(transcript=text)
-
-    @property
-    def resource_footprint(self):
-        if self._device == "cuda":
-            return {"vram_mb": 1500, "ram_mb": 400, "runs_on": "gpu"}
-        return {"vram_mb": 0, "ram_mb": 1200, "runs_on": "cpu"}
-```
-
-Use Silero VAD from `src/poiesis/voice/vad/silero.py` to trigger inference only on complete utterances.
-
-**Why:**  
-Whisper is the accuracy ceiling. If a user reports STT errors from SenseVoice or Moonshine, they can switch to Whisper (CPU INT8 mode) for maximum accuracy at the cost of higher RAM and slower latency. It is also the most reliable option for privacy mode since it is the best-tested offline STT model.
+Create `src/poiesis/voice/stt/whisper.py`. Implements `BaseSTTProvider` with `mode = STTMode.VAD_CHUNKED` using `faster-whisper` (INT8 on CPU).
+- Accuracy ceiling (11.59% WER).
+- Fallback for users requiring maximum vocabulary precision.
 
 ---
 
-### Task 3.6 — Implement `CactusSTTProvider` (Edge / Minimum Hardware)
+### Task 3.6 — Implement `CactusSTTProvider` (Edge Minimum Hardware Fallback)
 
 **What to do:**  
-Create `src/poiesis/voice/stt/cactus.py`:
-
-```python
-class CactusSTTProvider(BaseSTTProvider):
-    """
-    VAD-chunked. Ultra-lightweight ONNX edge model.
-    Target: runs on any device with <512MB RAM, no GPU required.
-    This is the minimum hardware floor for Poiesis STT.
-    """
-    mode = STTMode.VAD_CHUNKED
-
-    async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult:
-        # Cactus ONNX inference
-        ...
-        return STTResult(transcript=text)
-
-    @property
-    def resource_footprint(self):
-        return {"vram_mb": 0, "ram_mb": 80, "runs_on": "cpu"}
-```
-
-**Why:**  
-Not every Poiesis user will have an RTX GPU or 16GB RAM. Cactus Whistle is the safety net that makes Poiesis functional on the widest possible hardware range without requiring cloud connectivity.
+Create `src/poiesis/voice/stt/cactus.py`. Implements `BaseSTTProvider` with `mode = STTMode.VAD_CHUNKED` using lightweight ONNX runtime (<300MB RAM, 125MB disk).
 
 ---
 
 ### Task 3.7 — Build multi-tier STT router
 
 **What to do:**  
-Create `src/poiesis/voice/stt/router.py`. The router selects providers in a 4-tier hierarchy, falling back gracefully if a provider is unavailable:
+Create `src/poiesis/voice/stt/router.py`. The router selects providers across 4 tiers:
+- **Tier 1 (Cloud Primary):** Deepgram Nova-3 (lowest cloud streaming latency)
+- **Tier 2 (Local Primary):** Moonshine Small V2 (200ms CPU, 580MB RAM, 0 VRAM)
+- **Tier 3 (Local Emotion / Accuracy):** SenseVoice-Small or Whisper Turbo
+- **Tier 4 (Edge Fallback):** Cactus Whistle (<300MB RAM)
 
+Configure via `Settings` in `src/poiesis/config.py`:
 ```python
-from typing import Literal
-
-class STTRouter:
-    """
-    Tier 1 (cloud):         Deepgram Nova-3       — streaming, fastest, online only
-    Tier 2 (local-primary): SenseVoice or Moonshine — VAD-chunked, CPU, 0 VRAM
-    Tier 3 (local-accurate): Whisper Turbo          — VAD-chunked, highest accuracy
-    Tier 4 (edge):           Cactus Whistle         — VAD-chunked, minimum RAM
-    """
-
-    def __init__(self, mode: Literal["cloud", "local", "edge", "auto"] = "auto",
-                 local_primary: Literal["sensevoice", "moonshine", "whisper"] = "sensevoice"):
-        self.mode = mode
-        self.local_primary = local_primary
-
-    async def get_provider(self) -> BaseSTTProvider:
-        if self.mode == "cloud":
-            return DeepgramSTTProvider()
-
-        if self.mode == "local":
-            return self._get_local_primary()
-
-        if self.mode == "edge":
-            return CactusSTTProvider()
-
-        # auto: cloud → local-primary → whisper → cactus
-        if await self._cloud_available():
-            return DeepgramSTTProvider()
-        provider = self._get_local_primary()
-        if await provider.health_check():
-            return provider
-        return CactusSTTProvider()  # last resort, always available
-
-    def _get_local_primary(self) -> BaseSTTProvider:
-        if self.local_primary == "sensevoice":
-            return SenseVoiceSTTProvider()
-        if self.local_primary == "moonshine":
-            return MoonshineSTTProvider()
-        return WhisperSTTProvider()
+STT_MODE: Literal["cloud", "local", "edge", "auto"] = "auto"
+STT_LOCAL_PRIMARY: Literal["moonshine", "sensevoice", "whisper"] = "moonshine"
+STT_ENDPOINTING_MS: int = 300
 ```
-
-Configure via `VoiceConfig`:
-```python
-class VoiceConfig(BaseSettings):
-    stt_mode: Literal["cloud", "local", "edge", "auto"] = "auto"
-    stt_local_primary: Literal["sensevoice", "moonshine", "whisper"] = "sensevoice"
-    stt_endpointing_ms: int = 300
-    enable_vocal_backchannels: bool = True
-```
-
-**Why:**  
-The router is what makes Poiesis a product, not a script. Users don't configure providers manually — they set `stt_mode = "auto"` and the system does the right thing. The fallback chain ensures Poiesis never silently breaks — it degrades gracefully from cloud to local to edge.
 
 ---
 
@@ -718,8 +572,7 @@ After implementing all providers, re-run:
 ```bash
 python tests/stt_harness/run_stt_benchmark.py --providers all
 ```
-
-Compare against Phase 2 benchmark results. Numbers must be within 5% — if not, debug the provider implementation. All providers must return valid `STTResult` objects on all 100 test utterances (no exceptions, no empty transcripts).
+Compare against Phase 2 benchmark results. Numbers must be within 5% of empirical baselines, and all unit tests must pass.
 
 ---
 

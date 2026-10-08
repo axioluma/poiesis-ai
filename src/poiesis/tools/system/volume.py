@@ -111,6 +111,28 @@ def unmute() -> bool:
     return True
 
 
+from pydantic import BaseModel, Field, AliasChoices
+
+from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
+from poiesis.core.tool_registry import ToolSchema
+from poiesis.observability.logging import get_logger
+
+logger = get_logger("tools.system.volume")
+
+
+class SetVolumeInput(BaseModel):
+    level: Optional[int] = Field(
+        None,
+        validation_alias=AliasChoices("level", "volume", "value", "percentage"),
+        description="Target volume level percentage between 0 and 100.",
+    )
+    change: Optional[int] = Field(
+        None,
+        validation_alias=AliasChoices("change", "delta", "adjustment", "step"),
+        description="Relative adjustment percentage, e.g. -20 to lower by 20%, or +15 to raise by 15%.",
+    )
+
+
 class SetVolumeTool(BaseTool):
     """Tier 2 tool for setting or adjusting system volume."""
     name: str = "set_volume"
@@ -150,12 +172,19 @@ class SetVolumeTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload = dict(kwargs)
             if level is not None:
-                new_level = set_volume(level)
-            elif change is not None:
-                new_level = adjust_volume(change)
-            elif delta is not None:
-                new_level = adjust_volume(delta)
+                raw_payload["level"] = level
+            if change is not None:
+                raw_payload["change"] = change
+            if delta is not None:
+                raw_payload["delta"] = delta
+            validated = SetVolumeInput.model_validate(raw_payload)
+
+            if validated.level is not None:
+                new_level = set_volume(validated.level)
+            elif validated.change is not None:
+                new_level = adjust_volume(validated.change)
             else:
                 return ToolResult(
                     status="error",

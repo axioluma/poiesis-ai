@@ -4,6 +4,7 @@ Marks a task as done by ID or title search and records completion timestamp.
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -18,6 +19,19 @@ from poiesis.tools.tasks.common import (
 )
 
 logger = get_logger("tools.tasks.complete")
+
+
+class CompleteTaskInput(BaseModel):
+    task_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("task_id", "id"),
+        description="The unique ID of the task to mark as complete.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "task", "task_name", "query"),
+        description="Search task by title to mark complete.",
+    )
 
 
 async def complete_task(
@@ -81,7 +95,14 @@ class CompleteTaskTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            task = await complete_task(task_id=task_id, title=title, db=self.db)
+            raw_payload = dict(kwargs)
+            if task_id is not None:
+                raw_payload["task_id"] = task_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = CompleteTaskInput.model_validate(raw_payload)
+
+            task = await complete_task(task_id=validated.task_id, title=validated.title, db=self.db)
             return ToolResult(
                 status="success",
                 data={

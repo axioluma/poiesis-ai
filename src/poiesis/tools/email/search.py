@@ -3,7 +3,7 @@ Email search tool for Organizer agent (TASK-035).
 Queries mailbox across sender, subject, and message content.
 """
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
@@ -16,8 +16,21 @@ logger = get_logger("tools.email.search")
 
 
 class SearchEmailInput(BaseModel):
-    query: str = Field(min_length=1, description="Keywords or text to search for across emails.")
-    limit: int = Field(default=10, description="Maximum number of results to return.")
+    query: Optional[str] = Field(
+        default="",
+        description="Keywords or text to search for across emails.",
+        validation_alias=AliasChoices("query", "search", "q", "keywords", "term", "subject"),
+    )
+    sender: Optional[str] = Field(
+        default=None,
+        description="Sender name or email address filter.",
+        validation_alias=AliasChoices("sender", "from_email", "from_user", "from_address", "from_"),
+    )
+    limit: int = Field(
+        default=10,
+        description="Maximum number of results to return.",
+        validation_alias=AliasChoices("limit", "count", "max"),
+    )
 
 
 async def search_email(
@@ -44,19 +57,31 @@ class SearchEmailTool(BaseTool):
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Search term or phrase (e.g. 'quarterly report', 'Sarah')."},
+                "sender": {"type": "string", "description": "Sender name or email address."},
                 "limit": {"type": "integer", "description": "Maximum number of search results (default 10)."},
             },
-            "required": ["query"],
         },
     )
 
     def __init__(self, client: Optional[EmailClient] = None) -> None:
         self.client = client
 
-    async def execute(self, query: str, limit: int = 10, **kwargs: Any) -> ToolResult:
+    async def execute(self, query: Optional[str] = None, limit: int = 10, **kwargs: Any) -> ToolResult:
         try:
-            validated = SearchEmailInput(query=query, limit=limit)
-            summaries = await search_email(query=validated.query, limit=validated.limit, client=self.client)
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if query is not None:
+                raw_payload["query"] = query
+            if limit is not None:
+                raw_payload["limit"] = limit
+
+            validated = SearchEmailInput.model_validate(raw_payload)
+            search_query = validated.query or ""
+            if validated.sender:
+                search_query = f"{validated.sender} {search_query}".strip()
+            if not search_query:
+                search_query = "all"
+
+            summaries = await search_email(query=search_query, limit=validated.limit, client=self.client)
 
             if not summaries:
                 return ToolResult(

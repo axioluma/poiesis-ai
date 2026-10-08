@@ -5,7 +5,7 @@ Sends a direct reply to a specific email via SMTP (Tier 3 High Risk - requires c
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -24,8 +24,15 @@ logger = get_logger("tools.email.reply")
 
 
 class ReplyEmailInput(BaseModel):
-    email_id: str = Field(description="The ID of the email to reply to.")
-    body: str = Field(min_length=1, description="The content of the reply message.")
+    email_id: str = Field(
+        description="The ID or search query/sender of the email to reply to.",
+        validation_alias=AliasChoices("email_id", "id", "query", "reply_to", "to", "recipient"),
+    )
+    body: str = Field(
+        min_length=1,
+        description="The content of the reply message.",
+        validation_alias=AliasChoices("body", "content", "message", "text"),
+    )
 
 
 async def reply_email(
@@ -40,6 +47,13 @@ async def reply_email(
 
     active_client = client or get_email_client()
     original_email = await active_client.get_email(email_id=email_id)
+    if not original_email:
+        try:
+            matches = await active_client.search_emails(query=email_id, limit=1)
+            if matches:
+                original_email = await active_client.get_email(email_id=matches[0].id)
+        except Exception:
+            pass
     if not original_email:
         raise EmailNotFoundError(f"Cannot reply: Original email with ID '{email_id}' was not found.")
 
@@ -114,9 +128,10 @@ class ReplyEmailTool(BaseTool):
             "type": "object",
             "properties": {
                 "email_id": {"type": "string", "description": "The ID of the email to reply to."},
+                "query": {"type": "string", "description": "Sender name or query to reply to (alias for email_id, e.g. 'Rahul')."},
                 "body": {"type": "string", "description": "The message body for the reply."},
             },
-            "required": ["email_id", "body"],
+            "required": ["body"],
         },
     )
 
@@ -124,9 +139,17 @@ class ReplyEmailTool(BaseTool):
         self.client = client
         self.db = db
 
-    async def execute(self, email_id: str, body: str, **kwargs: Any) -> ToolResult:
+    async def execute(self, email_id: Optional[str] = None, body: Optional[str] = None, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            validated = ReplyEmailInput(email_id=email_id, body=body)
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if email_id is not None:
+                raw_payload["email_id"] = email_id
+            elif query is not None:
+                raw_payload["email_id"] = query
+            if body is not None:
+                raw_payload["body"] = body
+
+            validated = ReplyEmailInput.model_validate(raw_payload)
             res = await reply_email(
                 email_id=validated.email_id,
                 body=validated.body,

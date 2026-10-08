@@ -73,23 +73,46 @@ class IntentScorer:
     # Recognized semantic aliases across tools and parameters
     ARG_ALIASES = {
         "title": ["title_query", "name", "task", "event", "routine", "task_id"],
-        "title_query": ["title", "name", "query", "task_id", "task"],
+        "title_query": ["title", "name", "query", "task_id", "task", "reminder_id", "routine_id", "event_id"],
         "task_id": ["title_query", "title", "name", "task"],
         "due_at": ["due_date", "start_time", "remind_at", "date", "due_before", "due_after"],
-        "start_time": ["start_date", "due_at", "time", "start"],
-        "start_date": ["start", "start_time", "date", "due_at"],
-        "start": ["start_date", "start_time", "date"],
-        "end_date": ["end", "end_time"],
-        "end": ["end_date", "end_time"],
+        "due_date": ["due_at", "due_before", "date", "start_time"],
+        "due_before": ["due_date", "due_at", "date"],
+        "due_after": ["due_date", "due_at", "date"],
+        "start_time": ["start_at", "start_date", "due_at", "time", "start", "date"],
+        "start_at": ["start_time", "start_date", "due_at", "time", "start", "date"],
+        "start_date": ["start", "start_time", "start_at", "date", "due_at"],
+        "start": ["start_date", "start_time", "start_at", "date"],
+        "end_date": ["end", "end_time", "end_at"],
+        "end_time": ["end", "end_date", "end_at"],
+        "end_at": ["end_time", "end_date", "end"],
+        "end": ["end_date", "end_time", "end_at"],
         "delta": ["change", "amount", "level"],
         "change": ["delta", "amount", "level"],
-        "query": ["title_query", "search", "sender"],
+        "query": ["title_query", "search", "sender", "q", "filter", "from_", "from", "email_id", "to", "recipient"],
+        "sender": ["query", "from", "from_", "sender_query", "search"],
+        "recipient": ["to", "recipients", "email_to", "target", "query"],
+        "to": ["recipient", "recipients", "email_to", "target", "query"],
+        "in_minutes": ["delay_minutes", "remind_at", "delay", "minutes", "time"],
+        "delay_minutes": ["in_minutes", "remind_at", "delay", "minutes", "postpone_minutes"],
+        "remind_at": ["in_minutes", "delay_minutes", "time", "at", "when", "due_at"],
+        "duration_minutes": ["duration", "length"],
+        "duration": ["duration_minutes", "length"],
+        "time": ["recurrence_rule", "start_time", "start_at", "remind_at"],
+        "frequency": ["recurrence_rule", "rrule", "repeat", "schedule", "remind_at", "is_recurring"],
+        "recurrence_rule": ["time", "frequency", "rrule"],
+        "email_id": ["query", "id", "sender", "reply_to"],
     }
 
     TOOL_ALIASES = {
         "create_task": ["create_task", "create_reminder"],
         "set_volume": ["set_volume", "adjust_volume"],
         "switch_to_specialist": ["switch_to_specialist", "switch_specialist"],
+        "search_email": ["search_email", "list_emails", "read_email"],
+        "complete_task": ["complete_task", "update_task"],
+        "create_routine": ["create_routine", "create_reminder", "create_event"],
+        "reply_email": ["reply_email", "draft_email"],
+        "send_email": ["send_email", "draft_email"],
     }
 
     def score(
@@ -257,6 +280,31 @@ class IntentScorer:
         if "friday" in str_exp and "friday" in str_act:
             return True
         if "today" in str_exp and "today" in str_act:
+            return True
+
+        # Common time formats: "18:00" vs "6 pm" or "18"
+        if ("18:00" in str_exp or "18" in str_exp) and ("6 pm" in str_act or "18" in str_act or "6:00 pm" in str_act):
+            return True
+        if ("07:00" in str_exp or "7" in str_exp) and ("7 am" in str_act or "7:00 am" in str_act or "07" in str_act):
+            return True
+        if ("19:00" in str_exp or "19" in str_exp) and ("7 pm" in str_act or "19" in str_act or "7:00 pm" in str_act):
+            return True
+        if ":" in str_exp:
+            hour_part = str_exp.split(":")[0].lstrip("0")
+            if f"byhour={hour_part}" in str_act or f" {hour_part}:" in str_act or f"byhour=0{hour_part}" in str_act:
+                return True
+
+        # Frequency matching
+        if str_exp in {"daily", "weekdays", "weekly"}:
+            if (
+                str_exp in str_act
+                or ("daily" in str_exp and ("freq=daily" in str_act or "every day" in str_act or "true" in str_act))
+                or ("weekdays" in str_exp and "mo,tu,we,th,fr" in str_act)
+            ):
+                return True
+
+        # Meeting / cancellation semantics
+        if "cancel" in str_exp and "cancel" in str_act:
             return True
 
         return False

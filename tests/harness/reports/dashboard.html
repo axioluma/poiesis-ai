@@ -175,14 +175,14 @@
   <div class="header">
     <div>
       <h1>Poiesis Test Harness & Latency Dashboard <span class="badge">Phase 13 Active</span></h1>
-      <div class="timestamp">Generated: 2026-10-06 12:06:38 | Zero External Packages</div>
+      <div class="timestamp">Generated: 2026-10-08 12:10:54 | Zero External Packages</div>
     </div>
   </div>
 
   <div class="kpi-grid">
     <div class="kpi-card emerald">
       <div class="kpi-title">Intent Score (Latest)</div>
-      <div class="kpi-value">98.7%</div>
+      <div class="kpi-value">95.4%</div>
       <div class="kpi-subtext">100.0% pass rate across 98 cases</div>
     </div>
     <div class="kpi-card blue">
@@ -197,8 +197,8 @@
     </div>
     <div class="kpi-card amber">
       <div class="kpi-title">Recorded Runs</div>
-      <div class="kpi-value">17</div>
-      <div class="kpi-subtext">1 physical voice | 16 LLM eval</div>
+      <div class="kpi-value">30</div>
+      <div class="kpi-subtext">1 physical voice | 29 LLM eval</div>
     </div>
   </div>
 
@@ -289,7 +289,7 @@
 
   <div class="table-card">
     <div class="chart-title">
-      <span>Latest Live LLM Discrepancies & Failure Diagnostics (28 cases)</span>
+      <span>Latest Live LLM Discrepancies & Failure Diagnostics (1 cases)</span>
       <span class="tag red">Actionable Insights</span>
     </div>
     <table>
@@ -306,138 +306,12 @@
       <tbody>
 
         <tr>
-          <td><strong>calendar-007</strong></td>
-          <td>"Find an open hour tomorrow for Poiesis development"</td>
-          <td><span class="tag red">0%</span></td>
-          <td>manager</td>
-          <td><code>get_system_info</code></td>
-          <td style="color: #cbd5e1;">Route mismatch (expected 'organizer', got 'manager'); Tool mismatch (expected 'find_availability', got 'get_system_info'); Missing expected arguments from ['duration_minutes', 'date']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>calendar-009</strong></td>
-          <td>"Schedule a meeting with Rahul tomorrow at 3 PM for 45 minutes"</td>
+          <td><strong>task-010</strong></td>
+          <td>"Postpone the report task to Friday afternoon"</td>
           <td><span class="tag yellow">50%</span></td>
           <td>organizer</td>
-          <td><code>create_event</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['title', 'start_time', 'duration_minutes']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>calendar-011</strong></td>
-          <td>"Reschedule my team sync tomorrow to 4 PM"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>update_event</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['title_query', 'start_time']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>edge-004</strong></td>
-          <td>"Send an email to everyone on the team saying meeting is cancelled"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>draft_email</code></td>
-          <td style="color: #cbd5e1;">Tool mismatch (expected 'send_email', got 'draft_email'); Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>edge-007</strong></td>
-          <td>"Schedule design review tomorrow at 2:30 PM"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>create_event</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['title', 'start_time']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-001</strong></td>
-          <td>"Find the email from Rahul about the project."</td>
-          <td><span class="tag red">25%</span></td>
-          <td>organizer</td>
-          <td><code>read_email</code></td>
-          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-002</strong></td>
-          <td>"Search my emails for messages from Rahul concerning the project"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>search_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-003</strong></td>
-          <td>"Look for Rahul's email regarding project details"</td>
-          <td><span class="tag red">25%</span></td>
-          <td>organizer</td>
-          <td><code>read_email</code></td>
-          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-004</strong></td>
-          <td>"Did Rahul send an email about the project?"</td>
-          <td><span class="tag red">25%</span></td>
-          <td>organizer</td>
-          <td><code>read_email</code></td>
-          <td style="color: #cbd5e1;">Tool mismatch (expected 'search_email', got 'read_email'); Missing expected arguments from ['sender', 'query']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-005</strong></td>
-          <td>"Draft an email to my professor asking for an extension."</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>draft_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-006</strong></td>
-          <td>"Compose a draft to professor asking for deadline extension"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>draft_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-007</strong></td>
-          <td>"Write an email draft requesting an extension from my professor"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>draft_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient', 'subject']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-008</strong></td>
-          <td>"Prepare a draft message to my professor requesting extra time"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>draft_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-009</strong></td>
-          <td>"Read the latest email from Rahul"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>read_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['query']; Argument values deviated from expected tolerance</td>
-        </tr>
-
-        <tr>
-          <td><strong>email-010</strong></td>
-          <td>"Send the drafted email to Rahul"</td>
-          <td><span class="tag yellow">50%</span></td>
-          <td>organizer</td>
-          <td><code>send_email</code></td>
-          <td style="color: #cbd5e1;">Missing expected arguments from ['recipient']; Argument values deviated from expected tolerance</td>
+          <td><code>update_task</code></td>
+          <td style="color: #cbd5e1;">Missing expected arguments from ['title_query', 'due_at']; Argument values deviated from expected tolerance</td>
         </tr>
 
       </tbody>
@@ -456,11 +330,11 @@
         new Chart(accuracyCtx, {
           type: 'line',
           data: {
-            labels: ["2026-10-04 07:54:55", "2026-10-04 07:57:34", "2026-10-04 07:59:25", "2026-10-04 08:40:38", "2026-10-04 08:57:53", "2026-10-04 08:58:57", "2026-10-04 08:59:29", "2026-10-04 08:59:39", "2026-10-04 09:01:22", "2026-10-04 09:01:52", "2026-10-06 04:14:56", "2026-10-06 04:16:12", "2026-10-06 04:16:37", "2026-10-06 04:17:24", "2026-10-06 04:18:25", "2026-10-06 04:57:49"],
+            labels: ["2026-10-04 07:54:55", "2026-10-04 07:57:34", "2026-10-04 07:59:25", "2026-10-04 08:40:38", "2026-10-04 08:57:53", "2026-10-04 08:58:57", "2026-10-04 08:59:29", "2026-10-04 08:59:39", "2026-10-04 09:01:22", "2026-10-04 09:01:52", "2026-10-06 04:14:56", "2026-10-06 04:16:12", "2026-10-06 04:16:37", "2026-10-06 04:17:24", "2026-10-06 04:18:25", "2026-10-06 04:57:49", "2026-10-08 04:37:23", "2026-10-08 04:52:09", "2026-10-08 04:54:09", "2026-10-08 05:45:10", "2026-10-08 05:54:26", "2026-10-08 05:55:26", "2026-10-08 05:58:41", "2026-10-08 06:00:01", "2026-10-08 06:31:54", "2026-10-08 06:33:21", "2026-10-08 06:36:24", "2026-10-08 06:38:59", "2026-10-08 06:40:45"],
             datasets: [
               {
                 label: 'Total Rubric Score %',
-                data: [97.96, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 79.17, 91.67, 85.0, 98.72, 79.34, 98.72],
+                data: [97.96, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 79.17, 91.67, 85.0, 98.72, 79.34, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 98.72, 100.0, 78.32, 98.72, 94.39, 93.88, 94.13, 95.41],
                 borderColor: '#38bdf8',
                 backgroundColor: 'rgba(56, 189, 248, 0.1)',
                 fill: true,
@@ -469,7 +343,7 @@
               },
               {
                 label: 'Binary Pass Rate %',
-                data: [98.98, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 66.67, 100.0, 80.0, 100.0, 71.43, 100.0],
+                data: [98.98, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 66.67, 100.0, 80.0, 100.0, 71.43, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 71.43, 100.0, 97.96, 97.96, 98.98, 100.0],
                 borderColor: '#10b981',
                 backgroundColor: 'transparent',
                 borderDash: [5, 5],
@@ -495,11 +369,11 @@
         new Chart(latencyCtx, {
           type: 'line',
           data: {
-            labels: ["08:36:27", "08:38:01", "08:40:40", "08:59:32", "08:59:41", "09:01:24", "09:01:55", "04:17:27", "04:57:52"],
+            labels: ["08:36:27", "08:38:01", "08:40:40", "08:59:32", "08:59:41", "09:01:24", "09:01:55", "04:17:27", "04:57:52", "04:52:11", "04:54:11", "05:45:13", "05:54:29", "05:55:29", "06:31:56"],
             datasets: [
               {
                 label: 'Observed p95 TTFA (ms)',
-                data: [97.4, 97.0, 96.9, 97.0, 96.9, 96.4, 97.0, 97.7, 96.7],
+                data: [97.4, 97.0, 96.9, 97.0, 96.9, 96.4, 97.0, 97.7, 96.7, 96.7, 97.2, 96.7, 97.1, 96.7, 96.9],
                 borderColor: '#10b981',
                 backgroundColor: 'rgba(16, 185, 129, 0.1)',
                 fill: true,
@@ -508,7 +382,7 @@
               },
               {
                 label: 'PRD SLA Target (800 ms)',
-                data: [800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0],
+                data: [800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0, 800.0],
                 borderColor: '#f43f5e',
                 borderDash: [6, 4],
                 borderWidth: 2,

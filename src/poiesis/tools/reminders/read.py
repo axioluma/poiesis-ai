@@ -13,7 +13,35 @@ from poiesis.database.models import ReminderModel
 from poiesis.observability.logging import get_logger
 from poiesis.tools.reminders.common import get_db, resolve_reminder_by_id_or_title
 
+from pydantic import BaseModel, Field, AliasChoices
+
 logger = get_logger("tools.reminders.read")
+
+
+class GetReminderInput(BaseModel):
+    reminder_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("reminder_id", "id"),
+        description="The unique ID of the reminder.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "query", "name"),
+        description="Search reminder by title.",
+    )
+
+
+class ListRemindersInput(BaseModel):
+    upcoming_only: bool = Field(
+        True,
+        validation_alias=AliasChoices("upcoming_only", "upcoming", "pending_only"),
+        description="If true (default), returns only active/upcoming reminders.",
+    )
+    query: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("query", "search", "keyword", "title"),
+        description="Filter reminders by keyword.",
+    )
 
 
 async def get_reminder(
@@ -81,9 +109,16 @@ class GetReminderTool(BaseTool):
 
     async def execute(self, reminder_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            reminder = await get_reminder(reminder_id=reminder_id, title=title, db=self.db)
+            raw_payload = dict(kwargs)
+            if reminder_id is not None:
+                raw_payload["reminder_id"] = reminder_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = GetReminderInput.model_validate(raw_payload)
+
+            reminder = await get_reminder(reminder_id=validated.reminder_id, title=validated.title, db=self.db)
             if not reminder:
-                return ToolResult(status="error", error_message=f"Reminder not found (id='{reminder_id}', title='{title}').")
+                return ToolResult(status="error", error_message=f"Reminder not found (id='{validated.reminder_id}', title='{validated.title}').")
             ts = get_time_service()
             local_dt = ts.from_utc(reminder.remind_at)
             time_str = local_dt.strftime("%b %d at %I:%M %p").replace(" 0", " ")
@@ -131,7 +166,14 @@ class ListRemindersTool(BaseTool):
 
     async def execute(self, upcoming_only: bool = True, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            reminders = await list_reminders(upcoming_only=upcoming_only, query=query, db=self.db)
+            raw_payload = dict(kwargs)
+            if "upcoming_only" not in raw_payload and upcoming_only is not None:
+                raw_payload["upcoming_only"] = upcoming_only
+            if query is not None:
+                raw_payload["query"] = query
+            validated = ListRemindersInput.model_validate(raw_payload)
+
+            reminders = await list_reminders(upcoming_only=validated.upcoming_only, query=validated.query, db=self.db)
             ts = get_time_service()
             formatted = []
             reminder_dicts = []
@@ -156,3 +198,4 @@ class ListRemindersTool(BaseTool):
         except Exception as exc:
             logger.error("Error listing reminders", error=str(exc))
             return ToolResult(status="error", error_message=str(exc))
+

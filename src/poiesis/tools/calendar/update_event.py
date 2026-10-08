@@ -5,6 +5,8 @@ Updates event title, timing, description, or location in SQLite.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
 
+from pydantic import AliasChoices, BaseModel, Field
+
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
@@ -18,6 +20,49 @@ from poiesis.tools.calendar.common import (
 )
 
 logger = get_logger("tools.calendar.update")
+
+
+class UpdateEventInput(BaseModel):
+    event_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the event to update.",
+        validation_alias=AliasChoices("event_id", "id"),
+    )
+    title_query: Optional[str] = Field(
+        default=None,
+        description="Search event by title if ID is unknown.",
+        validation_alias=AliasChoices("title_query", "title", "query", "event_name", "name", "event"),
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="New title for the event.",
+        validation_alias=AliasChoices("new_title", "title", "name"),
+    )
+    start_at: Optional[str] = Field(
+        default=None,
+        description="New start time.",
+        validation_alias=AliasChoices("start_at", "start_time", "start_date", "time", "start", "at", "new_time", "date"),
+    )
+    end_at: Optional[str] = Field(
+        default=None,
+        description="New end time.",
+        validation_alias=AliasChoices("end_at", "end_time", "end_date", "end", "new_end"),
+    )
+    description: Optional[str] = Field(
+        default=None,
+        description="New description or notes.",
+        validation_alias=AliasChoices("description", "notes", "agenda"),
+    )
+    location: Optional[str] = Field(
+        default=None,
+        description="New location.",
+        validation_alias=AliasChoices("location", "place", "where"),
+    )
+    is_all_day: Optional[bool] = Field(
+        default=None,
+        description="Whether event is full day.",
+        validation_alias=AliasChoices("is_all_day", "all_day"),
+    )
 
 
 async def update_event(
@@ -101,6 +146,7 @@ class UpdateEventTool(BaseTool):
                 "title_query": {"type": "string", "description": "Search event by title if ID is unknown."},
                 "title": {"type": "string", "description": "New title for the event."},
                 "start_at": {"type": "string", "description": "New start time."},
+                "start_time": {"type": "string", "description": "New start time (alias for start_at)."},
                 "end_at": {"type": "string", "description": "New end time."},
                 "description": {"type": "string", "description": "New description or notes."},
                 "location": {"type": "string", "description": "New location."},
@@ -121,18 +167,41 @@ class UpdateEventTool(BaseTool):
         description: Optional[str] = None,
         location: Optional[str] = None,
         is_all_day: Optional[bool] = None,
+        start_time: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if event_id is not None:
+                raw_payload["event_id"] = event_id
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            if title is not None:
+                raw_payload["title"] = title
+            if start_at is not None:
+                raw_payload["start_at"] = start_at
+            elif start_time is not None:
+                raw_payload["start_at"] = start_time
+            if end_at is not None:
+                raw_payload["end_at"] = end_at
+            if description is not None:
+                raw_payload["description"] = description
+            if location is not None:
+                raw_payload["location"] = location
+            if is_all_day is not None:
+                raw_payload["is_all_day"] = is_all_day
+
+            validated = UpdateEventInput.model_validate(raw_payload)
+
             event = await update_event(
-                event_id=event_id,
-                title_query=title_query,
-                title=title,
-                start_at=start_at,
-                end_at=end_at,
-                description=description,
-                location=location,
-                is_all_day=is_all_day,
+                event_id=validated.event_id,
+                title_query=validated.title_query,
+                title=validated.title,
+                start_at=validated.start_at,
+                end_at=validated.end_at,
+                description=validated.description,
+                location=validated.location,
+                is_all_day=validated.is_all_day,
                 db=self.db,
             )
             return ToolResult(

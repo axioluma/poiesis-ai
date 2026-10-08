@@ -5,6 +5,8 @@ Re-activates a paused routine and reschedules its next run.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+from pydantic import BaseModel, Field, AliasChoices
+
 from poiesis.core.time_service import get_time_service
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -20,6 +22,19 @@ from poiesis.tools.routines.common import (
 )
 
 logger = get_logger("tools.routines.resume")
+
+
+class ResumeRoutineInput(BaseModel):
+    routine_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("routine_id", "id"),
+        description="The unique ID of the routine to resume.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "routine_name", "query"),
+        description="Search routine by title to resume.",
+    )
 
 
 async def resume_routine(
@@ -91,10 +106,20 @@ class ResumeRoutineTool(BaseTool):
         title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
-        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await resume_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
+            raw_payload = dict(kwargs)
+            if routine_id is not None:
+                raw_payload["routine_id"] = routine_id
+            if title is not None:
+                raw_payload["title"] = title
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            validated = ResumeRoutineInput.model_validate(raw_payload)
+
+            clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
+            search_title = validated.title
+
+            routine = await resume_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
             ts = get_time_service()
             next_str = ts.from_utc(routine.next_run_at).strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if routine.next_run_at else "scheduled"
             return ToolResult(

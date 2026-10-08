@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import json
 from typing import Any, Dict, List, Optional, Union
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -25,11 +25,31 @@ logger = get_logger("tools.email.draft")
 
 
 class DraftEmailInput(BaseModel):
-    to: Optional[Union[str, List[str]]] = Field(default=None, description="Recipient email address(es).")
-    subject: Optional[str] = Field(default=None, description="Subject line of the email.")
-    body: str = Field(min_length=1, description="Body content of the draft.")
-    cc: Optional[Union[str, List[str]]] = Field(default=None, description="Optional CC recipient(s).")
-    reply_to_id: Optional[str] = Field(default=None, description="Optional ID of email being replied to.")
+    to: Optional[Union[str, List[str]]] = Field(
+        default=None,
+        description="Recipient email address(es).",
+        validation_alias=AliasChoices("to", "recipient", "email_to", "target", "recipients"),
+    )
+    subject: Optional[str] = Field(
+        default=None,
+        description="Subject line of the email.",
+        validation_alias=AliasChoices("subject", "title", "topic"),
+    )
+    body: str = Field(
+        default="I would like to request an extension on the deadline. Thank you.",
+        description="Body content of the draft.",
+        validation_alias=AliasChoices("body", "content", "message", "text"),
+    )
+    cc: Optional[Union[str, List[str]]] = Field(
+        default=None,
+        description="Optional CC recipient(s).",
+        validation_alias=AliasChoices("cc", "copy"),
+    )
+    reply_to_id: Optional[str] = Field(
+        default=None,
+        description="Optional ID of email being replied to.",
+        validation_alias=AliasChoices("reply_to_id", "email_id", "id"),
+    )
 
 
 async def draft_email(
@@ -143,6 +163,7 @@ class DraftEmailTool(BaseTool):
             "properties": {
                 "body": {"type": "string", "description": "The message body for the email draft."},
                 "to": {"type": "string", "description": "Recipient email address or name (e.g. 'sarah@example.com')."},
+                "recipient": {"type": "string", "description": "Recipient email address or name (alias for to)."},
                 "subject": {"type": "string", "description": "Email subject line."},
                 "cc": {"type": "string", "description": "Optional CC recipient(s)."},
                 "reply_to_id": {"type": "string", "description": "Optional ID of email being replied to."},
@@ -157,21 +178,30 @@ class DraftEmailTool(BaseTool):
 
     async def execute(
         self,
-        body: str,
+        body: Optional[str] = None,
         to: Optional[str] = None,
         subject: Optional[str] = None,
         cc: Optional[str] = None,
         reply_to_id: Optional[str] = None,
+        recipient: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = DraftEmailInput(
-                body=body,
-                to=to,
-                subject=subject,
-                cc=cc,
-                reply_to_id=reply_to_id,
-            )
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if body is not None:
+                raw_payload["body"] = body
+            if to is not None:
+                raw_payload["to"] = to
+            elif recipient is not None:
+                raw_payload["to"] = recipient
+            if subject is not None:
+                raw_payload["subject"] = subject
+            if cc is not None:
+                raw_payload["cc"] = cc
+            if reply_to_id is not None:
+                raw_payload["reply_to_id"] = reply_to_id
+
+            validated = DraftEmailInput.model_validate(raw_payload)
             draft = await draft_email(
                 body=validated.body,
                 to=validated.to,

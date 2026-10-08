@@ -4,6 +4,7 @@ Retrieves events by ID, title, date range, or keywords (e.g. 'tomorrow').
 """
 from datetime import datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Union
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -18,6 +19,37 @@ from poiesis.tools.calendar.common import (
 )
 
 logger = get_logger("tools.calendar.read")
+
+
+class GetEventInput(BaseModel):
+    event_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the event.",
+        validation_alias=AliasChoices("event_id", "id"),
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="Search event by title.",
+        validation_alias=AliasChoices("title", "title_query", "name", "query", "event"),
+    )
+
+
+class ListEventsInput(BaseModel):
+    start: Optional[str] = Field(
+        default=None,
+        description="Start boundary or day keyword (e.g. 'tomorrow', 'today', '2026-09-28').",
+        validation_alias=AliasChoices("start", "start_date", "start_at", "date", "day", "from_date", "since"),
+    )
+    end: Optional[str] = Field(
+        default=None,
+        description="Optional end boundary timestamp.",
+        validation_alias=AliasChoices("end", "end_date", "end_at", "to_date", "until"),
+    )
+    query: Optional[str] = Field(
+        default=None,
+        description="Keyword search across event titles and notes.",
+        validation_alias=AliasChoices("query", "search", "q", "title"),
+    )
 
 
 async def get_event(
@@ -113,9 +145,16 @@ class GetEventTool(BaseTool):
 
     async def execute(self, event_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            event = await get_event(event_id=event_id, title=title, db=self.db)
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if event_id is not None:
+                raw_payload["event_id"] = event_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = GetEventInput.model_validate(raw_payload)
+
+            event = await get_event(event_id=validated.event_id, title=validated.title, db=self.db)
             if not event:
-                return ToolResult(status="error", error_message=f"Event not found (id='{event_id}', title='{title}').")
+                return ToolResult(status="error", error_message=f"Event not found (id='{validated.event_id}', title='{validated.title}').")
             ts = get_time_service()
             ev_dict = event.model_dump(mode="json")
             local_start = ts.from_utc(event.start_at)
@@ -177,8 +216,17 @@ class ListEventsTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if start is not None:
+                raw_payload["start"] = start
+            if end is not None:
+                raw_payload["end"] = end
+            if query is not None:
+                raw_payload["query"] = query
+            validated = ListEventsInput.model_validate(raw_payload)
+
             ts = get_time_service()
-            events = await list_events(start=start, end=end, query=query, db=self.db)
+            events = await list_events(start=validated.start, end=validated.end, query=validated.query, db=self.db)
             events_dicts = []
             if events:
                 formatted_list = []

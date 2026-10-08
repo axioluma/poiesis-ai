@@ -3,6 +3,7 @@ Calendar event deletion tool for Organizer agent (TASK-033).
 Removes an event from SQLite by ID or title search.
 """
 from typing import Any, Dict, Optional
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -16,6 +17,19 @@ from poiesis.tools.calendar.common import (
 )
 
 logger = get_logger("tools.calendar.delete")
+
+
+class DeleteEventInput(BaseModel):
+    event_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the event to delete.",
+        validation_alias=AliasChoices("event_id", "id"),
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="Search event by title to delete.",
+        validation_alias=AliasChoices("title", "title_query", "name", "event_name", "query", "event"),
+    )
 
 
 async def delete_event(
@@ -53,6 +67,7 @@ class DeleteEventTool(BaseTool):
             "properties": {
                 "event_id": {"type": "string", "description": "The unique ID of the event to delete."},
                 "title": {"type": "string", "description": "Search event by title to delete."},
+                "title_query": {"type": "string", "description": "Search event by title query."},
             },
         },
     )
@@ -67,12 +82,19 @@ class DeleteEventTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            await delete_event(event_id=event_id, title=title, db=self.db)
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if event_id is not None:
+                raw_payload["event_id"] = event_id
+            if title is not None:
+                raw_payload["title"] = title
+
+            validated = DeleteEventInput.model_validate(raw_payload)
+            await delete_event(event_id=validated.event_id, title=validated.title, db=self.db)
             return ToolResult(
                 status="success",
                 data={
-                    "event_id": event_id,
-                    "title": title,
+                    "event_id": validated.event_id,
+                    "title": validated.title,
                     "message": "Event deleted successfully.",
                 },
             )

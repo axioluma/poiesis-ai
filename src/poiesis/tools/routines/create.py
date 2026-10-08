@@ -5,7 +5,7 @@ Parses recurrence rules (RRULE), computes next run times, and schedules recurrin
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices, model_validator
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -24,12 +24,32 @@ logger = get_logger("tools.routines.create")
 
 
 class CreateRoutineInput(BaseModel):
-    title: str = Field(min_length=1, description="Title of the recurring routine.")
-    description: Optional[str] = Field(default=None, description="Optional details about the routine.")
+    title: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("title", "name", "routine_name"),
+        description="Title of the recurring routine.",
+    )
+    description: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("description", "notes", "details"),
+        description="Optional details about the routine.",
+    )
     recurrence_rule: str = Field(
         default="FREQ=DAILY;BYHOUR=7;BYMINUTE=0",
+        validation_alias=AliasChoices("recurrence_rule", "rrule", "frequency", "schedule", "repeat"),
         description="Recurrence rule (e.g. 'FREQ=DAILY;BYHOUR=7', 'daily at 7 AM', 'weekdays at 8 AM').",
     )
+    time: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("time", "at", "start_time"),
+        description="Optional time of day, e.g. '7 AM', '18:00'.",
+    )
+
+    @model_validator(mode="after")
+    def combine_time_and_frequency(self) -> "CreateRoutineInput":
+        if self.time and self.time not in self.recurrence_rule:
+            self.recurrence_rule = f"{self.recurrence_rule} at {self.time}"
+        return self
 
 
 async def create_routine(
@@ -99,6 +119,8 @@ class CreateRoutineTool(BaseTool):
             "properties": {
                 "title": {"type": "string", "description": "Title of the routine (e.g. 'Daily exercise', 'Morning meditation')."},
                 "description": {"type": "string", "description": "Optional notes or instructions."},
+                "time": {"type": "string", "description": "Time of day (e.g. '18:00', '6 PM', '7 AM')."},
+                "frequency": {"type": "string", "description": "Frequency of repetition (e.g. 'daily', 'weekdays', 'weekly')."},
                 "recurrence_rule": {
                     "type": "string",
                     "description": "Recurrence rule in RRULE format or natural language (e.g. 'FREQ=DAILY;BYHOUR=7', 'daily at 7 AM').",
@@ -113,17 +135,26 @@ class CreateRoutineTool(BaseTool):
 
     async def execute(
         self,
-        title: str,
+        title: Optional[str] = None,
         description: Optional[str] = None,
-        recurrence_rule: str = "FREQ=DAILY;BYHOUR=7;BYMINUTE=0",
+        recurrence_rule: Optional[str] = None,
+        time: Optional[str] = None,
+        frequency: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = CreateRoutineInput(
-                title=title,
-                description=description,
-                recurrence_rule=recurrence_rule,
-            )
+            raw_payload = dict(kwargs)
+            if title is not None:
+                raw_payload["title"] = title
+            if description is not None:
+                raw_payload["description"] = description
+            if recurrence_rule is not None:
+                raw_payload["recurrence_rule"] = recurrence_rule
+            if time is not None:
+                raw_payload["time"] = time
+            if frequency is not None:
+                raw_payload["frequency"] = frequency
+            validated = CreateRoutineInput.model_validate(raw_payload)
             routine = await create_routine(
                 title=validated.title,
                 description=validated.description,

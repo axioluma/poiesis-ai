@@ -4,7 +4,7 @@ Updates task title, description, priority, due date, or status.
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -20,6 +20,44 @@ from poiesis.tools.tasks.common import (
 )
 
 logger = get_logger("tools.tasks.update")
+
+
+class UpdateTaskInput(BaseModel):
+    task_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("task_id", "id"),
+        description="The unique ID or task name/title of the task to update.",
+    )
+    title_query: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title_query", "query", "search", "task_name"),
+        description="Search keyword or task name if ID is not known.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "new_title", "name"),
+        description="New title for the task (if renaming).",
+    )
+    description: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("description", "notes", "details"),
+        description="New description or notes.",
+    )
+    priority: Optional[Union[str, Priority]] = Field(
+        None,
+        validation_alias=AliasChoices("priority", "importance", "level"),
+        description="New priority level.",
+    )
+    due_at: Optional[Union[str, datetime]] = Field(
+        None,
+        validation_alias=AliasChoices("due_at", "due_date", "due", "deadline", "date"),
+        description="New due date or time (e.g. 'Friday', 'tomorrow', '2026-10-02').",
+    )
+    status: Optional[Union[str, TaskStatus]] = Field(
+        None,
+        validation_alias=AliasChoices("status", "state"),
+        description="New status.",
+    )
 
 
 async def update_task(
@@ -113,8 +151,8 @@ class UpdateTaskTool(BaseTool):
         parameters={
             "type": "object",
             "properties": {
+                "title_query": {"type": "string", "description": "Required title keyword or name of the task to update (e.g. 'report', 'database')."},
                 "task_id": {"type": "string", "description": "The unique ID or task name/title of the task to update."},
-                "title_query": {"type": "string", "description": "Search keyword or task name if ID is not known."},
                 "title": {"type": "string", "description": "New title for the task (if renaming)."},
                 "description": {"type": "string", "description": "New description or notes."},
                 "priority": {
@@ -129,6 +167,7 @@ class UpdateTaskTool(BaseTool):
                     "description": "New status.",
                 },
             },
+            "required": ["title_query"],
         },
     )
 
@@ -147,14 +186,31 @@ class UpdateTaskTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload = dict(kwargs)
+            if task_id is not None:
+                raw_payload["task_id"] = task_id
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            if title is not None:
+                raw_payload["title"] = title
+            if description is not None:
+                raw_payload["description"] = description
+            if priority is not None:
+                raw_payload["priority"] = priority
+            if due_at is not None:
+                raw_payload["due_at"] = due_at
+            if status is not None:
+                raw_payload["status"] = status
+            validated = UpdateTaskInput.model_validate(raw_payload)
+
             task = await update_task(
-                task_id=task_id,
-                title_query=title_query,
-                title=title,
-                description=description,
-                priority=priority,
-                due_at=due_at,
-                status=status,
+                task_id=validated.task_id,
+                title_query=validated.title_query,
+                title=validated.title,
+                description=validated.description,
+                priority=validated.priority,
+                due_at=validated.due_at,
+                status=validated.status,
                 db=self.db,
             )
             ts = get_time_service()

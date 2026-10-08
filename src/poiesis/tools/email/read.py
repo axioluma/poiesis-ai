@@ -91,17 +91,53 @@ async def list_emails(
     )
 
 
+from pydantic import AliasChoices, BaseModel, Field
+
+
 class ReadEmailInput(BaseModel):
-    email_id: Optional[str] = Field(default=None, description="Unique message identifier in mailbox, or 'latest'.")
-    from_: Optional[str] = Field(default=None, description="Sender name or email address filter.")
-    sender: Optional[str] = Field(default=None, description="Sender name or email address filter.")
+    email_id: Optional[str] = Field(
+        default=None,
+        description="Unique message identifier in mailbox, or 'latest'.",
+        validation_alias=AliasChoices("email_id", "id"),
+    )
+    from_: Optional[str] = Field(
+        default=None,
+        description="Sender name or email address filter.",
+        validation_alias=AliasChoices("from_", "from", "sender", "query", "search"),
+    )
+    sender: Optional[str] = Field(
+        default=None,
+        description="Sender name or email address filter.",
+        validation_alias=AliasChoices("sender", "from_", "from", "query", "search"),
+    )
+    query: Optional[str] = Field(
+        default=None,
+        description="Search term or sender name.",
+        validation_alias=AliasChoices("query", "search", "q"),
+    )
 
 
 class ListEmailsInput(BaseModel):
-    query: Optional[str] = Field(default=None, description="Keywords to match in subject or body.")
-    from_: Optional[str] = Field(default=None, description="Sender name or email address filter (e.g. 'Sarah').")
-    since: Optional[str] = Field(default=None, description="Date filter, e.g. 'today', 'yesterday', or ISO date.")
-    limit: int = Field(default=10, description="Maximum number of emails to return.")
+    query: Optional[str] = Field(
+        default=None,
+        description="Keywords to match in subject or body.",
+        validation_alias=AliasChoices("query", "search", "q", "subject"),
+    )
+    from_: Optional[str] = Field(
+        default=None,
+        description="Sender name or email address filter (e.g. 'Sarah').",
+        validation_alias=AliasChoices("from_", "from", "sender"),
+    )
+    since: Optional[str] = Field(
+        default=None,
+        description="Date filter, e.g. 'today', 'yesterday', or ISO date.",
+        validation_alias=AliasChoices("since", "date", "after", "time"),
+    )
+    limit: int = Field(
+        default=10,
+        description="Maximum number of emails to return.",
+        validation_alias=AliasChoices("limit", "count", "max"),
+    )
 
 
 class ReadEmailTool(BaseTool):
@@ -134,15 +170,25 @@ class ReadEmailTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = ReadEmailInput(
-                email_id=email_id,
-                from_=from_ or kwargs.get("from"),
-                sender=sender,
-            )
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if email_id is not None:
+                raw_payload["email_id"] = email_id
+            if from_ is not None:
+                raw_payload["from_"] = from_
+            if sender is not None:
+                raw_payload["sender"] = sender
+
+            validated = ReadEmailInput.model_validate(raw_payload)
+            target_id = validated.email_id
+            target_from = validated.from_ or validated.sender or validated.query
+            target_sender = validated.sender or validated.from_ or validated.query
+            if not target_id and target_sender:
+                target_id = "latest"
+
             email_msg = await read_email(
-                email_id=validated.email_id,
-                from_=validated.from_,
-                sender=validated.sender,
+                email_id=target_id,
+                from_=target_from,
+                sender=target_sender,
                 client=self.client,
             )
             return ToolResult(
@@ -203,12 +249,17 @@ class ListEmailsTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            validated = ListEmailsInput(
-                from_=from_,
-                since=since,
-                query=query,
-                limit=limit,
-            )
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if from_ is not None:
+                raw_payload["from_"] = from_
+            if since is not None:
+                raw_payload["since"] = since
+            if query is not None:
+                raw_payload["query"] = query
+            if limit is not None:
+                raw_payload["limit"] = limit
+
+            validated = ListEmailsInput.model_validate(raw_payload)
             summaries = await list_emails(
                 query=validated.query,
                 from_=validated.from_,

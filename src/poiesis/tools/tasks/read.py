@@ -3,7 +3,7 @@ Task reading and listing tools for Organizer agent (TASK-031).
 Enables querying tasks by ID, title, status, priority, and due dates.
 """
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, AliasChoices
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -20,6 +20,52 @@ from poiesis.tools.tasks.common import (
 )
 
 logger = get_logger("tools.tasks.read")
+
+
+class GetTaskInput(BaseModel):
+    task_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("task_id", "id"),
+        description="The unique ID of the task.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "task", "task_name", "query"),
+        description="Search for task by title.",
+    )
+
+
+class ListTasksInput(BaseModel):
+    status: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("status", "state", "filter"),
+        description="Filter by status.",
+    )
+    priority: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("priority", "importance", "level"),
+        description="Filter by priority.",
+    )
+    due_date: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("due_date", "due_at", "date", "day", "due"),
+        description="Filter tasks due on a specific day (e.g. 'today', 'tomorrow', '2026-09-30').",
+    )
+    due_before: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("due_before", "before", "deadline"),
+        description="Filter tasks due on or before date/time (e.g. '2026-09-30').",
+    )
+    query: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("query", "search", "keyword", "title"),
+        description="Search keyword in task title or description.",
+    )
+    limit: int = Field(
+        50,
+        validation_alias=AliasChoices("limit", "count", "max_results"),
+        description="Max number of tasks to return (default 50).",
+    )
 
 
 async def get_task(
@@ -110,11 +156,18 @@ class GetTaskTool(BaseTool):
 
     async def execute(self, task_id: Optional[str] = None, title: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            task = await get_task(task_id=task_id, title=title, db=self.db)
+            raw_payload = dict(kwargs)
+            if task_id is not None:
+                raw_payload["task_id"] = task_id
+            if title is not None:
+                raw_payload["title"] = title
+            validated = GetTaskInput.model_validate(raw_payload)
+
+            task = await get_task(task_id=validated.task_id, title=validated.title, db=self.db)
             if not task:
                 return ToolResult(
                     status="error",
-                    error_message=f"Task not found (query: id='{task_id}', title='{title}').",
+                    error_message=f"Task not found (query: id='{validated.task_id}', title='{validated.title}').",
                 )
             task_dict = task.model_dump(mode="json")
             ts = get_time_service()
@@ -187,13 +240,28 @@ class ListTasksTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload = dict(kwargs)
+            if status is not None:
+                raw_payload["status"] = status
+            if priority is not None:
+                raw_payload["priority"] = priority
+            if due_date is not None:
+                raw_payload["due_date"] = due_date
+            if due_before is not None:
+                raw_payload["due_before"] = due_before
+            if query is not None:
+                raw_payload["query"] = query
+            if "limit" not in raw_payload and limit is not None:
+                raw_payload["limit"] = limit
+            validated = ListTasksInput.model_validate(raw_payload)
+
             tasks = await list_tasks(
-                status=status,
-                priority=priority,
-                due_date=due_date,
-                due_before=due_before,
-                query=query,
-                limit=limit,
+                status=validated.status,
+                priority=validated.priority,
+                due_date=validated.due_date,
+                due_before=validated.due_before,
+                query=validated.query,
+                limit=validated.limit,
                 db=self.db,
             )
             task_dicts = []

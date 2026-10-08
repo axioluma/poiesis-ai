@@ -4,6 +4,7 @@ Updates title, trigger time, recurrence, or completion status.
 """
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Union
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -19,6 +20,49 @@ from poiesis.tools.reminders.common import (
 )
 
 logger = get_logger("tools.reminders.update")
+
+
+class UpdateReminderInput(BaseModel):
+    reminder_id: Optional[str] = Field(
+        default=None,
+        description="The unique ID of the reminder to update.",
+        validation_alias=AliasChoices("reminder_id", "id"),
+    )
+    title_query: Optional[str] = Field(
+        default=None,
+        description="Search keyword or title if ID is not known.",
+        validation_alias=AliasChoices("title_query", "title", "name", "query", "reminder"),
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="New title for the reminder.",
+        validation_alias=AliasChoices("new_title", "title", "name"),
+    )
+    remind_at: Optional[str] = Field(
+        default=None,
+        description="New alert time.",
+        validation_alias=AliasChoices("remind_at", "time", "at", "new_time", "when"),
+    )
+    delay_minutes: Optional[Union[int, float, str]] = Field(
+        default=None,
+        description="Postpone or delay minutes.",
+        validation_alias=AliasChoices("delay_minutes", "delay", "in_minutes", "postpone_minutes", "postpone_by"),
+    )
+    is_recurring: Optional[bool] = Field(
+        default=None,
+        description="Whether reminder repeats.",
+        validation_alias=AliasChoices("is_recurring", "recurring"),
+    )
+    recurrence_rule: Optional[str] = Field(
+        default=None,
+        description="Optional recurrence rule.",
+        validation_alias=AliasChoices("recurrence_rule", "rrule"),
+    )
+    is_done: Optional[bool] = Field(
+        default=None,
+        description="Mark reminder as done/dismissed.",
+        validation_alias=AliasChoices("is_done", "done", "completed"),
+    )
 
 
 async def update_reminder(
@@ -98,6 +142,7 @@ class UpdateReminderTool(BaseTool):
                 "title_query": {"type": "string", "description": "Search reminder by title if ID is unknown."},
                 "title": {"type": "string", "description": "New title for the reminder."},
                 "remind_at": {"type": "string", "description": "New alert time."},
+                "delay_minutes": {"type": "integer", "description": "Postpone or delay reminder by minutes (e.g. 15, 30)."},
                 "is_recurring": {"type": "boolean", "description": "Whether reminder repeats."},
                 "is_done": {"type": "boolean", "description": "Mark reminder as done/dismissed."},
             },
@@ -113,20 +158,44 @@ class UpdateReminderTool(BaseTool):
         title_query: Optional[str] = None,
         title: Optional[str] = None,
         remind_at: Optional[str] = None,
+        delay_minutes: Optional[Union[int, float, str]] = None,
         is_recurring: Optional[bool] = None,
         recurrence_rule: Optional[str] = None,
         is_done: Optional[bool] = None,
         **kwargs: Any,
     ) -> ToolResult:
         try:
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if reminder_id is not None:
+                raw_payload["reminder_id"] = reminder_id
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            if title is not None:
+                raw_payload["title"] = title
+            if remind_at is not None:
+                raw_payload["remind_at"] = remind_at
+            if delay_minutes is not None:
+                raw_payload["delay_minutes"] = delay_minutes
+            if is_recurring is not None:
+                raw_payload["is_recurring"] = is_recurring
+            if recurrence_rule is not None:
+                raw_payload["recurrence_rule"] = recurrence_rule
+            if is_done is not None:
+                raw_payload["is_done"] = is_done
+
+            validated = UpdateReminderInput.model_validate(raw_payload)
+            target_remind_at = validated.remind_at
+            if not target_remind_at and validated.delay_minutes is not None:
+                target_remind_at = f"in {validated.delay_minutes} minutes"
+
             reminder = await update_reminder(
-                reminder_id=reminder_id,
-                title_query=title_query,
-                title=title,
-                remind_at=remind_at,
-                is_recurring=is_recurring,
-                recurrence_rule=recurrence_rule,
-                is_done=is_done,
+                reminder_id=validated.reminder_id,
+                title_query=validated.title_query,
+                title=validated.title,
+                remind_at=target_remind_at,
+                is_recurring=validated.is_recurring,
+                recurrence_rule=validated.recurrence_rule,
+                is_done=validated.is_done,
                 db=self.db,
             )
             return ToolResult(

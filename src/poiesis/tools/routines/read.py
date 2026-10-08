@@ -13,7 +13,35 @@ from poiesis.database.models import RoutineModel
 from poiesis.observability.logging import get_logger
 from poiesis.tools.routines.common import ROUTINE_STOPWORDS, get_db, resolve_routine_by_id_or_title
 
+from pydantic import BaseModel, Field, AliasChoices
+
 logger = get_logger("tools.routines.read")
+
+
+class GetRoutineInput(BaseModel):
+    routine_id: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("routine_id", "id"),
+        description="The unique ID of the routine.",
+    )
+    title: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("title", "title_query", "name", "routine_name", "query"),
+        description="Search routine by title.",
+    )
+
+
+class ListRoutinesInput(BaseModel):
+    active_only: bool = Field(
+        False,
+        validation_alias=AliasChoices("active_only", "active"),
+        description="If true, returns only active routines.",
+    )
+    query: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("query", "search", "title", "keyword"),
+        description="Filter routines by title or description keyword.",
+    )
 
 
 async def get_routine(
@@ -111,10 +139,20 @@ class GetRoutineTool(BaseTool):
         title_query: Optional[str] = None,
         **kwargs: Any,
     ) -> ToolResult:
-        search_title = title_query or title or kwargs.get("name") or kwargs.get("routine_name")
-        clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
         try:
-            routine = await get_routine(routine_id=clean_id, title=search_title, title_query=title_query, db=self.db)
+            raw_payload = dict(kwargs)
+            if routine_id is not None:
+                raw_payload["routine_id"] = routine_id
+            if title is not None:
+                raw_payload["title"] = title
+            if title_query is not None:
+                raw_payload["title_query"] = title_query
+            validated = GetRoutineInput.model_validate(raw_payload)
+
+            clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
+            search_title = validated.title
+
+            routine = await get_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
             if not routine:
                 return ToolResult(
                     status="error",
@@ -158,7 +196,14 @@ class ListRoutinesTool(BaseTool):
 
     async def execute(self, active_only: bool = False, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
-            routines = await list_routines(active_only=active_only, query=query, db=self.db)
+            raw_payload = dict(kwargs)
+            if "active_only" not in raw_payload and active_only is not None:
+                raw_payload["active_only"] = active_only
+            if query is not None:
+                raw_payload["query"] = query
+            validated = ListRoutinesInput.model_validate(raw_payload)
+
+            routines = await list_routines(active_only=validated.active_only, query=validated.query, db=self.db)
             ts = get_time_service()
             routine_dicts = []
             for r in routines:

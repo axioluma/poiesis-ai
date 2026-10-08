@@ -83,11 +83,13 @@ ROUTER_SYSTEM_PROMPT = (
 )
 
 RE_ORGANIZER = re.compile(
-    r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft)\b|"
-    r"\b(?:find\s+(?:me\s+)?(?:an?\s+)?(?:hour|time|slot|block)(?:\s+for\s+.*?)?)\b|"
+    r"\b(?:task|tasks|todo|to-do|reminder|remind|reminders|routine|routines|schedule|calendar|meeting|meetings|event|events|email|emails|draft|inbox|reply)\b|"
+    r"\b(?:cycling|meditation|workout|exercise)\b|"
+    r"\b(?:find\s+(?:me\s+)?(?:an?\s+)?(?:open\s+|free\s+)?(?:hour|time|slot|block)(?:\s+for\s+.*?)?)\b|"
+    r"\b(?:open\s+hour|free\s+hour|free\s+slot|availability)\b|"
     r"\b(?:find\s+the\s+email|read\s+the\s+email|read\s+my\s+email|read\s+email|draft\s+an\s+email|move\s+my\s+task|mark\s+.*?\s+as\s+done)\b|"
-    r"\b(?:deep\s+work|focus\s+time|focus\s+block|free\s+time|free\s+slot|availability)\b|"
-    r"\b(?:set\s+it|book\s+it|schedule\s+it|send\s+the\s+email|send\s+it)\b|"
+    r"\b(?:deep\s+work|focus\s+time|focus\s+block|free\s+time)\b|"
+    r"\b(?:set\s+it|book\s+it|schedule\s+it|send\s+the\s+email|send\s+it|reply\s+to\s+.*)\b|"
     r"\b(?:between\s+\d+(?::\d+)?\s*(?:am|pm)?\s*(?:to|and)\s*\d+(?::\d+)?\s*(?:am|pm)?)\b|"
     r"\b(?:priority|prioritize|reschedule|postpone|due\s+date|delete\s+all\s+(?:my\s+)?tasks)\b|"
     r"\b(?:clear(?:\s+out)?|delete|remove|purge|clean(?:\s+up)?)\s+(?:all\s+)?(?:the\s+)?(?:completed|finished|done)(?:\s+(?:tasks?|ones?|items?))?\b|"
@@ -109,7 +111,10 @@ RE_SYSTEM_TOOL = re.compile(
 RE_MEMORY = re.compile(
     r"\b(?:remember|memories|memory|preference|preferences|forget|myself|my\s+self)\b|"
     r"\b(?:remove|delete|erase|add)\s+that\b|"
-    r"\b(?:update|change)\s+(?:my\s+)?(?:preference|schedule|work\s+schedule|routine|profile)\b",
+    r"\b(?:update|change)\s+(?:my\s+)?(?:favorite|preference|notes|profile|hours|schedule|work\s+schedule|routine)\b|"
+    r"\b(?:what\s+are\s+my|what\s+is\s+my)\s+(?:favorite|work\s+hours|preference|profile|schedule|hours)\b|"
+    r"\b(?:work\s+hours)\b|"
+    r"\b(?:favorite\s+(?:coffee|color|food|drink|movie|song|language))\b",
     re.IGNORECASE,
 )
 
@@ -127,12 +132,12 @@ class ManagerRouter:
         """Deterministic keyword-based classification fallback."""
         cleaned = text.strip()
 
-        # Check Memory Management first
-        if RE_MEMORY.search(cleaned):
+        # Check Organizer Delegation first
+        if RE_ORGANIZER.search(cleaned):
             return RoutingDecision(
-                intent=RouteIntent.MEMORY_MANAGEMENT,
+                intent=RouteIntent.ORGANIZER_DELEGATE,
                 confidence=0.9,
-                reasoning="Heuristic matched memory management intent.",
+                reasoning="Heuristic matched organizer delegation intent.",
             )
 
         # Check System Tool
@@ -143,12 +148,12 @@ class ManagerRouter:
                 reasoning="Heuristic matched system tool control intent.",
             )
 
-        # Check Organizer Delegation
-        if RE_ORGANIZER.search(cleaned):
+        # Check Memory Management
+        if RE_MEMORY.search(cleaned):
             return RoutingDecision(
-                intent=RouteIntent.ORGANIZER_DELEGATE,
+                intent=RouteIntent.MEMORY_MANAGEMENT,
                 confidence=0.9,
-                reasoning="Heuristic matched organizer delegation intent.",
+                reasoning="Heuristic matched memory management intent.",
             )
 
         # Default to Direct Response

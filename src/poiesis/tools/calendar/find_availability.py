@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple, Union
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field
 
 from poiesis.core.tool import BaseTool, PermissionTier, ToolResult
 from poiesis.core.tool_registry import ToolSchema
@@ -16,6 +16,39 @@ from poiesis.tools.calendar.common import (
 from poiesis.tools.calendar.read_events import list_events
 
 logger = get_logger("tools.calendar.find_availability")
+
+
+class FindAvailabilityInput(BaseModel):
+    date: Optional[str] = Field(
+        default=None,
+        description="Target day or date boundary.",
+        validation_alias=AliasChoices("date", "day", "start_date", "start_at", "target_date"),
+    )
+    duration_minutes: Any = Field(
+        default=60,
+        description="Duration in minutes.",
+        validation_alias=AliasChoices("duration_minutes", "duration", "minutes", "length"),
+    )
+    count: Any = Field(
+        default=3,
+        description="Number of available options to return.",
+        validation_alias=AliasChoices("count", "limit", "slots", "num_slots"),
+    )
+    start_hour: Optional[Any] = Field(
+        default=None,
+        description="Earliest start hour.",
+        validation_alias=AliasChoices("start_hour", "work_start_hour", "start_time", "earliest"),
+    )
+    end_hour: Optional[Any] = Field(
+        default=None,
+        description="Latest end hour.",
+        validation_alias=AliasChoices("end_hour", "work_end_hour", "end_time", "latest"),
+    )
+    time_range: Optional[str] = Field(
+        default=None,
+        description="Optional time window constraint.",
+        validation_alias=AliasChoices("time_range", "window", "range"),
+    )
 
 
 def _parse_int_safe(val: Any, default: int = 60) -> int:
@@ -412,21 +445,37 @@ class FindAvailabilityTool(BaseTool):
         **kwargs: Any,
     ) -> ToolResult:
         try:
-            # Parse start_hour and end_hour from direct parameters, time_range, or kwargs
-            w_sh = start_hour if start_hour is not None else kwargs.get("work_start_hour", kwargs.get("start_time"))
-            w_eh = end_hour if end_hour is not None else kwargs.get("work_end_hour", kwargs.get("end_time"))
+            raw_payload: Dict[str, Any] = dict(kwargs)
+            if date is not None:
+                raw_payload["date"] = date
+            if duration_minutes is not None:
+                raw_payload["duration_minutes"] = duration_minutes
+            if count is not None:
+                raw_payload["count"] = count
+            if start_hour is not None:
+                raw_payload["start_hour"] = start_hour
+            if end_hour is not None:
+                raw_payload["end_hour"] = end_hour
+            if time_range is not None:
+                raw_payload["time_range"] = time_range
 
-            if time_range:
-                tr_sh, tr_eh, _ = _extract_time_window(time_range)
+            validated = FindAvailabilityInput.model_validate(raw_payload)
+
+            # Parse start_hour and end_hour from direct parameters, time_range, or kwargs
+            w_sh = validated.start_hour if validated.start_hour is not None else kwargs.get("work_start_hour", kwargs.get("start_time"))
+            w_eh = validated.end_hour if validated.end_hour is not None else kwargs.get("work_end_hour", kwargs.get("end_time"))
+
+            if validated.time_range:
+                tr_sh, tr_eh, _ = _extract_time_window(validated.time_range)
                 if tr_sh is not None:
                     w_sh = tr_sh
                 if tr_eh is not None:
                     w_eh = tr_eh
 
             slots = await find_free_slots(
-                date=date,
-                duration_minutes=duration_minutes,
-                count=count,
+                date=validated.date,
+                duration_minutes=validated.duration_minutes,
+                count=validated.count,
                 work_start_hour=w_sh if w_sh is not None else 9,
                 work_end_hour=w_eh if w_eh is not None else 18,
                 db=self.db,
