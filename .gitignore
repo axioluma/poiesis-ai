@@ -70,3 +70,5 @@ dist/
 
 # Scratch & error logs
 docs/error.txt
+
+models/

@@ -4,7 +4,7 @@ Uses pydantic-settings to validate and manage environment configuration.
 """
 from enum import Enum
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
     
@@ -55,6 +55,18 @@ class Settings(BaseSettings):
     STT_ENDPOINTING_MS: int = Field(
         default=300,
         description="Silence duration in ms before Deepgram finalizes utterance (empirical benchmark winner: 300ms)",
+    )
+    STT_MODE: Literal["cloud", "local", "edge", "auto"] = Field(
+        default="auto",
+        description="Active STT mode routing strategy: 'cloud', 'local', 'edge', or 'auto'. Defaults to 'auto'.",
+    )
+    STT_LOCAL_PRIMARY: Literal["moonshine", "sensevoice", "whisper"] = Field(
+        default="moonshine",
+        description="Local STT primary candidate: 'moonshine' (streaming winner), 'sensevoice' (emotion), or 'whisper' (accuracy ceiling). Defaults to 'moonshine'.",
+    )
+    STT_DEVICE: Literal["cpu", "cuda", "auto"] = Field(
+        default="cpu",
+        description="Compute device for local STT models ('cpu', 'cuda', 'auto'). Defaults to 'cpu'.",
     )
 
     # LLM Configuration
@@ -117,15 +129,19 @@ class Settings(BaseSettings):
         description="Default sender email address",
     )
     
-        # Local Storage Paths
+    # Local Storage Paths
+    MODELS_DIR: Path = Field(
+        default=Path("./models"),
+        description="Path to local directory storing downloaded voice and STT model weights",
+    )
     SQLITE_PATH: Path = Field(
-            default=Path("./data/poiesis.db"),
-            description="Path to primary SQLite database file",
-        )
+        default=Path("./data/poiesis.db"),
+        description="Path to primary SQLite database file",
+    )
     CHROMA_PATH: Path = Field(
-            default=Path("./data/chroma"),
-            description="Path to ChromaDB persistent vector storage",
-        )
+        default=Path("./data/chroma"),
+        description="Path to ChromaDB persistent vector storage",
+    )
     
         # Privacy & Security
     PRIVACY_MODE: PrivacyMode = Field(

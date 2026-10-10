@@ -1,0 +1,187 @@
+{
+  "timestamp": "20261010_093844",
+  "total_utterances": 115,
+  "evaluated_utterances": 10,
+  "summary": [
+    {
+      "provider": "cactus_whistle",
+      "wer": 0.1833,
+      "cer": 0.0676,
+      "latency_p50": 203.42,
+      "latency_p95": 258.88,
+      "peak_ram_mb": 268.08,
+      "peak_vram_mb": 0.0,
+      "emotion_f1": 0.0
+    }
+  ],
+  "details": {
+    "cactus_whistle": {
+      "provider": "cactus_whistle",
+      "is_local": true,
+      "supports_emotion": false,
+      "samples_evaluated": 10,
+      "metrics": {
+        "wer": 0.1833,
+        "cer": 0.0676,
+        "latency_p50_ms": 203.42,
+        "latency_p95_ms": 258.88,
+        "latency_mean_ms": 208.29,
+        "peak_ram_mb": 268.08,
+        "peak_vram_mb": 0.0,
+        "emotion_f1": 0.0,
+        "emotion_supported": false
+      },
+      "emotion_details": {
+        "supported": false,
+        "sample_count": 0,
+        "f1_score": 0.0,
+        "macro_f1": 0.0,
+        "precision": 0.0,
+        "recall": 0.0,
+        "class_metrics": {}
+      },
+      "per_sample_results": [
+        {
+          "id": "ut001",
+          "category": "short_command",
+          "ground_truth": "Set a timer for five minutes",
+          "hypothesis": "Set a timer for five minutes.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 199.36,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 266.68,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut002",
+          "category": "short_command",
+          "ground_truth": "Mute the volume",
+          "hypothesis": "Nute the volume.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 228.38,
+          "wer": 0.3333,
+          "cer": 0.0769,
+          "ram_mb": 267.95,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut003",
+          "category": "short_command",
+          "ground_truth": "Lower the volume by ten percent",
+          "hypothesis": "Lower the volume by 10%.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 185.13,
+          "wer": 0.3333,
+          "cer": 0.3846,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut004",
+          "category": "short_command",
+          "ground_truth": "Turn up the audio",
+          "hypothesis": "Turn up the audio.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 220.0,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut005",
+          "category": "short_command",
+          "ground_truth": "Stop the playback",
+          "hypothesis": "Stop the playback.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 205.53,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut006",
+          "category": "short_command",
+          "ground_truth": "Pause the music",
+          "hypothesis": "Pause the music.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 201.86,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut007",
+          "category": "short_command",
+          "ground_truth": "Resume playback",
+          "hypothesis": "Razune Playback",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 129.84,
+          "wer": 0.5,
+          "cer": 0.2143,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut008",
+          "category": "short_command",
+          "ground_truth": "Check battery level",
+          "hypothesis": "Check battery level.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 203.42,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut009",
+          "category": "short_command",
+          "ground_truth": "What is my battery status",
+          "hypothesis": "What is my battery status?",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 258.88,
+          "wer": 0.0,
+          "cer": 0.0,
+          "ram_mb": 268.07,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        },
+        {
+          "id": "ut010",
+          "category": "short_command",
+          "ground_truth": "Check WiFi connection",
+          "hypothesis": "Check Wi-Fi connection.",
+          "emotion_ground_truth": "neutral",
+          "emotion_predicted": null,
+          "latency_ms": 250.52,
+          "wer": 0.6667,
+          "cer": 0.0,
+          "ram_mb": 268.08,
+          "vram_mb": 0.0,
+          "is_fallback": false
+        }
+      ]
+    }
+  }
+}

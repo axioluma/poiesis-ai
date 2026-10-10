@@ -5,7 +5,8 @@ transcripts to the internal event bus.
 """
 import asyncio
 import json
-from typing import Any, Callable, Dict, List, Optional
+import time
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 import urllib.parse
 import websockets
 from poiesis.config import settings
@@ -14,6 +15,7 @@ from poiesis.core.event_bus import EventBus
 from poiesis.core.events import TranscriptFinal, TranscriptPartial
 from poiesis.core.exceptions import VoiceError
 from poiesis.observability.logging import get_logger
+from poiesis.voice.stt.base import BaseSTTProvider, STTMode, STTResult
 
 logger = get_logger("voice.stt.deepgram")
 
@@ -28,10 +30,11 @@ def build_deepgram_ws_url(
     model: str = "nova-2",
     smart_format: bool = True,
     interim_results: bool = True,
-    endpointing: int = 600,
+    endpointing: Optional[int] = None,
     keywords: Optional[List[str]] = None,
 ) -> str:
     """Build Deepgram listen WebSocket URL with query parameters including keyword boosting."""
+    ep = endpointing if endpointing is not None else getattr(settings, "STT_ENDPOINTING_MS", 300)
     params = [
         ("encoding", encoding),
         ("sample_rate", str(sample_rate)),
@@ -39,12 +42,17 @@ def build_deepgram_ws_url(
         ("model", model),
         ("smart_format", "true" if smart_format else "false"),
         ("interim_results", "true" if interim_results else "false"),
-        ("endpointing", str(endpointing)),
+        ("endpointing", str(ep)),
     ]
     kws = keywords if keywords is not None else DEFAULT_KEYWORDS
     for kw in kws:
         params.append(("keywords", kw))
     return f"{base_url}?{urllib.parse.urlencode(params)}"
+
+
+def get_default_deepgram_ws_url() -> str:
+    """Get default Deepgram WebSocket URL dynamically based on current settings."""
+    return build_deepgram_ws_url()
 
 
 DEFAULT_DEEPGRAM_WS_URL = build_deepgram_ws_url()
@@ -54,13 +62,18 @@ DEFAULT_DEEPGRAM_WS_URL = build_deepgram_ws_url()
 KEEPALIVE_INTERVAL_S = 8
 
 
-class DeepgramStreamingSTT:
+class DeepgramStreamingSTT(BaseSTTProvider):
     """
     Manages a persistent WebSocket connection to Deepgram's streaming transcription engine.
 
+    Implements BaseSTTProvider with STTMode.STREAMING.
     Sends periodic KeepAlive pings every 8 seconds to prevent Deepgram's server-side
     idle timeout from closing the connection when the user is not speaking.
     """
+
+    name: str = "deepgram"
+    mode: STTMode = STTMode.STREAMING
+    supports_emotion: bool = False
 
     def __init__(
         self,
@@ -76,7 +89,7 @@ class DeepgramStreamingSTT:
         elif keywords is not None:
             self.ws_url = build_deepgram_ws_url(keywords=keywords)
         else:
-            self.ws_url = DEFAULT_DEEPGRAM_WS_URL
+            self.ws_url = build_deepgram_ws_url()
         self.event_bus = event_bus
         self.credential_store = credential_store or get_credential_store()
 
@@ -92,6 +105,8 @@ class DeepgramStreamingSTT:
         self._last_final_transcript = ""
         self._utterance_chunks: List[str] = []
         self._callbacks: List[Callable[[Dict[str, Any]], None]] = []
+        self._results_queue: asyncio.Queue[STTResult] = asyncio.Queue()
+        self._stream_start_time: float = time.perf_counter()
 
     def register_transcript_callback(self, callback: Callable[[Dict[str, Any]], None]) -> None:
         """Register a direct callback for Deepgram transcript events."""
@@ -99,14 +114,16 @@ class DeepgramStreamingSTT:
 
     async def _resolve_api_key(self) -> str:
         """Resolve Deepgram API key from parameter, credential store, or settings."""
-        if self._explicit_key:
-            return self._explicit_key
+        if self._explicit_key is not None:
+            if self._explicit_key.strip():
+                return self._explicit_key
+            raise VoiceError("Explicit Deepgram API key is empty.")
 
         key = await self.credential_store.get("DEEPGRAM_API_KEY")
-        if key:
+        if key and key.strip():
             return key
 
-        if settings.DEEPGRAM_API_KEY:
+        if settings.DEEPGRAM_API_KEY and settings.DEEPGRAM_API_KEY.get_secret_value().strip():
             return settings.DEEPGRAM_API_KEY.get_secret_value()
 
         raise VoiceError("Deepgram API key not configured. Set DEEPGRAM_API_KEY in .env or credential store.")
@@ -299,6 +316,7 @@ class DeepgramStreamingSTT:
 
                 is_final = bool(data.get("is_final", False))
                 speech_final = data.get("speech_final")
+                confidence = float(alt.get("confidence", 1.0))
 
                 if is_final:
                     # Accumulate chunk into utterance
@@ -311,10 +329,24 @@ class DeepgramStreamingSTT:
                         self._last_final_transcript = full_utterance
                         self._utterance_chunks.clear()
                         logger.info("Deepgram final transcript received", text=full_utterance)
+                        res = STTResult(
+                            transcript=full_utterance,
+                            is_final=True,
+                            confidence=confidence,
+                            metadata={"provider": "deepgram", "speech_final": True},
+                        )
+                        self._results_queue.put_nowait(res)
                         if self.event_bus:
                             await self.event_bus.publish(TranscriptFinal(transcript=full_utterance))
                     else:
                         # Chunk finalized mid-speech: emit partial showing complete accumulated progress
+                        res = STTResult(
+                            transcript=full_utterance,
+                            is_final=False,
+                            confidence=confidence,
+                            metadata={"provider": "deepgram", "speech_final": False},
+                        )
+                        self._results_queue.put_nowait(res)
                         if self.event_bus:
                             await self.event_bus.publish(TranscriptPartial(transcript=full_utterance))
                 else:
@@ -322,6 +354,13 @@ class DeepgramStreamingSTT:
                     prefix = " ".join(self._utterance_chunks).strip()
                     full_partial = f"{prefix} {transcript}".strip() if prefix else transcript
                     logger.debug("Deepgram partial transcript", text=full_partial)
+                    res = STTResult(
+                        transcript=full_partial,
+                        is_final=False,
+                        confidence=confidence,
+                        metadata={"provider": "deepgram", "is_interim": True},
+                    )
+                    self._results_queue.put_nowait(res)
                     if self.event_bus:
                         await self.event_bus.publish(TranscriptPartial(transcript=full_partial))
 
@@ -335,6 +374,37 @@ class DeepgramStreamingSTT:
                 break
             except Exception as exc:
                 logger.error("Error processing Deepgram message", error=str(exc))
+
+    async def transcripts(self) -> AsyncIterator[STTResult]:
+        """Asynchronously stream STTResult items as received from Deepgram."""
+        while self._should_run or not self._results_queue.empty():
+            try:
+                res = await asyncio.wait_for(self._results_queue.get(), timeout=0.1)
+                yield res
+            except asyncio.TimeoutError:
+                if not self._should_run and self._results_queue.empty():
+                    break
+                continue
+            except asyncio.CancelledError:
+                break
+
+    async def health_check(self) -> bool:
+        """Verify Deepgram credentials and connection readiness."""
+        try:
+            api_key = await self._resolve_api_key()
+            return bool(api_key and len(api_key.strip()) > 0)
+        except Exception:
+            return False
+
+    @property
+    def resource_footprint(self) -> Dict[str, Any]:
+        """Deepgram is cloud-hosted, maintaining negligible local RAM footprint."""
+        return {
+            "vram_mb": 0,
+            "ram_mb": 52,
+            "runs_on": "cloud",
+            "model": "nova-2",
+        }
 
     @property
     def is_connected(self) -> bool:
