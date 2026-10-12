@@ -129,6 +129,7 @@ class ManagerAgent(BaseAgent):
         router: Optional[Any] = None,
         skin_manager: Optional[SkinManager] = None,
         event_bus: Optional[EventBus] = None,
+        laya_adapter: Optional[Any] = None,
     ) -> None:
         self._llm = llm
         self.memory_service = memory_service
@@ -137,7 +138,8 @@ class ManagerAgent(BaseAgent):
         self.tool_registry = tool_registry
         self.memory_handler = memory_handler or (MemoryCommandHandler(memory_service) if memory_service else None)
         self._explicit_organizer = organizer
-        self.router = router or ManagerRouter(llm=self._llm)
+        self.laya_adapter = laya_adapter
+        self.router = router or ManagerRouter(llm=self._llm, laya_adapter=self.laya_adapter)
         self.skin_manager = skin_manager or get_skin_manager()
         self.event_bus = event_bus
 
@@ -447,6 +449,10 @@ class ManagerAgent(BaseAgent):
                         except Exception as e:
                             logger.debug("Could not attach recent turns to context metadata", error=str(e))
 
+                    if decision and decision.reasoning:
+                        # Forward Laya pre-classified action to Organizer
+                        ctx.metadata["laya_decision"] = decision
+
                     tc = ToolCall(
                         id=f"call_{uuid.uuid4().hex[:8]}",
                         name="delegate_to_organizer",
@@ -688,8 +694,21 @@ class ManagerAgent(BaseAgent):
 
         # Fallback for system tool execution if LLM failed to emit a tool call
         if decision and decision.intent == RouteIntent.SYSTEM_TOOL:
-            tool_to_call = None
-            if re.search(r"\b(?:battery)\b", user_text, re.I) and "get_battery_status" in (self.tool_registry._tools if self.tool_registry else {}):
+            tool_args: Dict[str, Any] = {}
+            if re.search(r"\b(?:volume|mute|unmute|louder|quieter)\b", user_text, re.I):
+                digits = re.findall(r"\d+", user_text)
+                if "mute" in user_text.lower():
+                    tool_to_call = "mute_volume"
+                else:
+                    tool_to_call = "set_volume"
+                    tool_args = {"level": int(digits[0]) if digits else 50}
+            elif re.search(r"\b(?:brightness)\b", user_text, re.I):
+                digits = re.findall(r"\d+", user_text)
+                tool_to_call = "set_brightness"
+                tool_args = {"percentage": int(digits[0]) if digits else 50}
+            elif re.search(r"\b(?:screenshot|screen grab)\b", user_text, re.I):
+                tool_to_call = "take_screenshot"
+            elif re.search(r"\b(?:battery)\b", user_text, re.I) and "get_battery_status" in (self.tool_registry._tools if self.tool_registry else {}):
                 tool_to_call = "get_battery_status"
             elif re.search(r"\b(?:wifi)\b", user_text, re.I) and "get_wifi_status" in (self.tool_registry._tools if self.tool_registry else {}):
                 tool_to_call = "get_wifi_status"
@@ -698,12 +717,12 @@ class ManagerAgent(BaseAgent):
             elif "get_system_info" in (self.tool_registry._tools if self.tool_registry else {}):
                 tool_to_call = "get_system_info"
 
-            if tool_to_call:
-                logger.info("Manager auto-executing system tool fallback", tool_name=tool_to_call)
+            if tool_to_call and (self.tool_registry and tool_to_call in self.tool_registry._tools):
+                logger.info("Manager auto-executing system tool fallback", tool_name=tool_to_call, arguments=tool_args)
                 tool = self.tool_registry.get(tool_to_call)
-                tool_res = await tool.execute()
-                result_msg = self._format_tool_result_response(tool_to_call, {}, tool_res)
-                tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name=tool_to_call, arguments={})
+                tool_res = await tool.execute(**tool_args)
+                result_msg = self._format_tool_result_response(tool_to_call, tool_args, tool_res)
+                tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name=tool_to_call, arguments=tool_args)
                 if self.conversation_store:
                     await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                     await self.conversation_store.save_turn(

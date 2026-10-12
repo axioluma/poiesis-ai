@@ -40,7 +40,15 @@ class LocalLLMClient(BaseLLMClient):
         else:
             self.endpoint_url = f"{self.base_url}/chat/completions"
 
-        self.model = model or "llama3.1:8b"
+        if model:
+            self.model = model
+        else:
+            try:
+                from poiesis.llm.config import load_llm_config
+                cfg = load_llm_config()
+                self.model = cfg.local.model if cfg and cfg.local else "qwen2.5:1.5b"
+            except Exception:
+                self.model = "qwen2.5:1.5b"
         self.timeout = timeout
         self.transport = transport
 

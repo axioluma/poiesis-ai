@@ -1,0 +1,25 @@
+laya:
+  enabled: false # Controlled by ENABLE_LAYA_ROUTER env var
+  model_name: "convaiinnovations/laya-typed-decisions"
+  device: "cuda" # Runs on RTX 4050 (~850MB VRAM, ~15-25ms inference)
+  thresholds:
+    route_confidence_min: 0.35
+    action_confidence_min: 0.35
+    direct_execute_confidence_min: 0.40
+    speculative_execution_min: 0.45
+    max_decision_entropy: 1.50
+  latency_budget_ms: 35.0
+  policy:
+    mutating_actions:
+      - "send_email"
+      - "create_event"
+      - "delete_task"
+      - "create_task"
+      - "complete_task"
+    allow_speculative_reads:
+      - "search_email"
+      - "read_email"
+      - "get_calendar"
+      - "system_status"
+      - "memory_recall"
+

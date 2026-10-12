@@ -6,8 +6,10 @@ from typing import Dict, Optional, Type
 from poiesis.config import LLMProvider, settings
 from poiesis.core.exceptions import LLMError
 from poiesis.llm.client import BaseLLMClient
+from poiesis.llm.config import load_llm_config
 from poiesis.llm.providers.cloudflare import CloudflareLLMClient
 from poiesis.llm.providers.local import LocalLLMClient
+from poiesis.llm.router import LLMRouter
 from poiesis.observability.logging import get_logger
 
 logger = get_logger("llm.factory")
@@ -21,6 +23,7 @@ class LLMFactory:
         self._provider_classes: Dict[LLMProvider, Type[BaseLLMClient]] = {
             LLMProvider.CLOUDFLARE: CloudflareLLMClient,
             LLMProvider.LOCAL: LocalLLMClient,
+            LLMProvider.MULTI_ROUTER: lambda: LLMRouter(config=load_llm_config()),  # type: ignore[dict-item]
         }
 
     def register_provider(self, provider: LLMProvider, client_class: Type[BaseLLMClient]) -> None:

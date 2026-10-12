@@ -1,0 +1,32 @@
+llm:
+  # Active operational mode: "local" | "byok" | "cloud_subscription" | "auto"
+  mode: "local"
+
+  # Tier 1: Local Free (Zero API cost, fully private)
+  local:
+    provider_type: "openai_compat"
+    base_url: "http://localhost:11434/v1"
+    model: "qwen2.5:1.5b"
+    api_key: "ollama"
+    timeout: 30.0
+
+  # Tier 2: BYOK (Bring Your Own Key via Cloudflare AI Gateway or direct APIs)
+  byok:
+    provider_type: "openai_compat"
+    base_url: "https://gateway.ai.cloudflare.com/v1/${CLOUDFLARE_ACCOUNT_ID}/${CLOUDFLARE_GATEWAY_SLUG}/openai"
+    model: "gpt-4o-mini"
+    api_key: "${USER_API_KEY}"
+    timeout: 30.0
+
+  # Tier 3: Cloud Subscription (Managed Hermes-style Gateway for subscribers)
+  cloud_subscription:
+    provider_type: "openai_compat"
+    base_url: "https://gateway.poiesis.ai/v1"
+    model: "claude-3-5-sonnet"
+    api_key: "${POIESIS_USER_SUBSCRIPTION_TOKEN}"
+    timeout: 30.0
+
+  fallback:
+    enabled: true
+    max_local_ttft_ms: 500.0
+    fallback_to: "byok"

@@ -121,12 +121,19 @@ RE_MEMORY = re.compile(
 
 class ManagerRouter:
     """
-    Classifies user messages into execution routes using structured LLM output (TASK-028).
-    Guarantees ≥ 95% routing accuracy on the PRD Section 54 benchmark command set.
+    Classifies user messages into execution routes.
+    Uses Laya typed decisions (System 1 fast path, ~18ms) when available,
+    with structured LLM output fallback (TASK-028).
+    Guarantees >= 95% routing accuracy on the PRD Section 54 benchmark command set.
     """
 
-    def __init__(self, llm: BaseLLMClient) -> None:
+    def __init__(
+        self,
+        llm: Optional[BaseLLMClient] = None,
+        laya_adapter: Optional[Any] = None,
+    ) -> None:
         self.llm = llm
+        self.laya_adapter = laya_adapter
 
     def _fallback_classify(self, text: str) -> RoutingDecision:
         """Deterministic keyword-based classification fallback."""
@@ -185,7 +192,48 @@ class ManagerRouter:
                 reasoning="Empty input defaulted to direct response.",
             )
 
-        # Fast-path for unambiguous organizer tasks, hardware controls, and memory commands
+        # Laya neural classifier primary router (System 1, ~18ms on GPU)
+        if self.laya_adapter is not None:
+            try:
+                from poiesis.classifier.schemas import RouteChoice, TranscriptStage
+                turn_id = context.request_id if context and getattr(context, "request_id", None) else None
+                laya_decision = await self.laya_adapter.decide(
+                    transcript=content_clean,
+                    stage=TranscriptStage.FINAL,
+                    turn_id=turn_id,
+                )
+                route_map = {
+                    RouteChoice.LOCAL_SYSTEM: RouteIntent.SYSTEM_TOOL,
+                    RouteChoice.KOOKI_ORGANIZER: RouteIntent.ORGANIZER_DELEGATE,
+                    RouteChoice.MEMORY_RECALL: RouteIntent.MEMORY_MANAGEMENT,
+                    RouteChoice.KAIRO_FALLBACK: RouteIntent.DIRECT_RESPONSE,
+                }
+                mapped_intent = route_map.get(laya_decision.route, RouteIntent.DIRECT_RESPONSE)
+                conf = float(laya_decision.route_confidence)
+                # Only trust Laya route if it meets the confidence threshold
+                if conf >= 0.35:
+                    logger.info(
+                        "Laya classified intent in ManagerRouter",
+                        intent=mapped_intent.value,
+                        action=laya_decision.action.value,
+                        confidence=round(conf, 3),
+                        query=content_clean[:60],
+                    )
+                    return RoutingDecision(
+                        intent=mapped_intent,
+                        confidence=conf,
+                        reasoning=f"Laya neural classification (action={laya_decision.action.value}, route={laya_decision.route.value})",
+                    )
+                else:
+                    logger.info(
+                        "Laya route confidence below threshold, falling back to heuristics",
+                        confidence=round(conf, 3),
+                        candidate=mapped_intent.value,
+                    )
+            except Exception as laya_err:
+                logger.debug("Laya router classification failed, falling back to heuristics/LLM", error=str(laya_err))
+
+        # Heuristic fast-path for unambiguous organizer tasks, hardware controls, and memory commands
         if RE_ORGANIZER.search(content_clean):
             return RoutingDecision(
                 intent=RouteIntent.ORGANIZER_DELEGATE,
@@ -206,6 +254,9 @@ class ManagerRouter:
                 confidence=1.0,
                 reasoning="Fast-path matched memory keyword.",
             )
+
+        if not self.llm:
+            return self._fallback_classify(content_clean)
 
         messages = [
             Message(role=Role.SYSTEM, content=ROUTER_SYSTEM_PROMPT),

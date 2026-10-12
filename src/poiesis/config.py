@@ -12,6 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class LLMProvider(str, Enum):
     CLOUDFLARE = "cloudflare"
     LOCAL = "local"
+    MULTI_ROUTER = "multi_router"
 
 
 class TTSProvider(str, Enum):
@@ -67,6 +68,10 @@ class Settings(BaseSettings):
     STT_DEVICE: Literal["cpu", "cuda", "auto"] = Field(
         default="cpu",
         description="Compute device for local STT models ('cpu', 'cuda', 'auto'). Defaults to 'cpu'.",
+    )
+    ENABLE_LAYA_ROUTER: bool = Field(
+        default=True,
+        description="Enable Laya System 1 typed choice decision engine and fast-path routing (Invariant #1).",
     )
 
     # LLM Configuration

@@ -47,12 +47,15 @@ class STTRouter(BaseSTTProvider):
         device: Optional[Literal["cpu", "cuda", "auto"]] = None,
         event_bus: Optional[EventBus] = None,
         providers: Optional[Dict[str, BaseSTTProvider]] = None,
+        primary_local: Optional[Literal["moonshine", "sensevoice", "whisper"]] = None,
     ) -> None:
         self.routing_mode: Literal["cloud", "local", "edge", "auto"] = (
             mode or getattr(settings, "STT_MODE", "auto")  # type: ignore[assignment]
         )
         self.local_primary_choice: Literal["moonshine", "sensevoice", "whisper"] = (
-            local_primary or getattr(settings, "STT_LOCAL_PRIMARY", "moonshine")  # type: ignore[assignment]
+            local_primary
+            or primary_local
+            or getattr(settings, "STT_LOCAL_PRIMARY", "moonshine")  # type: ignore[assignment]
         )
         self.device = device or getattr(settings, "STT_DEVICE", "cpu")  # type: ignore[assignment]
         self.event_bus = event_bus

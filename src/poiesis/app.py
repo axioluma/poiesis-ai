@@ -6,6 +6,15 @@ import asyncio
 from pathlib import Path
 from typing import AsyncIterator, Optional, Union
 from poiesis.agents.organizer.agent import OrganizerAgent
+from poiesis.classifier import (
+    FastInterruptDetector,
+    IntentAction,
+    OfficialLayaAdapter,
+    RouteChoice,
+    SafetyPolicyEngine,
+    TranscriptStage,
+    load_laya_config,
+)
 from poiesis.config import Settings, settings
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
@@ -21,6 +30,7 @@ from poiesis.core.event_bus import EventBus
 from poiesis.core.exceptions import ToolError
 from poiesis.core.message import Message, Response, Role
 from poiesis.core.tool_registry import ToolRegistry
+import poiesis.tools.system.volume as volume_tool
 from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
@@ -40,7 +50,7 @@ from poiesis.tools.reminders import register_reminder_tools
 from poiesis.tools.email import register_email_tools
 from poiesis.voice.audio import AudioCapture, AudioPlayback
 from poiesis.voice.pipeline import VoicePipeline
-from poiesis.voice.stt.deepgram import DeepgramStreamingSTT
+from poiesis.voice.stt.router import STTRouter
 from poiesis.voice.tts.base import BaseTTSProvider
 from poiesis.voice.tts.factory import get_tts_provider
 from poiesis.voice.vad.silero import SileroVAD
@@ -97,6 +107,11 @@ class PoiesisApp:
         self._manager: Optional[ManagerAgent] = None
         self._organizer: Optional[OrganizerAgent] = None
 
+        # --- Laya Decision Engine (Phase 4) ---
+        self._laya_config = load_laya_config()
+        self._laya_adapter = OfficialLayaAdapter(self._laya_config)
+        self._policy_engine = SafetyPolicyEngine(self._laya_config)
+
     @property
     def manager(self) -> ManagerAgent:
         """Resolve or initialize the ManagerAgent singleton."""
@@ -120,6 +135,7 @@ class PoiesisApp:
                 organizer=self._organizer,
                 skin_manager=self.skin_manager,
                 event_bus=self.event_bus,
+                laya_adapter=self._laya_adapter,
             )
             if not self.agent_registry.has("organizer"):
                 self.agent_registry.register(self._organizer)
@@ -176,7 +192,11 @@ class PoiesisApp:
                 threshold=0.50,
                 min_speech_ms=64,
             )
-            stt = DeepgramStreamingSTT(event_bus=self.event_bus)
+            stt = STTRouter(
+                mode=self.settings.STT_MODE,
+                event_bus=self.event_bus,
+                local_primary=self.settings.STT_LOCAL_PRIMARY,
+            )
             playback = AudioPlayback()
 
             barge_in = enable_barge_in if enable_barge_in is not None else self.settings.ENABLE_BARGE_IN
@@ -298,10 +318,38 @@ class PoiesisApp:
                 agent_name="policy",
             )
 
+        # 2. Check Laya fast-path direct execution (Phase 4)
+        if self.settings.ENABLE_LAYA_ROUTER:
+            try:
+                decision = await self._laya_adapter.decide(
+                    transcript=msg.content,
+                    stage=TranscriptStage.FINAL,
+                    turn_id=ctx.request_id,
+                )
+                logger.info(
+                    "Laya classified text input",
+                    route=decision.route.value,
+                    action=decision.action.value,
+                    safe=decision.is_safe_direct_execution,
+                    conf=round(decision.route_confidence, 2),
+                )
+                if self._policy_engine.can_execute_direct(decision):
+                    if decision.action == IntentAction.SET_VOLUME:
+                        import re
+                        digits = re.findall(r"\d+", msg.content)
+                        vol = int(digits[0]) if digits else 50
+                        volume_tool.set_volume(vol)
+                        return Response(content=f"Volume set to {vol} percent.", agent_name="system")
+                    elif decision.action == IntentAction.MUTE_AUDIO:
+                        volume_tool.mute()
+                        return Response(content="Audio muted.", agent_name="system")
+            except Exception as laya_err:
+                logger.debug("Laya fast-path evaluation skipped: %s", laya_err)
+
         if not self.llm:
             raise RuntimeError("LLM client not initialized.")
 
-        # 2. Process via ManagerAgent (Kairo) with graceful fallback
+        # 3. Process via ManagerAgent (Kairo) with graceful fallback
         try:
             return await self.manager.run(msg, context=ctx)
         except Exception as exc:

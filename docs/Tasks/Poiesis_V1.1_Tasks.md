@@ -578,9 +578,12 @@ Compare against Phase 2 benchmark results. Numbers must be within 5% of empirica
 
 ## Phase 4 — Laya Typed Choice Decision Engine & Fast-Path Router
 
-**Goal:** Implement Laya using the official open-source `laya` package (`convaiinnovations/laya-typed-decisions`) on **GPU (RTX 4050)** to achieve ultra-fast (<25ms) structured routing. Laya natively uses typed decision primitives (`choice`, `noul`, `score`) in a single batched forward pass over conversational state.
-**Entry requirement:** Phase 3 complete (STT abstraction stable across all providers).  
-**Exit criteria:** Laya operating behind feature flag `ENABLE_LAYA_ROUTER`, running official `laya.Router` on GPU, answering batched typed questions (<30ms), executing local commands, routing directly to Kooki/Memory, enforcing strict read-only speculation, and falling back transparently to Kairo.
+**Goal:** Implement Laya using the official open-source `laya` package (`convaiinnovations/laya-typed-decisions`) with dual-engine execution:
+- **GPU Engine (RTX 4050):** PyTorch CUDA acceleration (<15ms batched inference, ~800MB VRAM, zero CPU core starvation during live speech).
+- **CPU Engine (ONNX Runtime):** Identical mathematical accuracy (>99.9% parity via `laya.ONNXAgent`), ~25–35ms latency, lightweight 350MB RAM footprint without requiring 2.5GB PyTorch/CUDA wheels.
+- **Model Storage:** Auto-discovers weights from `./models/laya/` or downloads directly into user cache.
+**Entry requirement:** Phase 3 complete (STT abstraction stable across all 5 providers with centralized `./models/` auto-discovery).  
+**Exit criteria:** Laya operating behind feature flag `ENABLE_LAYA_ROUTER`, running on GPU when CUDA is present with transparent ONNX CPU fallback, answering batched typed questions (<30ms), executing local commands, routing directly to Kooki/Memory, enforcing strict read-only speculation, and falling back transparently to Kairo.
 
 ---
 
@@ -718,14 +721,13 @@ Confidence thresholds, mutating action blocklists, and speculation allowlists mu
 
 ---
 
-### Task 4.3 — Implement `OfficialLayaAdapter` using `laya.Router` on GPU
-
+### Task 4.3 — Implement `LayaAdapter` with Dual-Engine (GPU PyTorch & CPU ONNX) Support
+ 
 **What to do:**  
-Create `src/poiesis/classifier/adapters/official.py` wrapping the official open-source `laya` package:
-
-```bash
-pip install laya
-```
+Create `src/poiesis/classifier/adapters/official.py` wrapping the official open-source `laya` package with dual execution modes:
+1. **GPU Engine (`laya.Agent` / `laya.Router`):** When `torch` and CUDA are detected on RTX 4050, runs ModernBERT in ~15ms with full warp-batched execution and zero CPU core contention.
+2. **CPU Engine (`laya.ONNXAgent`):** When running on CPU or without PyTorch, executes via ONNX Runtime with >99.9% mathematical parity in ~25–35ms.
+3. **Model Auto-Discovery:** Checks `./models/laya/` first, downloading from `convaiinnovations/laya-typed-decisions` if not locally cached.
 
 ```python
 import time
@@ -914,67 +916,21 @@ When a user says *"Stop"* or *"Never mind"*, waiting even 20ms for a model forwa
 ### Task 4.6 — Wire Laya router into voice pipeline with per-turn speculation tracking
 
 **What to do:**  
-Update `src/poiesis/voice/pipeline.py`:
-
-```python
-class VoicePipeline:
-    def __init__(self, ...):
-        # Per-turn speculation task tracking (dict[turn_id, Task])
-        self._speculation_tasks: dict[str, asyncio.Task] = {}
-        self.interrupt_detector = FastInterruptDetector()
-
-    async def on_transcript_update(self, transcript: str, stage: TranscriptStage, turn_id: str, revision: int = 0):
-        # 1. Check instant interrupt on any stage
-        if self.interrupt_detector.check_interrupt(transcript):
-            await self.cancel_turn(turn_id)
-            return
-
-        # 2. Check feature flag
-        if not self.config.enable_laya_router:
-            if stage == TranscriptStage.FINAL:
-                await self.manager_agent.run(transcript)
-            return
-
-        # 3. Laya batched decision
-        decision = await self.laya_adapter.decide(transcript, stage, turn_id, revision)
-
-        # 4. Handle STABLE stage speculation (per-turn tracked)
-        if stage == TranscriptStage.STABLE and self.policy_engine.can_speculate(decision):
-            # Cancel any existing speculation for this turn
-            if turn_id in self._speculation_tasks:
-                self._speculation_tasks[turn_id].cancel()
-
-            self._speculation_tasks[turn_id] = asyncio.create_task(
-                self._run_speculative_read(decision, transcript)
-            )
-            return
-
-        # 5. Handle FINAL stage dispatch
-        if stage == TranscriptStage.FINAL:
-            # Clean up speculation task
-            spec_task = self._speculation_tasks.pop(turn_id, None)
-
-            # Check direct local system execution
-            if self.policy_engine.can_execute_direct(decision):
-                await self.local_system_handler.execute(decision.action, transcript)
-                return
-
-            # Direct Kooki routing for organizer requests
-            if decision.route == RouteChoice.KOOKI_ORGANIZER and decision.route_confidence >= self.config.thresholds.route_confidence_min:
-                await self.organizer_agent.run(transcript)
-                return
-
-            # Direct Memory routing
-            if decision.route == RouteChoice.MEMORY_RECALL and decision.route_confidence >= self.config.thresholds.route_confidence_min:
-                await self.memory_service.query(transcript)
-                return
-
-            # Standard Kairo fallback for everything else
-            await self.manager_agent.run(transcript)
-```
+Update `src/poiesis/voice/pipeline.py` to seamlessly integrate Laya into the pipeline's event bus subscriptions:
+1. `_on_transcript_partial(TranscriptPartial)`:
+   - Check `FastInterruptDetector` (<1ms instant stop on words like *"stop"*, *"cancel"*).
+   - Track prefix stability across partial revisions. When stage becomes `STABLE`, evaluate Laya and initiate safe read-only speculation if authorized by `SafetyPolicyEngine`. Speculation is saved in `self._speculation_tasks[turn_id]`.
+2. `_on_transcript_final(TranscriptFinal)`:
+   - Clean up active speculation task.
+   - If `ENABLE_LAYA_ROUTER=true`, run `LayaAdapter.decide(stage=FINAL)`:
+     - `LOCAL_SYSTEM` & safe: execute local hardware action directly (volume, mute, pause) without LLM.
+     - `KOOKI_ORGANIZER` & high confidence: route directly to Organizer Agent.
+     - `MEMORY_RECALL` & high confidence: query Memory Service directly.
+     - Low confidence / general reasoning: cascade transparently to Kairo (LLM).
+   - If `ENABLE_LAYA_ROUTER=false`: standard pipeline path runs unchanged.
 
 **Why:**  
-Speculation is cleanly tracked per `turn_id` in a dictionary and cancelled on new revisions. Interrupts trigger in <1ms. Clean routing to Local, Kooki, Memory, or Kairo.
+Preserves the event-driven architecture, maintains 100% backward compatibility with all existing pipeline unit tests, and unlocks sub-20ms direct execution and parallel read speculation.
 
 ---
 

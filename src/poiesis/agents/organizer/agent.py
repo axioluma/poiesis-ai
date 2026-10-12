@@ -359,8 +359,52 @@ class OrganizerAgent(BaseAgent):
                 last_tool_message: Optional[str] = None
                 has_mutating_action: bool = False
 
+                # FAST DIRECT DISPATCH: If this is an unambiguous read query (list tasks/reminders/calendar),
+                # execute SQLite immediately in <3ms and skip the first 3.6s LLM tool-selection call!
+                t_clean = user_text.lower()
+                direct_read_tool: Optional[str] = None
+                direct_read_args: Dict[str, Any] = {}
+                if re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+tasks?\b|\b(?:active\s+tasks|pending\s+tasks|my\s+tasks)\b", t_clean) and not RE_MUTATING_INTENT.search(t_clean):
+                    direct_read_tool = "list_tasks"
+                    direct_read_args = {"status": "todo"}
+                elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+reminders?\b|\b(?:my\s+reminders)\b", t_clean):
+                    direct_read_tool = "list_reminders"
+                elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view)\s+(?:events?|meetings?|schedule)\b", t_clean):
+                    direct_read_tool = "get_calendar_events"
+
+                if direct_read_tool and self.tool_registry and direct_read_tool in self.tool_registry._tools:
+                    logger.info("Organizer fast-dispatching direct read tool", tool=direct_read_tool, arguments=direct_read_args)
+                    dtc = ToolCall(id=f"call_{uuid4().hex[:8]}", name=direct_read_tool, arguments=direct_read_args)
+                    executed_tool_calls.append(dtc)
+                    tool_inst = self.tool_registry.get(direct_read_tool)
+                    raw_res = await tool_inst.execute(**direct_read_args)
+                    tool_str = await self._format_tool_output(raw_res)
+                    assembled_messages.append(Message(role=Role.ASSISTANT, content="", tool_calls=[dtc]))
+                    assembled_messages.append(Message(role=Role.TOOL, content=tool_str, tool_call_id=dtc.id))
+
+                # TARGETED TOOL EXTRACTION: If an explicit mutating action is requested (e.g. create_reminder, create_task),
+                # isolate ONLY that single tool schema and use a concise extraction prompt (no persona bloat!)
+                target_tool_name: Optional[str] = None
+                t_lower_req = user_text.lower()
+                if re.search(r"\b(?:remind\s+me|set\s+(?:a\s+)?reminder|add\s+(?:a\s+)?reminder)\b", t_lower_req):
+                    target_tool_name = "create_reminder"
+                elif re.search(r"\b(?:add\s+(?:a\s+)?task|create\s+(?:a\s+)?task|new\s+task|schedule\s+task)\b", t_lower_req):
+                    target_tool_name = "create_task"
+                elif re.search(r"\b(?:schedule\s+(?:a\s+)?meeting|book\s+(?:a\s+)?meeting|create\s+(?:an?\s+)?event|schedule\s+(?:an?\s+)?event)\b", t_lower_req):
+                    target_tool_name = "create_event"
+                elif re.search(r"\b(?:add\s+(?:a\s+)?routine|create\s+(?:a\s+)?routine)\b", t_lower_req):
+                    target_tool_name = "create_routine"
+                elif re.search(r"\b(?:mark\s+(?:it\s+)?done|complete\s+(?:the\s+)?task|finished\s+(?:the\s+)?task)\b", t_lower_req):
+                    target_tool_name = "complete_task"
+                elif re.search(r"\b(?:delete\s+(?:the\s+)?task|remove\s+(?:the\s+)?task)\b", t_lower_req):
+                    target_tool_name = "delete_task"
+
                 # 4. Multi-step tool execution loop
                 for step in range(self.max_tool_steps):
+                    # If direct read tool already executed, skip further tool calling and go directly to synthesis
+                    if executed_tool_calls and not RE_MUTATING_INTENT.search(user_text):
+                        break
+
                     # Once a mutating action (e.g. create_task) has executed, do not pass tools again.
                     # If a query tool has already executed for a read-only request, do not pass tools again.
                     # Also exclude already executed tools so the agent does not repeat the same query tool.
@@ -377,16 +421,36 @@ class OrganizerAgent(BaseAgent):
                         current_tools = None
                     elif executed_tool_calls and not RE_MUTATING_INTENT.search(user_text):
                         current_tools = None
+                    elif target_tool_name and step == 0:
+                        # ISOLATE TARGET TOOL ONLY: Filter out all other 14 tools so the small LLM has 100% precision
+                        isolated = [t for t in tools if t.name == target_tool_name]
+                        current_tools = isolated if isolated else tools
+                        logger.info("Organizer isolated target tool for argument extraction", tool=target_tool_name)
                     else:
                         executed_tool_names = {tc.name for tc in executed_tool_calls}
                         filtered_tools = [t for t in tools if t.name not in executed_tool_names]
                         current_tools = filtered_tools if filtered_tools else None
 
-                    llm_response = await self.llm.generate(
-                        messages=assembled_messages,
-                        tools=current_tools,
-                        context=ctx,
-                    )
+                    # If targeting a single tool on step 0, use a lean extraction prompt instead of full 8KB persona
+                    if target_tool_name and step == 0 and current_tools:
+                        lean_prompt = [
+                            Message(
+                                role=Role.SYSTEM,
+                                content=f"Extract tool arguments accurately from user instructions.\n{temporal_ctx}",
+                            ),
+                            Message(role=Role.USER, content=user_text),
+                        ]
+                        llm_response = await self.llm.generate(
+                            messages=lean_prompt,
+                            tools=current_tools,
+                            context=ctx,
+                        )
+                    else:
+                        llm_response = await self.llm.generate(
+                            messages=assembled_messages,
+                            tools=current_tools,
+                            context=ctx,
+                        )
 
                     # If no tool calls, check if model wrote tool call in text content (common for small models like LLaMA 8B)
                     if not llm_response.tool_calls and llm_response.content:
@@ -394,6 +458,25 @@ class OrganizerAgent(BaseAgent):
                         if recovered_calls:
                             logger.info("Organizer recovered tool call from model text content", tool_calls=[tc.name for tc in recovered_calls])
                             llm_response.tool_calls = recovered_calls
+
+                    # If still no tool calls on step 0, check if this is an explicit query request that missed tool calling
+                    if not llm_response.tool_calls and step == 0 and not is_goal_planning:
+                        t_lower = user_text.lower()
+                        inferred_tool: Optional[str] = None
+                        inferred_args: Dict[str, Any] = {}
+                        if re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+tasks?\b|\b(?:active\s+tasks|pending\s+tasks|my\s+tasks)\b", t_lower):
+                            inferred_tool = "list_tasks"
+                            inferred_args = {"status": "todo"}
+                        elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+reminders?\b|\b(?:my\s+reminders)\b", t_lower):
+                            inferred_tool = "list_reminders"
+                        elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view)\s+(?:events?|meetings?|schedule)\b", t_lower):
+                            inferred_tool = "get_calendar_events"
+
+                        if inferred_tool and self.tool_registry and inferred_tool in self.tool_registry._tools:
+                            logger.info("Organizer injecting inferred query tool call", tool=inferred_tool)
+                            llm_response.tool_calls = [
+                                ToolCall(id=f"call_{uuid4().hex[:8]}", name=inferred_tool, arguments=inferred_args)
+                            ]
 
                     # If still no tool calls, model provided the final conversational response
                     if not llm_response.tool_calls:

@@ -21,10 +21,31 @@ _SOFTWARE_STATE = {
 
 RE_VOLUME = re.compile(r"\[(\d+)%\]")
 RE_MUTE = re.compile(r"\[(on|off)\]")
+RE_WPCTL_VOL = re.compile(r"Volume:\s*([0-9.]+)")
 
 
 def get_volume() -> int:
     """Retrieve current system audio volume percentage (0-100)."""
+    wpctl_bin = shutil.which("wpctl")
+    if wpctl_bin:
+        try:
+            res = subprocess.run(
+                [wpctl_bin, "get-volume", "@DEFAULT_AUDIO_SINK@"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2,
+            )
+            if res.returncode == 0 and res.stdout:
+                matches = RE_WPCTL_VOL.findall(res.stdout)
+                if matches:
+                    vol = int(round(float(matches[0]) * 100))
+                    _SOFTWARE_STATE["volume"] = vol
+                    _SOFTWARE_STATE["muted"] = "[MUTED]" in res.stdout
+                    return vol
+        except Exception as e:
+            logger.debug("Failed reading wpctl volume", error=str(e))
+
     amixer_bin = shutil.which("amixer")
     if amixer_bin:
         try:
@@ -52,6 +73,19 @@ def set_volume(level: int) -> int:
     clamped = max(0, min(100, int(level)))
     _SOFTWARE_STATE["volume"] = clamped
 
+    wpctl_bin = shutil.which("wpctl")
+    if wpctl_bin:
+        try:
+            subprocess.run(
+                [wpctl_bin, "set-volume", "@DEFAULT_AUDIO_SINK@", f"{clamped}%"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2,
+            )
+        except Exception as e:
+            logger.debug("Failed setting wpctl volume", error=str(e))
+
     amixer_bin = shutil.which("amixer")
     if amixer_bin:
         try:
@@ -78,6 +112,20 @@ def adjust_volume(delta: int) -> int:
 def mute() -> bool:
     """Mute system audio output."""
     _SOFTWARE_STATE["muted"] = True
+
+    wpctl_bin = shutil.which("wpctl")
+    if wpctl_bin:
+        try:
+            subprocess.run(
+                [wpctl_bin, "set-mute", "@DEFAULT_AUDIO_SINK@", "1"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2,
+            )
+        except Exception as e:
+            logger.debug("Failed muting wpctl", error=str(e))
+
     amixer_bin = shutil.which("amixer")
     if amixer_bin:
         try:
@@ -96,6 +144,20 @@ def mute() -> bool:
 def unmute() -> bool:
     """Unmute system audio output."""
     _SOFTWARE_STATE["muted"] = False
+
+    wpctl_bin = shutil.which("wpctl")
+    if wpctl_bin:
+        try:
+            subprocess.run(
+                [wpctl_bin, "set-mute", "@DEFAULT_AUDIO_SINK@", "0"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2,
+            )
+        except Exception as e:
+            logger.debug("Failed unmuting wpctl", error=str(e))
+
     amixer_bin = shutil.which("amixer")
     if amixer_bin:
         try:
