@@ -246,3 +246,87 @@ async def test_router_clear_completed_tasks_queries():
         assert decision.intent == RouteIntent.ORGANIZER_DELEGATE, f"Query '{q}' routed to {decision.intent}"
 
 
+@pytest.mark.asyncio
+async def test_router_with_laya_adapter():
+    """Verify that ManagerRouter uses Laya adapter directly without calling LLM."""
+    from poiesis.classifier.schemas import ClassificationDecision, IntentAction, RouteChoice
+
+    class MockLayaAdapter:
+        def __init__(self):
+            self.call_count = 0
+
+        async def decide(self, transcript: str, stage: Any = None, **kwargs) -> ClassificationDecision:
+            from poiesis.classifier.schemas import TranscriptStage
+            self.call_count += 1
+            if any(w in transcript for w in ["volume", "sound"]):
+                return ClassificationDecision(
+                    turn_id="turn-1",
+                    stage=TranscriptStage.FINAL,
+                    entropy=0.05,
+                    latency_ms=18.0,
+                    route=RouteChoice.LOCAL_SYSTEM,
+                    action=IntentAction.SET_VOLUME,
+                    route_confidence=0.98,
+                    action_confidence=0.97,
+                    is_safe_direct_execution=True,
+                )
+            elif "task" in transcript:
+                return ClassificationDecision(
+                    turn_id="turn-2",
+                    stage=TranscriptStage.FINAL,
+                    entropy=0.08,
+                    latency_ms=18.0,
+                    route=RouteChoice.KOOKI_ORGANIZER,
+                    action=IntentAction.CREATE_TASK,
+                    route_confidence=0.95,
+                    action_confidence=0.92,
+                    is_safe_direct_execution=False,
+                )
+            elif "remember" in transcript:
+                return ClassificationDecision(
+                    turn_id="turn-3",
+                    stage=TranscriptStage.FINAL,
+                    entropy=0.07,
+                    latency_ms=18.0,
+                    route=RouteChoice.MEMORY_RECALL,
+                    action=IntentAction.MEMORY_RECALL,
+                    route_confidence=0.96,
+                    action_confidence=0.90,
+                    is_safe_direct_execution=False,
+                )
+            else:
+                return ClassificationDecision(
+                    turn_id="turn-4",
+                    stage=TranscriptStage.FINAL,
+                    entropy=0.15,
+                    latency_ms=18.0,
+                    route=RouteChoice.KAIRO_FALLBACK,
+                    action=IntentAction.GENERAL,
+                    route_confidence=0.88,
+                    action_confidence=0.85,
+                    is_safe_direct_execution=False,
+                )
+
+    mock_laya = MockLayaAdapter()
+    # LLM should never be called when Laya is present
+    class ErrorLLM(BaseLLMClient):
+        async def generate(self, messages, tools=None, context=None):
+            raise AssertionError("LLM generate should not be called!")
+        async def stream(self, messages, context=None):
+            raise AssertionError("LLM stream should not be called!")
+        async def generate_structured(self, messages, schema, context=None):
+            raise AssertionError("LLM generate_structured should not be called!")
+
+    router = ManagerRouter(llm=ErrorLLM(), laya_adapter=mock_laya)
+
+    res_vol = await router.route("turn down the sound")
+    assert res_vol.intent == RouteIntent.SYSTEM_TOOL
+    assert res_vol.confidence >= 0.95
+
+    res_general = await router.route("Explain what quantum computing is in two short sentences")
+    assert res_general.intent == RouteIntent.DIRECT_RESPONSE
+    assert res_general.confidence >= 0.85
+    assert mock_laya.call_count == 2
+
+
+
