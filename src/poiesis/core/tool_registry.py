@@ -57,12 +57,21 @@ class ToolRegistry:
             ]
     
     def get_schemas(self, agent_type: str) -> List[ToolSchema]:
-            """Return all tool schemas available for a specific agent type for LLM tool calling."""
-            return [
-                self._schemas[tool.name]
-                for tool in self._tools.values()
-                if tool.agent_type == agent_type
-            ]
+        """Return all tool schemas available for a specific agent type for LLM tool calling."""
+        return [
+            self._schemas[tool.name]
+            for tool in self._tools.values()
+            if tool.agent_type == agent_type
+        ]
+
+    def get_schemas_by_names(self, names: Any) -> List[ToolSchema]:
+        """Return tool schemas filtered by a set or list of tool names."""
+        name_set = set(names)
+        return [
+            self._schemas[name]
+            for name in name_set
+            if name in self._schemas
+        ]
     
     def list_all(self) -> List[BaseTool]:
         """Return all registered tools across all agents."""

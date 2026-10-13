@@ -42,6 +42,11 @@ class ListRemindersInput(BaseModel):
         validation_alias=AliasChoices("query", "search", "keyword", "title"),
         description="Filter reminders by keyword.",
     )
+    date: Optional[str] = Field(
+        None,
+        validation_alias=AliasChoices("date", "date_filter", "target_date", "day"),
+        description="Filter reminders by specific day (e.g. 'today', 'tomorrow', '2026-10-14').",
+    )
 
 
 async def get_reminder(
@@ -61,11 +66,12 @@ async def get_reminder(
 async def list_reminders(
     upcoming_only: bool = True,
     query: Optional[str] = None,
+    date: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> List[ReminderModel]:
     """List reminders matching filters."""
     active_db = await get_db(db)
-    now = datetime.now(timezone.utc)
+    ts = get_time_service()
 
     sql = "SELECT * FROM reminders WHERE 1=1"
     params: List[Any] = []
@@ -82,7 +88,31 @@ async def list_reminders(
     async with active_db.transaction() as conn:
         cursor = await conn.execute(sql, params)
         rows = await cursor.fetchall()
-        return [ReminderModel.from_row(dict(r)) for r in rows]
+        models = [ReminderModel.from_row(dict(r)) for r in rows]
+
+        if date:
+            d_str = date.strip().lower()
+            now_local = ts.get_local_now()
+            target_date = None
+            if d_str == "today":
+                target_date = now_local.date()
+            elif d_str == "tomorrow":
+                from datetime import timedelta
+                target_date = (now_local + timedelta(days=1)).date()
+            else:
+                try:
+                    from datetime import date as dt_date
+                    target_date = dt_date.fromisoformat(d_str[:10])
+                except Exception:
+                    pass
+
+            if target_date:
+                models = [
+                    m for m in models
+                    if ts.from_utc(m.remind_at).date() == target_date
+                ]
+
+        return models
 
 
 class GetReminderTool(BaseTool):
@@ -157,6 +187,7 @@ class ListRemindersTool(BaseTool):
                     "description": "If true (default), returns only active/upcoming reminders.",
                 },
                 "query": {"type": "string", "description": "Filter reminders by keyword."},
+                "date": {"type": "string", "description": "Filter reminders by day (e.g. 'today', 'tomorrow')."},
             },
         },
     )
@@ -164,16 +195,23 @@ class ListRemindersTool(BaseTool):
     def __init__(self, db: Optional[Database] = None) -> None:
         self.db = db
 
-    async def execute(self, upcoming_only: bool = True, query: Optional[str] = None, **kwargs: Any) -> ToolResult:
+    async def execute(self, upcoming_only: bool = True, query: Optional[str] = None, date: Optional[str] = None, **kwargs: Any) -> ToolResult:
         try:
             raw_payload = dict(kwargs)
             if "upcoming_only" not in raw_payload and upcoming_only is not None:
                 raw_payload["upcoming_only"] = upcoming_only
             if query is not None:
                 raw_payload["query"] = query
+            if date is not None:
+                raw_payload["date"] = date
             validated = ListRemindersInput.model_validate(raw_payload)
 
-            reminders = await list_reminders(upcoming_only=validated.upcoming_only, query=validated.query, db=self.db)
+            reminders = await list_reminders(
+                upcoming_only=validated.upcoming_only,
+                query=validated.query,
+                date=validated.date,
+                db=self.db,
+            )
             ts = get_time_service()
             formatted = []
             reminder_dicts = []

@@ -216,6 +216,8 @@ class UpdateTaskTool(BaseTool):
             ts = get_time_service()
             due_local = format_task_due_local(task.due_at, time_service=ts)
             task_dict = task.model_dump(mode="json")
+            if due_local and "at" not in due_local:
+                task_dict["due_at"] = due_local
             task_dict["due_date_local"] = due_local
             return ToolResult(
                 status="success",

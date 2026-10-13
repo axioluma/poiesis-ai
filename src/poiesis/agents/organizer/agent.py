@@ -68,6 +68,26 @@ RE_TIME_AND_DATE_INQUIRY = re.compile(
     re.IGNORECASE,
 )
 
+# Domain-specific tool clusters to eliminate prompt schema bloat (5.6k -> <900 tokens)
+DOMAIN_TASK_TOOLS = {
+    "create_task", "update_task", "complete_task", "delete_task",
+    "list_tasks", "get_task", "prioritize_task", "bulk_delete_tasks",
+}
+DOMAIN_CALENDAR_TOOLS = {
+    "create_event", "get_calendar_events", "list_events", "get_event",
+    "update_event", "delete_event", "read_calendar", "find_availability",
+}
+DOMAIN_EMAIL_TOOLS = {
+    "list_emails", "search_email", "search_emails", "read_email",
+    "send_email", "draft_email", "reply_email",
+}
+DOMAIN_REMINDER_TOOLS = {
+    "create_reminder", "list_reminders", "get_reminder", "update_reminder", "delete_reminder",
+}
+DOMAIN_ROUTINE_TOOLS = {
+    "create_routine", "list_routines", "get_routine", "delete_routine",
+}
+
 
 class OrganizerAgent(BaseAgent):
     """
@@ -258,6 +278,9 @@ class OrganizerAgent(BaseAgent):
         # Strip markdown bolding for spoken voice / natural conversational speech
         content = re.sub(r"\*\*(.*?)\*\*", r"\1", content)
 
+        # Strip theatrical script prefixes emitted by small local LLMs (e.g. "Kairo: ...", "Kooki: ...")
+        content = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", content, flags=re.IGNORECASE).strip()
+
         return content
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
@@ -347,12 +370,41 @@ class OrganizerAgent(BaseAgent):
 
                 assembled_messages.append(Message(role=Role.USER, content=user_text))
 
-                # 3. Resolve tools
+                # 3. Resolve tools (Domain-scoped by Laya classification to prevent 5.6k token bloat)
                 tools: Optional[List[ToolSchema]] = None
                 if self.tool_registry:
-                    organizer_schemas = self.tool_registry.get_schemas("organizer")
-                    if organizer_schemas:
-                        tools = organizer_schemas
+                    laya_dec = ctx.metadata.get("laya_decision") if ctx and ctx.metadata else None
+                    laya_act = getattr(laya_dec, "action", None)
+                    action_val = laya_act.value if hasattr(laya_act, "value") else str(laya_act) if laya_act else ""
+
+                    task_actions = {
+                        "create_task", "update_task", "complete_task", "delete_task",
+                        "list_tasks", "get_task", "prioritize_task", "bulk_delete_tasks",
+                    }
+                    calendar_actions = {
+                        "create_event", "get_calendar_events", "list_events", "get_event",
+                        "update_event", "delete_event", "read_calendar", "find_availability", "get_calendar",
+                    }
+                    email_actions = {
+                        "list_emails", "search_email", "search_emails", "read_email",
+                        "send_email", "draft_email", "reply_email",
+                    }
+                    reminder_actions = {
+                        "create_reminder", "list_reminders", "get_reminder", "update_reminder", "delete_reminder", "set_timer",
+                    }
+
+                    is_reminder_query = bool(re.search(r"\b(?:remind|reminder|reminders|alarm|alarms)\b", user_text.lower()))
+
+                    if is_reminder_query or action_val in reminder_actions:
+                        tools = self.tool_registry.get_schemas_by_names(DOMAIN_REMINDER_TOOLS)
+                    elif action_val in task_actions:
+                        tools = self.tool_registry.get_schemas_by_names(DOMAIN_TASK_TOOLS)
+                    elif action_val in calendar_actions:
+                        tools = self.tool_registry.get_schemas_by_names(DOMAIN_CALENDAR_TOOLS)
+                    elif action_val in email_actions:
+                        tools = self.tool_registry.get_schemas_by_names(DOMAIN_EMAIL_TOOLS)
+                    else:
+                        tools = self.tool_registry.get_schemas("organizer")
 
                 executed_tool_calls: List[ToolCall] = []
                 executed_signatures: set = set()
@@ -367,8 +419,12 @@ class OrganizerAgent(BaseAgent):
                 if re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+tasks?\b|\b(?:active\s+tasks|pending\s+tasks|my\s+tasks)\b", t_clean) and not RE_MUTATING_INTENT.search(t_clean):
                     direct_read_tool = "list_tasks"
                     direct_read_args = {"status": "todo"}
-                elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+reminders?\b|\b(?:my\s+reminders)\b", t_clean):
+                elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active|check)\s+reminders?\b|\b(?:my\s+reminders)\b", t_clean):
                     direct_read_tool = "list_reminders"
+                    if "tomorrow" in t_clean:
+                        direct_read_args = {"date": "tomorrow"}
+                    elif "today" in t_clean:
+                        direct_read_args = {"date": "today"}
                 elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view)\s+(?:events?|meetings?|schedule)\b", t_clean):
                     direct_read_tool = "get_calendar_events"
 
@@ -382,19 +438,31 @@ class OrganizerAgent(BaseAgent):
                     assembled_messages.append(Message(role=Role.ASSISTANT, content="", tool_calls=[dtc]))
                     assembled_messages.append(Message(role=Role.TOOL, content=tool_str, tool_call_id=dtc.id))
 
-                # TARGETED TOOL EXTRACTION: If an explicit mutating action is requested (e.g. create_reminder, create_task),
+                # TARGETED TOOL EXTRACTION: If an explicit mutating action is requested (e.g. create_reminder, create_task, update_task),
                 # isolate ONLY that single tool schema and use a concise extraction prompt (no persona bloat!)
                 target_tool_name: Optional[str] = None
                 t_lower_req = user_text.lower()
                 if re.search(r"\b(?:remind\s+me|set\s+(?:a\s+)?reminder|add\s+(?:a\s+)?reminder)\b", t_lower_req):
                     target_tool_name = "create_reminder"
+                elif re.search(r"\b(?:change|update|reschedule|move|postpone)\s+(?:my\s+)?reminder\b", t_lower_req) or (
+                    "reminder" in t_lower_req and any(w in t_lower_req for w in ["change", "update", "reschedule", "move", "to 6pm", "to 5pm", "to 4pm", "to 7pm", "to 8pm"])
+                ):
+                    target_tool_name = "update_reminder"
+                elif re.search(r"\b(?:delete|remove|cancel|clear|purge)\s+(?:my\s+)?reminder\b", t_lower_req):
+                    target_tool_name = "delete_reminder"
+                elif re.search(r"\b(?:when\s+is\s+(?:my\s+)?reminder|find\s+(?:my\s+)?reminder|get\s+(?:my\s+)?reminder|details\s+for\s+(?:the\s+)?reminder)\b", t_lower_req):
+                    target_tool_name = "get_reminder"
                 elif re.search(r"\b(?:add\s+(?:a\s+)?task|create\s+(?:a\s+)?task|new\s+task|schedule\s+task)\b", t_lower_req):
                     target_tool_name = "create_task"
+                elif re.search(r"\b(?:postpone|reschedule|move\s+task|change\s+due|delay\s+task|rename\s+task)\b", t_lower_req) or (
+                    re.search(r"\b(?:task|tasks)\b", t_lower_req) and re.search(r"\b(?:postpone|reschedule|saturday|sunday|monday|tuesday|wednesday|thursday|friday|tomorrow)\b", t_lower_req) and any(w in t_lower_req for w in ["to", "until"])
+                ):
+                    target_tool_name = "update_task"
                 elif re.search(r"\b(?:schedule\s+(?:a\s+)?meeting|book\s+(?:a\s+)?meeting|create\s+(?:an?\s+)?event|schedule\s+(?:an?\s+)?event)\b", t_lower_req):
                     target_tool_name = "create_event"
                 elif re.search(r"\b(?:add\s+(?:a\s+)?routine|create\s+(?:a\s+)?routine)\b", t_lower_req):
                     target_tool_name = "create_routine"
-                elif re.search(r"\b(?:mark\s+(?:it\s+)?done|complete\s+(?:the\s+)?task|finished\s+(?:the\s+)?task)\b", t_lower_req):
+                elif re.search(r"\b(?:mark\s+(?:it\s+|the\s+.*?\s+)?done|complete\s+(?:the\s+)?task|finished\s+(?:the\s+)?task)\b", t_lower_req):
                     target_tool_name = "complete_task"
                 elif re.search(r"\b(?:delete\s+(?:the\s+)?task|remove\s+(?:the\s+)?task)\b", t_lower_req):
                     target_tool_name = "delete_task"
@@ -436,7 +504,11 @@ class OrganizerAgent(BaseAgent):
                         lean_prompt = [
                             Message(
                                 role=Role.SYSTEM,
-                                content=f"Extract tool arguments accurately from user instructions.\n{temporal_ctx}",
+                                content=(
+                                    "Extract tool arguments accurately from user instructions.\n"
+                                    "Extract only explicitly mentioned arguments. Do not invent descriptions, notes, or extra details.\n"
+                                    f"{temporal_ctx}"
+                                ),
                             ),
                             Message(role=Role.USER, content=user_text),
                         ]
@@ -645,15 +717,21 @@ class OrganizerAgent(BaseAgent):
                     if has_mutating_action:
                         break
 
-                # If reached max tool steps or broke early, do a final synthesis call without tools
-                synth_messages = list(assembled_messages)
-                synth_messages.append(
-                    Message(
-                        role=Role.USER,
-                        content="Respond naturally in 1-2 spoken sentences as Kooki. Do not use markdown bolding, bullet points, or lists.",
+                # If delegated by Manager, return execution results directly for Manager persona synthesis
+                if ctx and ctx.metadata and ctx.metadata.get("delegated_by_manager"):
+                    tool_history = [
+                        m for m in assembled_messages if m.role in (Role.ASSISTANT, Role.TOOL)
+                    ]
+                    resp_content = last_tool_message or (tool_history[-1].content if tool_history else "")
+                    return Response(
+                        content=resp_content,
+                        agent_name=self.name,
+                        tool_calls=executed_tool_calls,
+                        metadata={"tool_history": tool_history, "last_tool_message": last_tool_message},
                     )
-                )
-                final_synth = await self.llm.generate(messages=synth_messages, tools=None, context=ctx)
+
+                # Otherwise (specialist mode), synthesize directly using Organizer's persona prompt (organizer.txt)
+                final_synth = await self.llm.generate(messages=assembled_messages, tools=None, context=ctx)
                 synth_content = self._clean_conversational_content(
                     final_synth.content,
                     last_tool_message=last_tool_message,

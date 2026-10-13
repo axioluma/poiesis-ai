@@ -172,8 +172,11 @@ class GetTaskTool(BaseTool):
             task_dict = task.model_dump(mode="json")
             ts = get_time_service()
             flag = compute_deadline_flag(task.due_at, is_done=(task.status == TaskStatus.DONE), time_service=ts)
+            due_local_str = format_task_due_local(task.due_at, time_service=ts)
+            if due_local_str and "at" not in due_local_str:
+                task_dict["due_at"] = due_local_str
             task_dict["flag"] = flag
-            task_dict["due_date_local"] = format_task_due_local(task.due_at, time_service=ts)
+            task_dict["due_date_local"] = due_local_str
             return ToolResult(
                 status="success",
                 data={
@@ -181,7 +184,7 @@ class GetTaskTool(BaseTool):
                     "id": task.id,
                     "title": task.title,
                     "flag": flag,
-                    "due_date_local": task_dict["due_date_local"],
+                    "due_date_local": due_local_str,
                 },
             )
         except Exception as exc:

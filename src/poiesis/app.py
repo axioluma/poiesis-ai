@@ -31,6 +31,10 @@ from poiesis.core.exceptions import ToolError
 from poiesis.core.message import Message, Response, Role
 from poiesis.core.tool_registry import ToolRegistry
 import poiesis.tools.system.volume as volume_tool
+import poiesis.tools.system.brightness as brightness_tool
+import poiesis.tools.system.screenshot as screenshot_tool
+import poiesis.tools.system.system_info as system_info
+import poiesis.tools.system.apps as apps_tool
 from poiesis.database.connection import Database
 from poiesis.database.migrations import run_migrations
 from poiesis.llm.client import BaseLLMClient
@@ -176,6 +180,11 @@ class PoiesisApp:
         # 3. Resolve LLM client from factory
         logger.info("Initializing LLM client...", provider=self.settings.LLM_PROVIDER.value)
         self.llm = get_llm_client()
+        if hasattr(self.llm, "preload"):
+            try:
+                await self.llm.preload()
+            except Exception as e:
+                logger.debug("LLM preload skipped", error=str(e))
 
         # 4. Resolve TTS provider from factory
         logger.info("Initializing TTS provider...")
@@ -222,7 +231,7 @@ class PoiesisApp:
         await self.scheduler.start()
 
         self.is_running = True
-        logger.info("✨ Poiesis runtime started successfully.")
+        logger.info(" Poiesis runtime started successfully.")
 
     async def _handle_scheduled_notification(self, text: str) -> None:
         """Forward scheduled notification speech to the voice pipeline speaker or console."""
@@ -258,6 +267,13 @@ class PoiesisApp:
 
         # 4. Disconnect database
         await self.db.disconnect()
+
+        # 4.5 Unload local LLM from GPU VRAM
+        if self.llm and hasattr(self.llm, "unload"):
+            try:
+                await self.llm.unload()
+            except Exception as e:
+                logger.debug("LLM unload skipped", error=str(e))
 
         # 5. Clear event bus and registries
         self.event_bus.clear()
@@ -326,6 +342,7 @@ class PoiesisApp:
                     stage=TranscriptStage.FINAL,
                     turn_id=ctx.request_id,
                 )
+                ctx.metadata["laya_decision"] = decision
                 logger.info(
                     "Laya classified text input",
                     route=decision.route.value,
@@ -334,15 +351,101 @@ class PoiesisApp:
                     conf=round(decision.route_confidence, 2),
                 )
                 if self._policy_engine.can_execute_direct(decision):
-                    if decision.action == IntentAction.SET_VOLUME:
-                        import re
-                        digits = re.findall(r"\d+", msg.content)
-                        vol = int(digits[0]) if digits else 50
-                        volume_tool.set_volume(vol)
-                        return Response(content=f"Volume set to {vol} percent.", agent_name="system")
-                    elif decision.action == IntentAction.MUTE_AUDIO:
-                        volume_tool.mute()
-                        return Response(content="Audio muted.", agent_name="system")
+                    import re
+                    content_lower = msg.content.lower().strip()
+
+                    if decision.action in (IntentAction.SET_VOLUME, IntentAction.MUTE_AUDIO):
+                        digits = re.findall(r"\d+", content_lower)
+                        if "unmute" in content_lower:
+                            volume_tool.unmute()
+                            return Response(content="Audio unmuted.", agent_name="system")
+                        elif digits or any(w in content_lower for w in ["louder", "quieter", "turn up", "turn down", "increase", "decrease", "down to", "up to"]):
+                            if digits:
+                                vol = volume_tool.set_volume(int(digits[0]))
+                            elif any(w in content_lower for w in ["louder", "raise", "increase", "up"]):
+                                vol = volume_tool.adjust_volume(15)
+                            else:
+                                vol = volume_tool.adjust_volume(-15)
+                            return Response(content=f"Volume set to {vol}%.", agent_name="system")
+                        elif "mute" in content_lower or "silence" in content_lower:
+                            volume_tool.mute()
+                            return Response(content="Audio muted.", agent_name="system")
+                        elif re.search(r"\b(?:what(?:'s|\s+is)|how\s+loud|check|current|level)\b", content_lower):
+                            vol = volume_tool.get_volume()
+                            return Response(content=f"Current volume is {vol}%.", agent_name="system")
+                        else:
+                            vol = volume_tool.set_volume(50)
+                            return Response(content=f"Volume set to {vol}%.", agent_name="system")
+
+                    elif decision.action == IntentAction.SET_BRIGHTNESS:
+                        if re.search(r"\b(?:what(?:'s|\s+is)|how\s+bright|check|current)\b", content_lower) and not re.search(r"\b(?:set|turn|make|increase|decrease|lower|raise)\b", content_lower):
+                            b = brightness_tool.get_brightness()
+                            return Response(content=f"Current brightness is {b}%.", agent_name="system")
+                        digits = re.findall(r"\d+", content_lower)
+                        if digits:
+                            b = brightness_tool.set_brightness(int(digits[0]))
+                        elif any(w in content_lower for w in ["brighter", "raise", "increase", "up"]):
+                            b = brightness_tool.adjust_brightness(15)
+                        elif any(w in content_lower for w in ["dimmer", "lower", "decrease", "down", "darker"]):
+                            b = brightness_tool.adjust_brightness(-15)
+                        else:
+                            b = brightness_tool.set_brightness(50)
+                        return Response(content=f"Brightness set to {b}%.", agent_name="system")
+
+                    elif decision.action == IntentAction.TAKE_SCREENSHOT:
+                        screenshot_tool.take_screenshot()
+                        return Response(content="Screenshot captured successfully.", agent_name="system")
+
+                    elif decision.action == IntentAction.OPEN_APP:
+                        m = re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", content_lower)
+                        app_name = m.group(1).lower() if m else ""
+                        if not app_name or app_name in ["the", "a", "an", "app", "application"]:
+                            for candidate in ["firefox", "chrome", "google-chrome", "browser", "terminal", "spotify", "code", "vscode", "calculator"]:
+                                if candidate in content_lower:
+                                    app_name = candidate
+                                    break
+                        if app_name:
+                            try:
+                                apps_tool.open_application(app_name)
+                                return Response(content=f"Opened {app_name}.", agent_name="system")
+                            except Exception as app_err:
+                                return Response(content=f"Could not open {app_name}: {app_err}", agent_name="system")
+
+                    elif decision.action == IntentAction.CLOSE_APP:
+                        m = re.search(r"\b(?:close|quit|kill|terminate|exit)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", content_lower)
+                        app_name = m.group(1).lower() if m else ""
+                        if not app_name or app_name in ["the", "a", "an", "app", "application"]:
+                            for candidate in ["firefox", "chrome", "google-chrome", "browser", "terminal", "spotify", "code", "vscode", "calculator"]:
+                                if candidate in content_lower:
+                                    app_name = candidate
+                                    break
+                        if app_name:
+                            try:
+                                apps_tool.close_application(app_name)
+                                return Response(content=f"Closed {app_name}.", agent_name="system")
+                            except Exception as app_err:
+                                return Response(content=f"Could not close {app_name}: {app_err}", agent_name="system")
+
+                    elif decision.action == IntentAction.SYSTEM_STATUS:
+                        if "battery" in content_lower:
+                            stat = system_info.get_battery_status()
+                            pct = stat.get("percent", 0)
+                            state = stat.get("state", "Discharging")
+                            return Response(content=f"Battery is at {pct}% ({state}).", agent_name="system")
+                        elif "wifi" in content_lower or "network" in content_lower:
+                            stat = system_info.get_wifi_status()
+                            ssid = stat.get("ssid", "unknown")
+                            connected = stat.get("connected", False)
+                            reply = f"Connected to WiFi network '{ssid}'." if connected else "WiFi is disconnected."
+                            return Response(content=reply, agent_name="system")
+                        elif "bluetooth" in content_lower:
+                            stat = system_info.get_bluetooth_status()
+                            pwr = stat.get("powered", False)
+                            reply = "Bluetooth is active." if pwr else "Bluetooth is disabled or blocked."
+                            return Response(content=reply, agent_name="system")
+                        else:
+                            stat = system_info.get_system_info()
+                            return Response(content=f"System: {stat.get('os', 'Linux')}. Battery: {stat.get('battery_percent', 0)}%. WiFi: {stat.get('wifi_ssid', 'offline')}.", agent_name="system")
             except Exception as laya_err:
                 logger.debug("Laya fast-path evaluation skipped: %s", laya_err)
 

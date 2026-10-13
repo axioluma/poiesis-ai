@@ -169,6 +169,8 @@ class CreateTaskTool(BaseTool):
             due_local_str = format_task_due_local(task.due_at, time_service=ts)
             due_str = f" due {due_local_str}" if due_local_str else ""
             task_dict = task.model_dump(mode="json")
+            if due_local_str and "at" not in due_local_str:
+                task_dict["due_at"] = due_local_str
             task_dict["due_date_local"] = due_local_str
             return ToolResult(
                 status="success",

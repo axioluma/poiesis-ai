@@ -43,6 +43,14 @@ class RoutingDecision(BaseModel):
         default=None,
         description="Brief explanation of the routing classification.",
     )
+    action: Optional[Any] = Field(
+        default=None,
+        description="Specific classified action enum or string.",
+    )
+    is_safe_direct_execution: bool = Field(
+        default=False,
+        description="Whether this action is marked safe for direct deterministic execution.",
+    )
 
 
 ROUTER_SYSTEM_PROMPT = (
@@ -192,46 +200,70 @@ class ManagerRouter:
                 reasoning="Empty input defaulted to direct response.",
             )
 
-        # Laya neural classifier primary router (System 1, ~18ms on GPU)
-        if self.laya_adapter is not None:
+        # Single Source of Truth: Check if Laya decision already exists in ExecutionContext for this query
+        laya_decision = None
+        if context and "laya_decision" in getattr(context, "metadata", {}):
+            stored_query = context.metadata.get("laya_query")
+            if stored_query and stored_query.strip().lower() != content_clean.lower():
+                context.metadata.pop("laya_decision", None)
+                context.metadata.pop("laya_query", None)
+            else:
+                stored = context.metadata["laya_decision"]
+                if isinstance(stored, RoutingDecision):
+                    if stored_query and stored_query.strip().lower() == content_clean.lower():
+                        return stored
+                elif hasattr(stored, "route"):
+                    laya_decision = stored
+        elif self.laya_adapter is not None:
             try:
-                from poiesis.classifier.schemas import RouteChoice, TranscriptStage
+                from poiesis.classifier.schemas import TranscriptStage
                 turn_id = context.request_id if context and getattr(context, "request_id", None) else None
                 laya_decision = await self.laya_adapter.decide(
                     transcript=content_clean,
                     stage=TranscriptStage.FINAL,
                     turn_id=turn_id,
                 )
-                route_map = {
-                    RouteChoice.LOCAL_SYSTEM: RouteIntent.SYSTEM_TOOL,
-                    RouteChoice.KOOKI_ORGANIZER: RouteIntent.ORGANIZER_DELEGATE,
-                    RouteChoice.MEMORY_RECALL: RouteIntent.MEMORY_MANAGEMENT,
-                    RouteChoice.KAIRO_FALLBACK: RouteIntent.DIRECT_RESPONSE,
-                }
-                mapped_intent = route_map.get(laya_decision.route, RouteIntent.DIRECT_RESPONSE)
-                conf = float(laya_decision.route_confidence)
-                # Only trust Laya route if it meets the confidence threshold
-                if conf >= 0.35:
-                    logger.info(
-                        "Laya classified intent in ManagerRouter",
-                        intent=mapped_intent.value,
-                        action=laya_decision.action.value,
-                        confidence=round(conf, 3),
-                        query=content_clean[:60],
-                    )
-                    return RoutingDecision(
-                        intent=mapped_intent,
-                        confidence=conf,
-                        reasoning=f"Laya neural classification (action={laya_decision.action.value}, route={laya_decision.route.value})",
-                    )
-                else:
-                    logger.info(
-                        "Laya route confidence below threshold, falling back to heuristics",
-                        confidence=round(conf, 3),
-                        candidate=mapped_intent.value,
-                    )
             except Exception as laya_err:
                 logger.debug("Laya router classification failed, falling back to heuristics/LLM", error=str(laya_err))
+
+        if laya_decision is not None:
+            from poiesis.classifier.schemas import RouteChoice
+            route_map = {
+                RouteChoice.LOCAL_SYSTEM: RouteIntent.SYSTEM_TOOL,
+                RouteChoice.KOOKI_ORGANIZER: RouteIntent.ORGANIZER_DELEGATE,
+                RouteChoice.MEMORY_RECALL: RouteIntent.MEMORY_MANAGEMENT,
+                RouteChoice.KAIRO_FALLBACK: RouteIntent.DIRECT_RESPONSE,
+            }
+            mapped_intent = route_map.get(laya_decision.route, RouteIntent.DIRECT_RESPONSE)
+            conf = float(laya_decision.route_confidence)
+
+            # Safety check: If Laya claims MEMORY_MANAGEMENT but the query explicitly matches organizer keywords
+            # (e.g. remind, reminder, schedule, task), organizer takes precedence.
+            if mapped_intent == RouteIntent.MEMORY_MANAGEMENT and RE_ORGANIZER.search(content_clean):
+                mapped_intent = RouteIntent.ORGANIZER_DELEGATE
+
+            # Only trust Laya route if it meets the confidence threshold
+            if conf >= 0.35:
+                logger.info(
+                    "Laya classified intent in ManagerRouter",
+                    intent=mapped_intent.value,
+                    action=laya_decision.action.value,
+                    confidence=round(conf, 3),
+                    query=content_clean[:60],
+                )
+                return RoutingDecision(
+                    intent=mapped_intent,
+                    confidence=conf,
+                    reasoning=f"Laya neural classification (action={laya_decision.action.value}, route={laya_decision.route.value})",
+                    action=laya_decision.action,
+                    is_safe_direct_execution=bool(getattr(laya_decision, "is_safe_direct_execution", False)),
+                )
+            else:
+                logger.info(
+                    "Laya route confidence below threshold, falling back to heuristics",
+                    confidence=round(conf, 3),
+                    candidate=mapped_intent.value,
+                )
 
         # Heuristic fast-path for unambiguous organizer tasks, hardware controls, and memory commands
         if RE_ORGANIZER.search(content_clean):

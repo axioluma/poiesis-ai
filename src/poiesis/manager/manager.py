@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import asyncio
 from poiesis.core.agent import BaseAgent
 from poiesis.core.agent_registry import AgentRegistry
@@ -234,6 +234,87 @@ class ManagerAgent(BaseAgent):
             org.conversation_store = self.conversation_store
         return org
 
+    def _resolve_system_tool(self, user_text: str) -> Optional[Tuple[str, Dict[str, Any]]]:
+        """Resolve system tool name and arguments deterministically."""
+        text = user_text.lower().strip()
+        # 1. Audio / Volume controls
+        if re.search(r"\b(?:volume|mute|unmute|sound|audio|louder|quieter)\b", text):
+            if re.search(r"\b(?:unmute)\b", text):
+                return ("unmute", {})
+            if re.search(r"\b(?:mute|silence)\b", text):
+                return ("mute", {})
+            if re.search(r"\b(?:what(?:'s|\s+is)|how\s+loud|check|current|level)\b", text) and not re.search(r"\b(?:set|turn|make|increase|decrease|lower|raise)\b", text):
+                return ("get_volume", {})
+            digits = re.findall(r"\d+", text)
+            # Check relative volume adjustment first (e.g. 'lower volume by 20%', 'turn up by 10%')
+            if any(w in text for w in ["quieter", "lower", "decrease", "down"]) and digits and any(w in text for w in ["by", "points", "percent", "%"]):
+                return ("set_volume", {"change": -int(digits[0])})
+            if any(w in text for w in ["louder", "raise", "increase", "up"]) and digits and any(w in text for w in ["by", "points", "percent", "%"]):
+                return ("set_volume", {"change": int(digits[0])})
+            if digits:
+                return ("set_volume", {"level": int(digits[0])})
+            if any(w in text for w in ["louder", "raise", "increase", "up"]):
+                return ("set_volume", {"change": 15})
+            if any(w in text for w in ["quieter", "lower", "decrease", "down"]):
+                return ("set_volume", {"change": -15})
+            return ("set_volume", {"level": 50})
+
+        # 2. Screen Brightness
+        if re.search(r"\b(?:brightness|screen\s+light)\b", text) or ("screen" in text and "bright" in text):
+            if re.search(r"\b(?:what(?:'s|\s+is)|how\s+bright|check|current)\b", text) and not re.search(r"\b(?:set|turn|make|increase|decrease|lower|raise)\b", text):
+                return ("get_brightness", {})
+            digits = re.findall(r"\d+", text)
+            if digits:
+                return ("set_brightness", {"level": int(digits[0])})
+            if any(w in text for w in ["brighter", "raise", "increase", "up"]):
+                return ("set_brightness", {"change": 15})
+            if any(w in text for w in ["dimmer", "lower", "decrease", "down", "darker"]):
+                return ("set_brightness", {"change": -15})
+            return ("set_brightness", {"level": 50})
+
+        # 3. Screenshot
+        if re.search(r"\b(?:screenshot|screen\s*grab|capture\s+(?:the\s+)?screen)\b", text):
+            # Extract optional filename (e.g. 'take a screenshot as user_screen.png' or 'save screenshot to file.png')
+            fn_match = re.search(r"\b(?:as|to|named|filename)\s+([a-zA-Z0-9_\-\.]+\.png)\b", text)
+            if fn_match:
+                return ("take_screenshot", {"filename": fn_match.group(1)})
+            return ("take_screenshot", {})
+
+        # 4. App Launch / Termination
+        if re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", text):
+            m = re.search(r"\b(?:open|launch|start)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", text)
+            app_name = m.group(1).lower() if m else ""
+            if not app_name or app_name in ["the", "a", "an", "app", "application"]:
+                for candidate in ["firefox", "chrome", "google-chrome", "browser", "terminal", "spotify", "code", "vscode", "calculator"]:
+                    if candidate in text:
+                        app_name = candidate
+                        break
+            if app_name and app_name not in ["the", "a", "an", "app", "application"]:
+                return ("open_application", {"name": app_name})
+
+        if re.search(r"\b(?:close|quit|kill|terminate|exit)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", text):
+            m = re.search(r"\b(?:close|quit|kill|terminate|exit)\s+(?:the\s+)?([a-zA-Z0-9_-]+)", text)
+            app_name = m.group(1).lower() if m else ""
+            if not app_name or app_name in ["the", "a", "an", "app", "application"]:
+                for candidate in ["firefox", "chrome", "google-chrome", "browser", "terminal", "spotify", "code", "vscode", "calculator"]:
+                    if candidate in text:
+                        app_name = candidate
+                        break
+            if app_name and app_name not in ["the", "a", "an", "app", "application"]:
+                return ("close_application", {"name": app_name})
+
+        # 5. Telemetry / System info
+        if re.search(r"\b(?:battery|charge|power\s+level)\b", text):
+            return ("get_battery_status", {})
+        if re.search(r"\b(?:wifi|wi-fi|network|internet\s+connection)\b", text):
+            return ("get_wifi_status", {})
+        if re.search(r"\b(?:bluetooth)\b", text):
+            return ("get_bluetooth_status", {})
+        if re.search(r"\b(?:system\s+(?:status|info)|hardware\s+status|os\s+info)\b", text):
+            return ("get_system_info", {})
+
+        return None
+
     def _format_tool_result_response(
         self,
         tool_name: str,
@@ -303,6 +384,84 @@ class ManagerAgent(BaseAgent):
         except Exception as exc:
             logger.warning("LLM exit detection failed, falling back to continuing mode", error=str(exc))
             return False
+
+    async def _synthesize_delegated_response(
+        self,
+        user_text: str,
+        organizer_resp: Response,
+        context: ExecutionContext,
+    ) -> str:
+        """
+        Synthesize the final spoken response using Manager's persona prompt (manager.txt)
+        after Organizer executes tools.
+        """
+        if not self.llm or not organizer_resp.tool_calls:
+            return organizer_resp.content
+
+        mgr_skin = self.skin_manager.get_active_skin("manager") if self.skin_manager else None
+        temporal_ctx = get_time_service().get_temporal_context_prompt()
+        if mgr_skin:
+            system_with_skin = self.skin_manager.apply_skin_to_prompt(mgr_skin, self.system_prompt)
+        else:
+            system_with_skin = self.system_prompt
+        base_system_prompt = f"{system_with_skin}\n\n{temporal_ctx}"
+
+        recent_turns: List[Message] = []
+        if self.conversation_store and context.session_id:
+            try:
+                recent_turns = await self.conversation_store.get_recent_turns(
+                    max_tokens=800,
+                    session_id=context.session_id,
+                )
+            except Exception as e:
+                logger.debug("Failed retrieving recent turns for manager synthesis", error=str(e))
+        elif context.metadata and "recent_turns" in context.metadata:
+            recent_turns = context.metadata["recent_turns"]
+
+        synth_messages: List[Message] = [
+            Message(role=Role.SYSTEM, content=base_system_prompt),
+        ]
+        for turn in recent_turns:
+            if turn.role == Role.USER and (turn.content or "").strip() == user_text:
+                continue
+            synth_messages.append(turn)
+
+        synth_messages.append(Message(role=Role.USER, content=user_text))
+
+        tool_history = (organizer_resp.metadata or {}).get("tool_history")
+        if tool_history:
+            synth_messages.extend(tool_history)
+        else:
+            synth_messages.append(
+                Message(role=Role.ASSISTANT, content="", tool_calls=organizer_resp.tool_calls)
+            )
+            synth_messages.append(
+                Message(
+                    role=Role.TOOL,
+                    content=organizer_resp.content,
+                    tool_call_id=organizer_resp.tool_calls[-1].id,
+                )
+            )
+
+        try:
+            synth_res = await self.llm.generate(messages=synth_messages, tools=None, context=context)
+            content = (synth_res.content or "").strip()
+            # Clean any stray role prefix, markdown bolding, bullets, or numbered lists
+            content = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", content, flags=re.IGNORECASE).strip()
+            content = re.sub(r"\*\*(.*?)\*\*", r"\1", content)
+            # Remove markdown bullets (- or *) and convert newlines to conversational pauses
+            if re.search(r"(?:^|\n)\s*[-*•]\s+", content):
+                lines = [re.sub(r"^\s*[-*•]\s*", "", line).strip() for line in content.split("\n") if line.strip()]
+                if lines and len(lines) > 1 and not lines[0].endswith(":"):
+                    content = " ".join(lines)
+                elif lines and len(lines) > 1 and lines[0].endswith(":"):
+                    lead = lines[0].rstrip(":")
+                    items = ", ".join(lines[1:])
+                    content = f"{lead}: {items}."
+            return content or organizer_resp.content
+        except Exception as e:
+            logger.warning("Manager synthesis failed, falling back to organizer content", error=str(e))
+            return organizer_resp.content
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
         """
@@ -449,9 +608,11 @@ class ManagerAgent(BaseAgent):
                         except Exception as e:
                             logger.debug("Could not attach recent turns to context metadata", error=str(e))
 
-                    if decision and decision.reasoning:
+                    if decision and hasattr(decision, "action"):
                         # Forward Laya pre-classified action to Organizer
                         ctx.metadata["laya_decision"] = decision
+
+                    ctx.metadata["delegated_by_manager"] = True
 
                     tc = ToolCall(
                         id=f"call_{uuid.uuid4().hex[:8]}",
@@ -462,7 +623,9 @@ class ManagerAgent(BaseAgent):
                         Message(role=Role.USER, content=user_text),
                         context=ctx,
                     )
-                    final_content = organizer_resp.content
+                    ctx.metadata.pop("laya_decision", None)
+                    ctx.metadata.pop("delegated_by_manager", None)
+                    final_content = await self._synthesize_delegated_response(user_text, organizer_resp, ctx)
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                         await self.conversation_store.save_turn(
@@ -473,6 +636,35 @@ class ManagerAgent(BaseAgent):
                         content=final_content,
                         agent_name=self.agent_type,
                         tool_calls=[tc] + (organizer_resp.tool_calls or []),
+                    )
+
+            if decision.intent == RouteIntent.SYSTEM_TOOL and getattr(decision, "is_safe_direct_execution", False):
+                resolved = self._resolve_system_tool(user_text)
+                if resolved and self.tool_registry and resolved[0] in self.tool_registry._tools:
+                    tool_name, tool_args = resolved
+                    logger.info("Manager executing resolved system tool", tool_name=tool_name, arguments=tool_args)
+                    tool = self.tool_registry.get(tool_name)
+                    tool_t0 = time.perf_counter()
+                    try:
+                        tool_res = await tool.execute(**tool_args)
+                        tool_ms = round((time.perf_counter() - tool_t0) * 1000, 2)
+                        ctx.metadata.setdefault("tool_timings", {})[tool_name] = tool_ms
+                        result_msg = self._format_tool_result_response(tool_name, tool_args, tool_res)
+                    except Exception as exec_err:
+                        log_failure(logger, "System tool execution failed", exc=exec_err, tool=tool_name)
+                        result_msg = format_tool_failure_message(tool_name, exec_err)
+
+                    tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name=tool_name, arguments=tool_args)
+                    if self.conversation_store:
+                        await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                        await self.conversation_store.save_turn(
+                            Message(role=Role.ASSISTANT, content=result_msg),
+                            session_id=ctx.session_id,
+                        )
+                    return Response(
+                        content=result_msg,
+                        agent_name=self.agent_type,
+                        tool_calls=[tc],
                     )
 
         # 6. Retrieve memory context and recent conversation turns
@@ -553,14 +745,8 @@ class ManagerAgent(BaseAgent):
         except Exception as exc:
             log_failure(logger, "Manager LLM request failed", exc=exc)
             if is_network_error(exc):
-                fallback_resp = await self._try_local_llm_fallback(assembled_messages, tools, ctx)
-                if fallback_resp:
-                    return fallback_resp
                 return Response(content=format_network_failure_message(), agent_name=self.agent_type)
             else:
-                fallback_resp = await self._try_local_llm_fallback(assembled_messages, tools, ctx)
-                if fallback_resp:
-                    return fallback_resp
                 return Response(content=format_llm_provider_failure_message(), agent_name=self.agent_type)
 
         # 7. Evaluate Tool Calls & Delegation
@@ -572,12 +758,14 @@ class ManagerAgent(BaseAgent):
                     logger.info("Manager delegating to Organizer", instruction=instruction)
                     organizer = self.get_organizer()
                     if organizer:
+                        ctx.metadata["delegated_by_manager"] = True
                         organizer_resp = await organizer.run(
                             Message(role=Role.USER, content=instruction),
                             context=ctx,
                         )
-                        # Silent delegation incorporates the organizer's result seamlessly
-                        final_content = organizer_resp.content
+                        ctx.metadata.pop("delegated_by_manager", None)
+                        # Silent delegation incorporates the organizer's result seamlessly via Manager persona
+                        final_content = await self._synthesize_delegated_response(instruction, organizer_resp, ctx)
                         if self.conversation_store:
                             await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                             await self.conversation_store.save_turn(
@@ -694,30 +882,9 @@ class ManagerAgent(BaseAgent):
 
         # Fallback for system tool execution if LLM failed to emit a tool call
         if decision and decision.intent == RouteIntent.SYSTEM_TOOL:
-            tool_args: Dict[str, Any] = {}
-            if re.search(r"\b(?:volume|mute|unmute|louder|quieter)\b", user_text, re.I):
-                digits = re.findall(r"\d+", user_text)
-                if "mute" in user_text.lower():
-                    tool_to_call = "mute_volume"
-                else:
-                    tool_to_call = "set_volume"
-                    tool_args = {"level": int(digits[0]) if digits else 50}
-            elif re.search(r"\b(?:brightness)\b", user_text, re.I):
-                digits = re.findall(r"\d+", user_text)
-                tool_to_call = "set_brightness"
-                tool_args = {"percentage": int(digits[0]) if digits else 50}
-            elif re.search(r"\b(?:screenshot|screen grab)\b", user_text, re.I):
-                tool_to_call = "take_screenshot"
-            elif re.search(r"\b(?:battery)\b", user_text, re.I) and "get_battery_status" in (self.tool_registry._tools if self.tool_registry else {}):
-                tool_to_call = "get_battery_status"
-            elif re.search(r"\b(?:wifi)\b", user_text, re.I) and "get_wifi_status" in (self.tool_registry._tools if self.tool_registry else {}):
-                tool_to_call = "get_wifi_status"
-            elif re.search(r"\b(?:bluetooth)\b", user_text, re.I) and "get_bluetooth_status" in (self.tool_registry._tools if self.tool_registry else {}):
-                tool_to_call = "get_bluetooth_status"
-            elif "get_system_info" in (self.tool_registry._tools if self.tool_registry else {}):
-                tool_to_call = "get_system_info"
-
-            if tool_to_call and (self.tool_registry and tool_to_call in self.tool_registry._tools):
+            resolved = self._resolve_system_tool(user_text)
+            if resolved and self.tool_registry and resolved[0] in self.tool_registry._tools:
+                tool_to_call, tool_args = resolved
                 logger.info("Manager auto-executing system tool fallback", tool_name=tool_to_call, arguments=tool_args)
                 tool = self.tool_registry.get(tool_to_call)
                 tool_res = await tool.execute(**tool_args)
@@ -745,28 +912,3 @@ class ManagerAgent(BaseAgent):
             )
 
         return Response(content=response_content, agent_name=self.agent_type)
-
-    async def _try_local_llm_fallback(
-        self,
-        messages: List[Message],
-        tools: Optional[List[ToolSchema]],
-        context: ExecutionContext,
-    ) -> Optional[Response]:
-        """Attempt to fall back to LocalLLMClient if configured and operational."""
-        try:
-            from poiesis.config import LLMProvider
-            from poiesis.llm.factory import get_llm_client
-            local_client = get_llm_client(provider=LLMProvider.LOCAL)
-            logger.info("Falling back to local LLM provider...")
-            resp = await asyncio.wait_for(
-                local_client.generate(messages=messages, tools=tools, context=context),
-                timeout=15.0,
-            )
-            return Response(
-                content=resp.content or "",
-                agent_name=self.agent_type,
-                tool_calls=resp.tool_calls,
-            )
-        except Exception as exc:
-            logger.warning("Local LLM fallback failed or unavailable", error=str(exc))
-            return None

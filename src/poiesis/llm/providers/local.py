@@ -240,6 +240,34 @@ class LocalLLMClient(BaseLLMClient):
             except httpx.ConnectError as exc:
                 raise LLMError(f"Local LLM server not reachable: {exc}") from exc
 
+    async def preload(self) -> None:
+        """Preload model into GPU VRAM for the duration of the application session."""
+        try:
+            # Check if this endpoint is Ollama (supports /api/generate)
+            ollama_url = f"{self.base_url.replace('/v1', '')}/api/generate"
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.post(
+                    ollama_url,
+                    json={"model": self.model, "keep_alive": -1},
+                )
+                if resp.status_code == 200:
+                    logger.info("Local model preloaded into GPU VRAM for session", model=self.model)
+        except Exception as exc:
+            logger.debug("Could not preload local model", error=str(exc))
+
+    async def unload(self) -> None:
+        """Unload model from GPU VRAM immediately on shutdown."""
+        try:
+            ollama_url = f"{self.base_url.replace('/v1', '')}/api/generate"
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                await client.post(
+                    ollama_url,
+                    json={"model": self.model, "keep_alive": 0},
+                )
+                logger.info("Local model unloaded from GPU VRAM", model=self.model)
+        except Exception as exc:
+            logger.debug("Could not unload local model", error=str(exc))
+
     async def generate_structured(
         self,
         messages: List[Message],

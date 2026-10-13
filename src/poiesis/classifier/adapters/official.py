@@ -136,9 +136,9 @@ class OfficialLayaAdapter:
                 "type": "choice",
                 "instructions": "Which subsystem handles this voice request?",
                 "criteria": {
-                    "LOCAL_SYSTEM": "Hardware controls, audio volume, levels, status, screen brightness, screenshots, opening or closing applications, or media playback.",
-                    "KOOKI_ORGANIZER": "Calendar, tasks, todos, scheduling, email, reminders, alarms, timers (e.g. remind me at 5 PM).",
-                    "MEMORY_RECALL": "Recall remembered past facts, user preferences, or saved personal profile notes.",
+                    "LOCAL_SYSTEM": "Hardware controls, audio volume, levels, sound adjustments, mute, unmute, screen brightness, screenshots, screen capture, opening or closing applications, or media playback.",
+                    "KOOKI_ORGANIZER": "Calendar, tasks, todos, scheduling, email, reminders, alarms, timers, checking when a reminder or event is (e.g. remind me at 5 PM, what are my reminders, check my reminders for tomorrow, when is my reminder to call John, change reminder to 6pm, delete reminder). Any request containing reminders, alarms, or timers belongs strictly here.",
+                    "MEMORY_RECALL": "Recall remembered past facts, user preferences, personal profile notes, or saved personal statements (e.g. what is my wife's name, where did I put my keys, what is my favorite coffee). Do NOT choose this for reminders, alarms, timers, or scheduled alerts.",
                     "KAIRO_FALLBACK": "General conversation, reasoning, ambiguous requests.",
                 },
             },
@@ -146,33 +146,34 @@ class OfficialLayaAdapter:
                 "type": "choice",
                 "instructions": "What specific action is requested?",
                 "criteria": {
-                    "set_volume": "Set, raise, unmute, lower, or adjust volume percentage.",
-                    "mute_audio": "Mute sound or quiet audio.",
+                    "set_volume": "Set, raise, lower, louder, quieter, turn up, turn down, or adjust volume or sound level or percentage, or check volume.",
+                    "mute_audio": "Silence audio or mute/unmute system sound completely (e.g. mute the audio, unmute sound).",
                     "pause_playback": "Pause ongoing media.",
                     "resume_playback": "Resume playback.",
                     "cancel_turn": "Cancel the active turn or command.",
-                    "system_status": "Check battery, device, or network status.",
+                    "system_status": "Check battery, wifi network, bluetooth, or overall system info.",
                     "get_calendar": "Check agenda or calendar events.",
                     "search_email": "Find, check, or search emails.",
                     "create_event": "Schedule an event.",
                     "send_email": "Send or reply to an email.",
                     "create_task": "Add a task or todo item.",
+                    "update_task": "Update, edit, rename, postpone, reschedule, or change due date of a task, to-do, or reminder (e.g. change reminder to 6pm, reschedule task).",
                     "complete_task": "Mark a task complete or done.",
-                    "set_timer": "Start a countdown timer.",
-                    "memory_recall": "Search memories or prior statements.",
-                    "open_app": "launch, open, or start an desktop application.",
+                    "set_timer": "Start a countdown timer, set an alarm, or schedule a reminder to do something at a specific time or in a few minutes (e.g. remind me to call John at 5pm, set reminder for 30 minutes, remind me tomorrow).",
+                    "memory_recall": "Search remembered personal facts, user preferences, or saved profile statements (e.g. what is my favorite food, what did I tell you about my family). Do NOT use this for reminders or alarms.",
+                    "open_app": "launch, open, or start a desktop application.",
                     "close_app": "close, terminate, or kill an application.",
-                    "list_tasks": "View, list, show, or check active tasks, pending todos, or agenda items.",
+                    "list_tasks": "View, list, show, find, or check active tasks, pending todos, agenda items, or reminders (e.g. what are my active reminders, check reminders for tomorrow, when is my reminder to call John, list my tasks).",
                     "prioritize_task": "Change the priority of a task to high, medium, or low.",
-                    "delete_task": "Delete, clear, or remove a task.",
-                    "take_screenshot": "Capture a screenshot of the display.",
-                    "set_brightness": "Adjust screen brightness percentage.",
+                    "delete_task": "Delete, clear, cancel, or remove a task, to-do, or reminder (e.g. delete my reminder to call John, delete the grocery task).",
+                    "take_screenshot": "Capture a screenshot or screengrab of the display.",
+                    "set_brightness": "Adjust or set screen brightness percentage, or check screen brightness.",
                     "general": "None of the specific actions above.",
                 },
             },
             "is_safe_direct": {
                 "type": "noul",  # Yes/No proposition primitive
-                "instructions": "This request is completely read-only or a harmless local audio setting change with zero external side effects.",
+                "instructions": "This request is completely read-only or a harmless local audio, screen, or hardware setting change with zero external side effects.",
             },
         }
 
@@ -187,10 +188,12 @@ class OfficialLayaAdapter:
         text = transcript.strip().lower()
 
         # Volume / Local system patterns
-        if any(w in text for w in ["volume", "mute", "unmute", "louder", "quieter"]):
+        if any(w in text for w in ["volume", "mute", "unmute", "louder", "quieter", "sound", "audio"]):
             route = RouteChoice.LOCAL_SYSTEM
             action = (
-                IntentAction.MUTE_AUDIO if "mute" in text else IntentAction.SET_VOLUME
+                IntentAction.MUTE_AUDIO
+                if ("mute" in text and "unmute" not in text and not any(w in text for w in ["turn", "set", "down to", "up to"]))
+                else (IntentAction.MUTE_AUDIO if "unmute" in text else IntentAction.SET_VOLUME)
             )
             is_safe = True
             route_conf = 0.95
@@ -268,10 +271,13 @@ class OfficialLayaAdapter:
             route_conf = 0.95
             action_conf = 0.95
         # Tasks & Todos
-        elif any(w in text for w in ["todo", "task", "tasks"]):
+        elif any(w in text for w in ["todo", "task", "tasks"]) or any(w in text for w in ["postpone", "reschedule"]):
             route = RouteChoice.KOOKI_ORGANIZER
             if any(w in text for w in ["delete", "remove", "clear", "purge"]):
                 action = IntentAction.DELETE_TASK
+                is_safe = False
+            elif any(w in text for w in ["postpone", "reschedule", "move", "delay", "change due", "update", "rename"]):
+                action = IntentAction.UPDATE_TASK
                 is_safe = False
             elif any(w in text for w in ["priority", "prioritize"]):
                 action = IntentAction.PRIORITIZE_TASK
@@ -290,11 +296,17 @@ class OfficialLayaAdapter:
         # Reminders & Alarms (Kooki Organizer)
         elif any(w in text for w in ["reminder", "reminders", "remind me", "alarm", "timer"]):
             route = RouteChoice.KOOKI_ORGANIZER
-            if any(w in text for w in ["list", "what are", "show", "check", "get", "view"]):
+            if any(w in text for w in ["list", "what are", "show", "check", "get", "view", "when is", "find"]):
                 action = IntentAction.LIST_TASKS
                 is_safe = True
+            elif any(w in text for w in ["delete", "remove", "cancel", "clear"]):
+                action = IntentAction.DELETE_TASK
+                is_safe = False
+            elif any(w in text for w in ["change", "update", "reschedule", "move"]):
+                action = IntentAction.UPDATE_TASK
+                is_safe = False
             else:
-                action = IntentAction.CREATE_TASK
+                action = IntentAction.SET_TIMER
                 is_safe = False
             route_conf = 0.95
             action_conf = 0.95
@@ -414,14 +426,14 @@ class OfficialLayaAdapter:
                 or action_res.get("probability", 0.0)
             )
 
-            # Noul safety parsing (P(true) > 0.85)
+            # Noul safety parsing (configured threshold)
             noul_res = answers.get("is_safe_direct", {})
             noul_prob = float(
                 noul_res.get("noul")
                 or noul_res.get("probability")
                 or noul_res.get("confidence", 0.0)
             )
-            is_safe = noul_prob > 0.85
+            is_safe = noul_prob >= self.config.thresholds.direct_execute_confidence_min
 
             # Entropy calculation
             if route_probs:
@@ -443,6 +455,40 @@ class OfficialLayaAdapter:
                 else IntentAction.GENERAL
             )
 
+            # Hierarchical subsystem alignment: reconcile route if action belongs to a dedicated domain
+            ACTION_SUBSYSTEM_MAP = {
+                IntentAction.SET_VOLUME: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.MUTE_AUDIO: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.PAUSE_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.RESUME_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.STOP_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.CANCEL_TURN: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.SYSTEM_STATUS: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.OPEN_APP: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.CLOSE_APP: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.TAKE_SCREENSHOT: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.SET_BRIGHTNESS: RouteChoice.LOCAL_SYSTEM,
+                IntentAction.GET_CALENDAR: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.SEARCH_EMAIL: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.READ_EMAIL: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.CREATE_EVENT: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.SEND_EMAIL: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.CREATE_TASK: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.UPDATE_TASK: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.COMPLETE_TASK: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.SET_TIMER: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.LIST_TASKS: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.PRIORITIZE_TASK: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.DELETE_TASK: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.FIND_AVAILABILITY: RouteChoice.KOOKI_ORGANIZER,
+                IntentAction.MEMORY_RECALL: RouteChoice.MEMORY_RECALL,
+            }
+            if action_enum in ACTION_SUBSYSTEM_MAP and action_enum != IntentAction.GENERAL:
+                canonical_route = ACTION_SUBSYSTEM_MAP[action_enum]
+                if route_enum != canonical_route and (action_conf >= route_conf or route_conf < 0.60):
+                    route_enum = canonical_route
+                    route_conf = max(route_conf, action_conf)
+
             # Filler selection
             filler = FillerChoice.NONE
             if route_enum == RouteChoice.KOOKI_ORGANIZER and action_enum in [
@@ -453,11 +499,16 @@ class OfficialLayaAdapter:
 
             # If neural classifier matched action/route but produced uncalibrated low confidence,
             # blend with deterministic baseline if unambiguous
-            if is_safe and route_conf < 0.60:
+            if (route_conf < 0.60 or action_conf < 0.60) and self.agent is not None:
                 h = self._heuristic_decide(transcript, stage, actual_turn_id, revision)
-                if h.action == action_enum or h.route == route_enum:
-                    route_conf = max(route_conf, h.route_confidence)
+                if h.action != IntentAction.GENERAL and action_conf < 0.50:
+                    action_enum = h.action
                     action_conf = max(action_conf, h.action_confidence)
+                elif h.action == action_enum:
+                    action_conf = max(action_conf, h.action_confidence)
+                if h.route == route_enum or action_enum in ACTION_SUBSYSTEM_MAP:
+                    route_conf = max(route_conf, h.route_confidence)
+                    is_safe = is_safe or h.is_safe_direct_execution
 
             return ClassificationDecision(
                 turn_id=actual_turn_id,

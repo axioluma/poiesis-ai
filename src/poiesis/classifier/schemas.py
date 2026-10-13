@@ -51,6 +51,7 @@ class IntentAction(str, Enum):
     CREATE_EVENT = "create_event"
     SEND_EMAIL = "send_email"
     CREATE_TASK = "create_task"
+    UPDATE_TASK = "update_task"
     COMPLETE_TASK = "complete_task"
     SET_TIMER = "set_timer"
     LIST_TASKS = "list_tasks"
