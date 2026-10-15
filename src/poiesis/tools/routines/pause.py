@@ -111,8 +111,8 @@ class PauseRoutineTool(BaseTool):
 
             clean_id = validated.routine_id.strip() if validated.routine_id and validated.routine_id.strip() and validated.routine_id.strip().lower() != "none" else None
             search_title = validated.title
-
             routine = await pause_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
+            spoken = f"Paused your {routine.title} routine."
             return ToolResult(
                 status="success",
                 data={
@@ -121,6 +121,7 @@ class PauseRoutineTool(BaseTool):
                     "title": routine.title,
                     "is_active": False,
                     "message": f"Routine '{routine.title}' has been paused.",
+                    "spoken_message": spoken,
                 },
             )
         except Exception as exc:

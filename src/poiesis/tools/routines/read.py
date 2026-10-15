@@ -163,9 +163,35 @@ class GetRoutineTool(BaseTool):
             if routine.next_run_at:
                 local_next = ts.from_utc(routine.next_run_at)
                 r_dict["next_run_local"] = local_next.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+
+            # Format concise voice-first summary
+            time_str = ""
+            h_match = re.search(r"BYHOUR=(\d+)", routine.recurrence_rule or "", re.IGNORECASE)
+            m_match = re.search(r"BYMINUTE=(\d+)", routine.recurrence_rule or "", re.IGNORECASE)
+            if h_match:
+                h = int(h_match.group(1))
+                m = int(m_match.group(1)) if m_match else 0
+                ampm = "AM" if h < 12 else "PM"
+                h_12 = h if 1 <= h <= 12 else (h - 12 if h > 12 else 12)
+                time_str = f" at {h_12}:{m:02d} {ampm}" if m else f" at {h_12} {ampm}"
+
+            freq_str = "daily"
+            if "WEEKLY" in (routine.recurrence_rule or "").upper():
+                freq_str = "weekly"
+            elif "MONTHLY" in (routine.recurrence_rule or "").upper():
+                freq_str = "monthly"
+
+            spoken = f"Your {routine.title} routine is set for {freq_str}{time_str}."
+
             return ToolResult(
                 status="success",
-                data={"routine": r_dict, "id": routine.id, "title": routine.title},
+                data={
+                    "routine": r_dict,
+                    "id": routine.id,
+                    "title": routine.title,
+                    "spoken_message": spoken,
+                    "message": spoken,
+                },
             )
         except Exception as exc:
             logger.error("Error retrieving routine", error=str(exc))

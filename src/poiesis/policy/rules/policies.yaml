@@ -92,6 +92,7 @@ tool_permission_tiers:
 
   # Tier 3 — Significant / High Impact
   delete_task: 3  # Dynamically downgraded to Tier 2 with verbal undo if single task
+  delete_routine: 3  # Dynamically downgraded to Tier 2 with verbal undo if single routine
   delete_event: 3
   send_email: 3
   reply_email: 3

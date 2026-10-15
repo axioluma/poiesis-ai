@@ -23,15 +23,7 @@ from poiesis.core.events import (
     TTSStarted,
 )
 from poiesis.config import settings
-from poiesis.classifier import (
-    FastInterruptDetector,
-    OfficialLayaAdapter,
-    SafetyPolicyEngine,
-    TranscriptStage,
-    RouteChoice,
-    IntentAction,
-    load_laya_config,
-)
+from poiesis.classifier import FastInterruptDetector
 from poiesis.core.error_handler import (
     format_llm_provider_failure_message,
     format_llm_timeout_filler,
@@ -51,7 +43,6 @@ from poiesis.voice.stt.base import BaseSTTProvider
 from poiesis.voice.tts.base import BaseTTSProvider
 from poiesis.voice.vad.silero import SileroVAD
 from poiesis.skins import SkinManager, get_skin_manager
-import poiesis.tools.system.volume as volume_tool
 
 logger = get_logger("voice.pipeline")
 
@@ -78,6 +69,7 @@ class VoicePipeline:
         enable_barge_in: bool = True,
         session_id: Optional[str] = None,
         skin_manager: Optional[SkinManager] = None,
+        debug: bool = False,
     ) -> None:
         self.capture = capture
         self.vad = vad
@@ -90,6 +82,7 @@ class VoicePipeline:
         self.enable_barge_in = enable_barge_in
         self.session_id = session_id or str(uuid4())
         self.skin_manager = skin_manager or get_skin_manager()
+        self.debug = debug
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
@@ -100,13 +93,8 @@ class VoicePipeline:
         self._stt_retry_count: int = 0
         self._stt_timeout_task: Optional[asyncio.Task] = None
 
-        # Laya decision engine and speculation state (Phase 4)
-        self._laya_config = load_laya_config()
+        # Zero-latency exact phrase interrupt detector (<1ms) for barge-in
         self._interrupt_detector = FastInterruptDetector()
-        self._laya_adapter = OfficialLayaAdapter(self._laya_config)
-        self._policy_engine = SafetyPolicyEngine(self._laya_config)
-        self._speculation_tasks: dict[str, asyncio.Task] = {}
-        self._partial_history: list[str] = []
 
         # Subscribe to internal voice lifecycle events
         self.event_bus.subscribe(SpeechStarted, self._on_speech_started)
@@ -216,7 +204,7 @@ class VoicePipeline:
         if not text:
             return
 
-        # 1. Zero-latency interrupt check
+        # Zero-latency interrupt check
         if self._interrupt_detector.check_interrupt(text):
             logger.info("Fast interrupt matched on partial transcript: '%s'", text)
             if self.playback.is_playing_audio or self._is_speaking_tts:
@@ -230,42 +218,6 @@ class VoicePipeline:
             await self.event_bus.publish(BargeIn())
             return
 
-        # 2. Speculation tracking if Laya is enabled
-        if not settings.ENABLE_LAYA_ROUTER:
-            return
-
-        self._partial_history.append(text)
-        # Check stability: if last 2 partials share identical prefix (> 3 words)
-        words = text.split()
-        if len(words) >= 3 and len(self._partial_history) >= 2:
-            prev_words = self._partial_history[-2].split()
-            if words[:3] == prev_words[:3]:
-                # Stable prefix candidate
-                turn_id = self._active_context.request_id if self._active_context else str(uuid4())
-                if turn_id not in self._speculation_tasks:
-                    self._speculation_tasks[turn_id] = asyncio.create_task(
-                        self._speculative_evaluate(text, turn_id)
-                    )
-
-    async def _speculative_evaluate(self, partial_text: str, turn_id: str) -> None:
-        """Run Laya in speculative mode for stable partial prefix."""
-        try:
-            decision = await self._laya_adapter.decide(
-                transcript=partial_text,
-                stage=TranscriptStage.STABLE,
-                turn_id=turn_id,
-            )
-            if self._policy_engine.can_speculate(decision):
-                logger.info(
-                    "Speculative read approved for action=%s turn_id=%s",
-                    decision.action.value,
-                    turn_id,
-                )
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.debug("Speculative evaluation encountered error: %s", e)
-
     async def _on_transcript_final(self, event: TranscriptFinal) -> None:
         """Process finalized transcript from STT through agent and voice synthesis."""
         # Cancel pending STT timeout monitor since transcript arrived
@@ -278,15 +230,8 @@ class VoicePipeline:
             await self._handle_stt_failure()
             return
 
-        # Valid transcript received, reset STT retry counter and partial history
+        # Valid transcript received, reset STT retry counter
         self._stt_retry_count = 0
-        self._partial_history.clear()
-
-        # Clean up any active speculation tasks
-        for task in self._speculation_tasks.values():
-            if not task.done():
-                task.cancel()
-        self._speculation_tasks.clear()
 
         # Expire stale TTFA marker: if >5s have elapsed since speech_ended with no transcript,
         # that speech_ended was likely noise/false-trigger — don't report a bogus latency.
@@ -334,47 +279,6 @@ class VoicePipeline:
 
         self._turn_task = asyncio.create_task(self._process_turn(text, ctx, metrics=metrics))
 
-    async def _handle_direct_execution(
-        self,
-        decision: Any,
-        context: ExecutionContext,
-        metrics: TurnMetrics,
-    ) -> bool:
-        """
-        Execute safe local system commands directly (<20ms) bypassing LLM.
-        Returns True if executed, False to fallback to LLM.
-        """
-        try:
-            if decision.action == IntentAction.SET_VOLUME:
-                # Extract number if present or default
-                digits = re.findall(r"\d+", decision.turn_id or "") or [50]
-                vol = int(digits[0]) if digits else 50
-                volume_tool.set_volume(vol)
-                response_text = f"Volume set to {vol} percent."
-            elif decision.action == IntentAction.MUTE_AUDIO:
-                volume_tool.mute()
-                response_text = "Audio muted."
-            elif decision.action == IntentAction.PAUSE_PLAYBACK:
-                self.playback.stop()
-                response_text = "Playback paused."
-            elif decision.action == IntentAction.CANCEL_TURN:
-                self.playback.stop()
-                return True
-            else:
-                return False
-
-            metrics.mark_llm_start()
-            metrics.mark_llm_first_token()
-            await self._speak_sentence(response_text, context, is_first=True, metrics=metrics)
-            while self.playback.is_playing_audio and not context.cancellation_token.is_cancelled:
-                await asyncio.sleep(0.05)
-            self._is_speaking_tts = False
-            await self.event_bus.publish(TTSFinished())
-            return True
-        except Exception as e:
-            logger.warning("Direct execution error: %s. Falling back to LLM.", e)
-            return False
-
     async def _process_turn(
         self,
         user_text: str,
@@ -389,18 +293,6 @@ class VoicePipeline:
             skin=context.current_skin,
         )
         try:
-            # Check Laya router fast path if enabled
-            if settings.ENABLE_LAYA_ROUTER:
-                decision = await self._laya_adapter.decide(
-                    transcript=user_text,
-                    stage=TranscriptStage.FINAL,
-                    turn_id=context.request_id,
-                )
-                if self._policy_engine.can_execute_direct(decision):
-                    executed = await self._handle_direct_execution(decision, context, turn_metrics)
-                    if executed:
-                        return
-
             turn_metrics.mark_llm_start()
             # 1. Obtain stream of response text tokens
             if self.message_handler:
@@ -469,6 +361,7 @@ class VoicePipeline:
             collector_task = asyncio.create_task(token_collector())
 
             first_chunk_played = False
+            spoken_sentences: list[str] = []
             try:
                 while True:
                     item = await sentence_queue.get()
@@ -477,6 +370,7 @@ class VoicePipeline:
                     if isinstance(item, Exception):
                         raise item
                     sentence = item
+                    spoken_sentences.append(sentence)
 
                     try:
                         await self._speak_sentence(
@@ -548,6 +442,10 @@ class VoicePipeline:
                     metrics=turn_metrics.to_dict(),
                 )
             )
+
+            if self.debug:
+                full_reply = " ".join(spoken_sentences)
+                self._print_debug_turn_summary(user_text, full_reply, context, turn_metrics)
 
     async def _speak_sentence(
         self,
@@ -655,11 +553,8 @@ class VoicePipeline:
 
                     await self.stt.send_audio(chunk)
                 elif transition == "speech_ended":
-                    # Speech stopped: flush Deepgram to emit final transcript & reset VAD recurrent state
+                    # Speech stopped: finalize STT to emit final transcript & reset VAD recurrent state
                     await self.stt.finalize()
-                    if hasattr(self.stt, "flush_utterance"):
-                        await asyncio.sleep(0.12)
-                        await self.stt.flush_utterance()
                     self.vad.reset_state()
 
         except asyncio.CancelledError:
@@ -705,3 +600,67 @@ class VoicePipeline:
         await self.playback.close()
         await self.stt.disconnect()
         logger.info("Voice pipeline stopped")
+
+    def _print_debug_turn_summary(
+        self,
+        user_text: str,
+        reply_text: str,
+        context: ExecutionContext,
+        turn_metrics: TurnMetrics,
+    ) -> None:
+        """Render a clean, structured turn summary card to stdout in debug mode."""
+        # 1. Resolve classification
+        laya_decision = context.metadata.get("laya_decision")
+        if laya_decision:
+            if hasattr(laya_decision, "route"):
+                route_str = laya_decision.route.value if hasattr(laya_decision.route, "value") else str(laya_decision.route)
+                action_str = laya_decision.action.value if hasattr(laya_decision.action, "value") else str(laya_decision.action)
+                conf = round(float(getattr(laya_decision, "route_confidence", 1.0)), 2)
+            elif hasattr(laya_decision, "intent"):
+                route_str = laya_decision.intent.value if hasattr(laya_decision.intent, "value") else str(laya_decision.intent)
+                action_obj = getattr(laya_decision, "action", "general")
+                action_str = action_obj.value if hasattr(action_obj, "value") else str(action_obj)
+                conf = round(float(getattr(laya_decision, "confidence", 1.0)), 2)
+            else:
+                route_str = "DIRECT_RESPONSE"
+                action_str = "general"
+                conf = 1.0
+            class_str = f"{route_str} → {action_str} (conf: {conf})"
+        else:
+            class_str = "DIRECT_RESPONSE (Heuristic fallback)"
+
+        # 2. Resolve Agent & Skin
+        agent = context.current_agent.capitalize()
+        skin = context.current_skin.capitalize()
+        agent_display = f"{skin} ({agent})" if skin.lower() != agent.lower() else agent
+
+        # 3. Resolve Tools
+        tools_dict = context.metadata.get("tool_timings", {})
+        if tools_dict:
+            tools_str = ", ".join(f"{name} ({ms}ms)" for name, ms in tools_dict.items())
+        else:
+            tools_str = "None (Direct Voice Synthesis)"
+
+        # 4. Latency
+        ttfa_str = f"{turn_metrics.ttfa_ms:,.0f} ms" if turn_metrics.ttfa_ms else "N/A"
+        total_str = f"{turn_metrics.full_response_ms:,.0f} ms" if turn_metrics.full_response_ms else "N/A"
+        stt_str = f"{turn_metrics.stt_latency_ms:,.0f} ms" if turn_metrics.stt_latency_ms else "N/A"
+        timing_str = f"TTFA: {ttfa_str} | Total: {total_str} | STT: {stt_str}"
+
+        # 5. Tokens
+        tokens_str = f"{context.total_tokens:,} total (Prompt: {context.prompt_tokens:,} | Completion: {context.completion_tokens:,})"
+
+        # 6. Clean reply
+        clean_reply = (reply_text or "").strip().replace("\n", " ")
+        if len(clean_reply) > 120:
+            clean_reply = clean_reply[:117] + "..."
+
+        print("\n" + "─" * 72)
+        print(f" 🎤 Query          : \"{user_text}\"")
+        print(f" 🏷️  Classification : {class_str}")
+        print(f" 🤖 Agent          : {agent_display}")
+        print(f" 🛠️  Tools Called   : {tools_str}")
+        print(f" 💬 Spoken Reply   : \"{clean_reply}\"")
+        print(f" ⏱️  Timing         : {timing_str}")
+        print(f" 🔢 Tokens         : {tokens_str}")
+        print("─" * 72 + "\n", flush=True)

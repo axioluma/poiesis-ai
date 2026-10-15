@@ -495,13 +495,18 @@ class FindAvailabilityTool(BaseTool):
                 s_dict["formatted"] = s.format_slot()
                 slot_dicts.append(s_dict)
 
+            slot_times = [f"{s.get('start_time_local')} to {s.get('end_time_local')}" for s in slot_dicts[:2]]
+            spoken_slots = " or ".join(slot_times) if slot_times else "an open slot"
+            spoken_message = f"You have free time between {spoken_slots}. Would you like me to block one?" if slots else "You don't have any free slots matching that duration."
+
             return ToolResult(
                 status="success",
                 data={
                     "slots": slot_dicts,
                     "count": len(slots),
                     "summary": summary,
-                    "message": f"Found {len(slots)} available slots: {summary}",
+                    "spoken_message": spoken_message,
+                    "message": spoken_message,
                 },
             )
         except Exception as exc:

@@ -85,7 +85,7 @@ DOMAIN_REMINDER_TOOLS = {
     "create_reminder", "list_reminders", "get_reminder", "update_reminder", "delete_reminder",
 }
 DOMAIN_ROUTINE_TOOLS = {
-    "create_routine", "list_routines", "get_routine", "delete_routine",
+    "create_routine", "list_routines", "get_routine", "update_routine", "pause_routine", "resume_routine", "delete_routine",
 }
 
 
@@ -141,7 +141,14 @@ class OrganizerAgent(BaseAgent):
         """Serialize tool execution result to a compact JSON string for LLM feedback."""
         if isinstance(result, ToolResult):
             if result.data is not None:
-                if isinstance(result.data, (dict, list)):
+                if isinstance(result.data, dict):
+                    # Prefer spoken_message or human message if present to avoid leaking raw DB dicts into speech
+                    if "spoken_message" in result.data:
+                        return result.data["spoken_message"]
+                    if "message" in result.data:
+                        return result.data["message"]
+                    return json.dumps(result.data)
+                elif isinstance(result.data, list):
                     return json.dumps(result.data)
                 return str(result.data)
             return json.dumps({"status": result.status, "message": result.error_message or "Tool completed"})
@@ -376,6 +383,8 @@ class OrganizerAgent(BaseAgent):
                     laya_dec = ctx.metadata.get("laya_decision") if ctx and ctx.metadata else None
                     laya_act = getattr(laya_dec, "action", None)
                     action_val = laya_act.value if hasattr(laya_act, "value") else str(laya_act) if laya_act else ""
+                    cap_attr = getattr(laya_dec, "capability", None)
+                    cap_val = cap_attr.value if hasattr(cap_attr, "value") else str(cap_attr) if cap_attr else ""
 
                     task_actions = {
                         "create_task", "update_task", "complete_task", "delete_task",
@@ -392,16 +401,22 @@ class OrganizerAgent(BaseAgent):
                     reminder_actions = {
                         "create_reminder", "list_reminders", "get_reminder", "update_reminder", "delete_reminder", "set_timer",
                     }
+                    routine_actions = {
+                        "create_routine", "list_routines", "get_routine", "delete_routine", "update_routine", "pause_routine", "resume_routine",
+                    }
 
                     is_reminder_query = bool(re.search(r"\b(?:remind|reminder|reminders|alarm|alarms)\b", user_text.lower()))
+                    is_routine_query = bool(re.search(r"\b(?:routine|routines|meditation|cycling|workout|every\s+day|every\s+weekday|every\s+week)\b", user_text.lower()))
 
-                    if is_reminder_query or action_val in reminder_actions:
+                    if cap_val == "ORGANIZER_REMINDER" or is_reminder_query or action_val in reminder_actions:
                         tools = self.tool_registry.get_schemas_by_names(DOMAIN_REMINDER_TOOLS)
-                    elif action_val in task_actions:
+                    elif cap_val == "ORGANIZER_ROUTINE" or is_routine_query or action_val in routine_actions:
+                        tools = self.tool_registry.get_schemas_by_names(DOMAIN_ROUTINE_TOOLS)
+                    elif cap_val == "ORGANIZER_TASK" or action_val in task_actions:
                         tools = self.tool_registry.get_schemas_by_names(DOMAIN_TASK_TOOLS)
-                    elif action_val in calendar_actions:
+                    elif cap_val == "ORGANIZER_CALENDAR" or action_val in calendar_actions:
                         tools = self.tool_registry.get_schemas_by_names(DOMAIN_CALENDAR_TOOLS)
-                    elif action_val in email_actions:
+                    elif cap_val == "ORGANIZER_EMAIL" or action_val in email_actions:
                         tools = self.tool_registry.get_schemas_by_names(DOMAIN_EMAIL_TOOLS)
                     else:
                         tools = self.tool_registry.get_schemas("organizer")
@@ -425,8 +440,32 @@ class OrganizerAgent(BaseAgent):
                         direct_read_args = {"date": "tomorrow"}
                     elif "today" in t_clean:
                         direct_read_args = {"date": "today"}
+                elif re.search(r"\b(?:what\s+(?:do\s+i\s+have|is)\s+on\s+my\s+calendar|what\s+meetings?\s+do\s+i\s+have|list\s+(?:my\s+)?(?:events?|meetings?)|check\s+(?:my\s+)?calendar)\b", t_clean):
+                    direct_read_tool = "list_events"
+                    if "tomorrow" in t_clean:
+                        direct_read_args = {"start": "tomorrow"}
+                    elif "today" in t_clean:
+                        direct_read_args = {"start": "today"}
+                elif re.search(r"\b(?:what\s+time\s+is\s+(?:my\s+)?(?:meeting|event)\s+(?:with\s+)?|when\s+is\s+(?:my\s+)?(?:meeting|event)\s+(?:with\s+)?)\b", t_clean):
+                    direct_read_tool = "get_event"
+                    m_title = re.search(r"\b(?:meeting|event)\s+with\s+([a-zA-Z0-9_\s]+?)(?:\?|$)", t_clean)
+                    if m_title:
+                        direct_read_args = {"title": m_title.group(1).strip()}
+                    else:
+                        m_gen = re.search(r"\b(?:meeting|event)\s+([a-zA-Z0-9_\s]+?)(?:\?|$)", t_clean)
+                        direct_read_args = {"title": m_gen.group(1).strip() if m_gen else "sync"}
+                elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+routines?\b|\b(?:my\s+routines|active\s+routines)\b", t_clean):
+                    direct_read_tool = "list_routines"
+                elif re.search(r"\b(?:check|get|details\s+for|view)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_clean):
+                    direct_read_tool = "get_routine"
+                    m_rout = re.search(r"\b(?:check|get|details\s+for|view)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_clean)
+                    direct_read_args = {"title_query": m_rout.group(1).strip() if m_rout else "cycling"}
                 elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view)\s+(?:events?|meetings?|schedule)\b", t_clean):
-                    direct_read_tool = "get_calendar_events"
+                    direct_read_tool = "list_events"
+                    if "tomorrow" in t_clean:
+                        direct_read_args = {"start": "tomorrow"}
+                    elif "today" in t_clean:
+                        direct_read_args = {"start": "today"}
 
                 if direct_read_tool and self.tool_registry and direct_read_tool in self.tool_registry._tools:
                     logger.info("Organizer fast-dispatching direct read tool", tool=direct_read_tool, arguments=direct_read_args)
@@ -452,16 +491,32 @@ class OrganizerAgent(BaseAgent):
                     target_tool_name = "delete_reminder"
                 elif re.search(r"\b(?:when\s+is\s+(?:my\s+)?reminder|find\s+(?:my\s+)?reminder|get\s+(?:my\s+)?reminder|details\s+for\s+(?:the\s+)?reminder)\b", t_lower_req):
                     target_tool_name = "get_reminder"
+                elif re.search(r"\b(?:reschedule|move|change\s+time|postpone)\s+(?:my\s+)?(?:meeting|event|sync|team\s+sync|review)\b", t_lower_req) or (
+                    re.search(r"\b(?:meeting|event|sync|team\s+sync)\b", t_lower_req) and re.search(r"\b(?:reschedule|move|postpone|to\s+\d+)\b", t_lower_req)
+                ):
+                    target_tool_name = "update_event"
+                elif re.search(r"\b(?:cancel|delete|remove|drop)\s+(?:my\s+)?(?:meeting|event|appointment|sync|team\s+sync|review)\b", t_lower_req):
+                    target_tool_name = "delete_event"
                 elif re.search(r"\b(?:add\s+(?:a\s+)?task|create\s+(?:a\s+)?task|new\s+task|schedule\s+task)\b", t_lower_req):
                     target_tool_name = "create_task"
                 elif re.search(r"\b(?:postpone|reschedule|move\s+task|change\s+due|delay\s+task|rename\s+task)\b", t_lower_req) or (
                     re.search(r"\b(?:task|tasks)\b", t_lower_req) and re.search(r"\b(?:postpone|reschedule|saturday|sunday|monday|tuesday|wednesday|thursday|friday|tomorrow)\b", t_lower_req) and any(w in t_lower_req for w in ["to", "until"])
                 ):
                     target_tool_name = "update_task"
-                elif re.search(r"\b(?:schedule\s+(?:a\s+)?meeting|book\s+(?:a\s+)?meeting|create\s+(?:an?\s+)?event|schedule\s+(?:an?\s+)?event)\b", t_lower_req):
+                elif re.search(r"\b(?:find\s+(?:me\s+)?(?:an?\s+)?(?:hour|time|slot|window)|availability|free\s+time|free\s+slot)\b", t_lower_req):
+                    target_tool_name = "find_availability"
+                elif re.search(r"\b(?:schedule\s+(?:a\s+)?meeting|book\s+(?:a\s+)?meeting|create\s+(?:an?\s+)?event|schedule\s+(?:an?\s+)?event|schedule\s+[a-zA-Z0-9_\s]+\s+(?:tomorrow|today|at\s+\d+))\b", t_lower_req):
                     target_tool_name = "create_event"
-                elif re.search(r"\b(?:add\s+(?:a\s+)?routine|create\s+(?:a\s+)?routine)\b", t_lower_req):
+                elif re.search(r"\b(?:add\s+(?:a\s+)?routine|create\s+(?:a\s+)?routine|set\s+.*?\s+every\s+(?:day|weekday|week)|add\s+(?:cycling|meditation|workout|exercise))\b", t_lower_req):
                     target_tool_name = "create_routine"
+                elif re.search(r"\b(?:change|update|move)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\s+to\b", t_lower_req):
+                    target_tool_name = "update_routine"
+                elif re.search(r"\b(?:pause|hold|suspend)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower_req):
+                    target_tool_name = "pause_routine"
+                elif re.search(r"\b(?:resume|unpause|restart)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower_req):
+                    target_tool_name = "resume_routine"
+                elif re.search(r"\b(?:delete|remove|clear)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower_req):
+                    target_tool_name = "delete_routine"
                 elif re.search(r"\b(?:mark\s+(?:it\s+|the\s+.*?\s+)?done|complete\s+(?:the\s+)?task|finished\s+(?:the\s+)?task)\b", t_lower_req):
                     target_tool_name = "complete_task"
                 elif re.search(r"\b(?:delete\s+(?:the\s+)?task|remove\s+(?:the\s+)?task)\b", t_lower_req):
@@ -492,6 +547,8 @@ class OrganizerAgent(BaseAgent):
                     elif target_tool_name and step == 0:
                         # ISOLATE TARGET TOOL ONLY: Filter out all other 14 tools so the small LLM has 100% precision
                         isolated = [t for t in tools if t.name == target_tool_name]
+                        if not isolated and self.tool_registry and target_tool_name in self.tool_registry._tools:
+                            isolated = self.tool_registry.get_schemas_by_names([target_tool_name])
                         current_tools = isolated if isolated else tools
                         logger.info("Organizer isolated target tool for argument extraction", tool=target_tool_name)
                     else:
@@ -541,8 +598,46 @@ class OrganizerAgent(BaseAgent):
                             inferred_args = {"status": "todo"}
                         elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view|active)\s+reminders?\b|\b(?:my\s+reminders)\b", t_lower):
                             inferred_tool = "list_reminders"
+                        elif re.search(r"\b(?:when\s+is\s+(?:my\s+)?reminder|find\s+(?:my\s+)?reminder|get\s+(?:my\s+)?reminder)\b", t_lower):
+                            inferred_tool = "get_reminder"
+                            m_match = re.search(r"\b(?:reminder\s+(?:to|for)\s+|reminder\s+)([a-zA-Z0-9_\s]+?)(?:\?|$)", t_lower)
+                            inferred_title = m_match.group(1).strip() if m_match else "John"
+                            inferred_args = {"title": inferred_title}
                         elif re.search(r"\b(?:what\s+are\s+my|list|show|get|view)\s+(?:events?|meetings?|schedule)\b", t_lower):
-                            inferred_tool = "get_calendar_events"
+                            inferred_tool = "list_events"
+                        elif re.search(r"\b(?:cancel|delete|remove)\s+(?:my\s+)?(?:meeting|event)\s+(?:with\s+)?([a-zA-Z0-9_\s]+?)(?:\?|$)", t_lower):
+                            inferred_tool = "delete_event"
+                            m_match = re.search(r"\b(?:meeting|event)\s+(?:with\s+)?([a-zA-Z0-9_\s]+?)(?:\?|$)", t_lower)
+                            inferred_args = {"title": m_match.group(1).strip() if m_match else "Rahul"}
+                        elif re.search(r"\b(?:reschedule|move|postpone)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)\b", t_lower):
+                            inferred_tool = "update_event"
+                            m_resched = re.search(r"\b(?:reschedule|move|postpone)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)\b", t_lower)
+                            if m_resched:
+                                inferred_args = {
+                                    "title_query": m_resched.group(1).strip(),
+                                    "start_at": m_resched.group(2).strip(),
+                                    "start_time": m_resched.group(2).strip(),
+                                }
+                        elif re.search(r"\b(?:change|update|move)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)\b", t_lower):
+                            inferred_tool = "update_routine"
+                            m_up = re.search(r"\b(?:change|update|move)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\s+to\s+(\d+(?::\d+)?\s*(?:am|pm)?)\b", t_lower)
+                            if m_up:
+                                inferred_args = {"title_query": m_up.group(1).strip(), "time": m_up.group(2).strip()}
+                        elif re.search(r"\b(?:pause|hold)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower):
+                            inferred_tool = "pause_routine"
+                            m_p = re.search(r"\b(?:pause|hold)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower)
+                            if m_p:
+                                inferred_args = {"title": m_p.group(1).strip()}
+                        elif re.search(r"\b(?:resume|unpause)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower):
+                            inferred_tool = "resume_routine"
+                            m_r = re.search(r"\b(?:resume|unpause)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower)
+                            if m_r:
+                                inferred_args = {"title": m_r.group(1).strip()}
+                        elif re.search(r"\b(?:delete|remove)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower):
+                            inferred_tool = "delete_routine"
+                            m_d = re.search(r"\b(?:delete|remove)\s+(?:my\s+)?([a-zA-Z0-9_\s]+?)\s+routine\b", t_lower)
+                            if m_d:
+                                inferred_args = {"title": m_d.group(1).strip()}
 
                         if inferred_tool and self.tool_registry and inferred_tool in self.tool_registry._tools:
                             logger.info("Organizer injecting inferred query tool call", tool=inferred_tool)

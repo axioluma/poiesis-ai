@@ -122,6 +122,7 @@ class ResumeRoutineTool(BaseTool):
             routine = await resume_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
             ts = get_time_service()
             next_str = ts.from_utc(routine.next_run_at).strftime("%A, %b %d at %I:%M %p").replace(" 0", " ") if routine.next_run_at else "scheduled"
+            spoken = f"Resumed your {routine.title} routine."
             return ToolResult(
                 status="success",
                 data={
@@ -131,6 +132,7 @@ class ResumeRoutineTool(BaseTool):
                     "is_active": True,
                     "next_run_at": routine.next_run_at.isoformat() if routine.next_run_at else None,
                     "message": f"Routine '{routine.title}' has been resumed (next run: {next_str}).",
+                    "spoken_message": spoken,
                 },
             )
         except Exception as exc:

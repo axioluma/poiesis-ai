@@ -215,6 +215,7 @@ class UpdateRoutineTool(BaseTool):
                 db=self.db,
                 **kwargs,
             )
+            spoken = f"Updated your {routine.title} routine to {validated.time}." if validated.time else f"Updated your {routine.title} routine."
             return ToolResult(
                 status="success",
                 data={
@@ -222,6 +223,7 @@ class UpdateRoutineTool(BaseTool):
                     "id": routine.id,
                     "title": routine.title,
                     "message": f"Routine '{routine.title}' updated successfully.",
+                    "spoken_message": spoken,
                 },
             )
         except Exception as exc:

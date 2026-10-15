@@ -1,547 +1,169 @@
-# Poiesis — System Architecture
+# Backend System Architecture: Poiesis / Aither
 
-> **Version:** v0.1.0 (Phase 4 Complete — Voice Pipeline Hardened)  
-> **Stack:** Python 3.12 · asyncio · SQLite · Silero VAD · Deepgram · Cloudflare Workers AI  
-> **Platform:** Linux x86_64 · Local-First
+## 1. Executive Summary
 
----
-
-## 1. High-Level System Map
-
-```
-┌─────────────────────────────────────────────────────────────────────────┐
-│                          USER INTERFACE LAYER                           │
-│                                                                         │
-│   ┌──────────────────────┐          ┌──────────────────────────┐        │
-│   │   Voice Mode (mic)   │          │   Text Mode (--text)     │        │
-│   │   poiesis            │          │   poiesis --text         │        │
-│   └──────────┬───────────┘          └────────────┬─────────────┘        │
-│              │                                   │                      │
-└──────────────┼───────────────────────────────────┼──────────────────────┘
-               │                                   │
-               ▼                                   ▼
-┌─────────────────────────────────────────────────────────────────────────┐
-│                        PoiesisApp (Composition Root)                    │
-│                        src/poiesis/app.py                               │
-│                                                                         │
-│   startup order: Logging → SQLite → LLM → TTS → VoicePipeline          │
-│   shutdown order: Voice → Database → EventBus                           │
-└───────────┬──────────────────────────────────────────┬──────────────────┘
-            │                                          │
-            ▼                                          ▼
-┌───────────────────────┐              ┌───────────────────────────────────┐
-│    VOICE PIPELINE     │              │          CORE INFRASTRUCTURE      │
-│   (Phase 4 ✅)        │              │                                   │
-│                       │              │  EventBus         CancellationToken│
-│  Mic → VAD → STT →   │              │  ToolRegistry     ExecutionContext  │
-│  LLM → TTS → Speaker  │              │  AgentRegistry    CredentialStore  │
-│                       │              │  StructuredLog    Database(SQLite) │
-└───────────────────────┘              └───────────────────────────────────┘
-```
+The **Poiesis / Aither Backend** is an autonomous, local-first conversational voice intelligence engine. Built in Python 3.11+, it handles real-time audio perception, low-latency intent routing, dual-agent cognitive deliberation, episodic/semantic memory retrieval, safety policy enforcement, and asynchronous tool scheduling without relying on external frontend interfaces or intermediate integration APIs.
 
 ---
 
-## 2. Startup & Shutdown Sequence
+## 2. Backend Architecture Diagram
 
-```
-poiesis (CLI)
-    │
-    ▼
-main.py → asyncio.run(run_app())
-    │
-    ▼
-PoiesisApp.start()
-    ├── 1. setup_logging()          [structlog, colored console, JSON-mode]
-    ├── 2. run_migrations(db_path)  [SQLite DDL idempotent]
-    ├── 3. db.connect()             [WAL mode, foreign_keys ON]
-    ├── 4. get_llm_client()         [Cloudflare or Local via LLMFactory]
-    ├── 5. get_tts_provider()       [Deepgram or Edge via TTSFactory]
-    └── 6. VoicePipeline.start()    [Capture → VAD → STT → Playback]
-            ├── AudioCapture.start()
-            ├── AudioPlayback.start()
-            └── DeepgramStreamingSTT.connect()
-                    ├── _receive_loop() [asyncio.Task]
-                    └── _keepalive_loop() [asyncio.Task — pings every 8s]
+```mermaid
+flowchart TD
+    subgraph VoiceEngine ["1. Acoustic & Voice Pipeline"]
+        Mic["Microphone (AudioCapture)"] --> VAD["Silero VAD (ONNX v5)"]
+        VAD --> STTRouter["STT Router\n(Deepgram / SenseVoice / Moonshine)"]
+        TTS["TTS Engine\n(Deepgram Aura / Edge-TTS / Kokoro)"] --> Speaker["AudioPlayback\n(Thread-Safe Barge-in Queue)"]
+    end
 
-PoiesisApp.shutdown() [reverse order]
-    ├── VoicePipeline.stop()
-    │       ├── cancel _turn_task
-    │       ├── cancel _pipeline_task
-    │       ├── AudioCapture.stop()
-    │       ├── AudioPlayback.close()
-    │       └── DeepgramStreamingSTT.disconnect()
-    ├── db.disconnect()
-    └── event_bus.clear()
-```
+    subgraph EventSystem ["2. Runtime Core & Event Bus"]
+        EventBus["Async EventBus\n(Typed Event Dispatcher)"]
+        CompositionRoot["PoiesisApp\n(Composition Root & Lifecycle)"]
+    end
 
----
+    subgraph TurnRouter ["3. Turn Orchestration & Fast Path"]
+        Classifier["Laya Fast Classifier & Interrupt Detector\n(<50ms Latency Decision)"]
+    end
 
-## 3. Voice Pipeline (End-to-End)
+    subgraph DualAgent ["4. Dual-Agent Cognitive Core"]
+        Manager["Manager Agent\n(Dialogue Lead, Persona & Reasoning)"]
+        Organizer["Organizer Agent\n(Deterministic Planner & Tool Dispatcher)"]
+    end
 
-```
-OS Microphone (sounddevice InputStream)
-      │
-      │  16 kHz, 16-bit Mono PCM, 512-sample frames (~32 ms each)
-      │  PortAudio C callback → call_soon_threadsafe → asyncio.Queue
-      ▼
-AudioCapture.stream()  [async generator]
-      │
-      ▼
-VoicePipeline._audio_loop()  [asyncio.Task]
-      │
-      │  Each 512-sample frame
-      ▼
-SileroVAD.process_chunk()
-      │  ONNX inference (CPUExecutionProvider, 1 thread)
-      │  Input: (1, 576) float32 (64 context + 512 audio frame) ← FIX (v5 requirement)
-      │  Output: speech_probability ∈ [0.0, 1.0]
-      │  Threshold: 0.5   Silence gap: 600 ms (18 frames)
-      │
-      │  state machine:
-      ├── silent  → emit SpeechStarted event + prepend 320ms pre-roll buffer
-      ├── speaking → forward frames to STT
-      └── speaking → silent (600ms) → emit SpeechEnded + send Finalize to STT + reset VAD state ← FIX
-      │
-      ▼
-DeepgramStreamingSTT  [persistent WebSocket]
-      │
-      │  wss://api.deepgram.com/v1/listen
-      │  encoding=linear16, sample_rate=16000, channels=1
-      │  model=nova-2, smart_format=true, interim_results=true, endpointing=300
-      │
-      │  Background tasks:
-      │  ├── _receive_loop()   — parse transcripts, emit TranscriptPartial / TranscriptFinal
-      │  └── _keepalive_loop() — send {"type":"KeepAlive"} every 8s ← FIX (prevents 12s timeout)
-      │
-      │  Reconnection: _is_reconnecting lock prevents stampede ← FIX
-      │
-      ▼ TranscriptFinal event
-VoicePipeline._on_transcript_final()
-      │
-      │  TTFA marker expires if >5s since SpeechEnded (noise guard) ← FIX
-      │
-      ▼
-message_handler(user_text, ExecutionContext)  [baton passed from PoiesisApp]
-      │
-      │  → [Phase 5: PolicyEngine.evaluate_request() will intercept here]
-      │
-      ▼
-LLM.stream([Message], context)  [AsyncIterator[str]]
-      │
-      │  Cloudflare: POST /accounts/{id}/ai/run/{model}  Server-Sent Events
-      │  Local:      POST http://localhost:11434/api/chat  OpenAI-compatible
-      │
-      ▼
-token_collector()  [asyncio.Task — parallel to sentence_consumer]
-      │
-      │  Accumulate tokens into sentence_buffer
-      │  Split on [.!?\n] → complete sentence
-      │  Filter: skip if no alphanumeric chars (prevents empty TTS calls)
-      │
-      ▼  via asyncio.Queue[Optional[str]]
-sentence_consumer()
-      │
-      ▼
-TTS.stream_synthesize(sentence, context)
-      │
-      │  Deepgram:
-      │  ├── POST https://api.deepgram.com/v1/speak?model=...&encoding=linear16&sample_rate=16000
-      │  ├── RIFF/WAV 44-byte header stripped ← FIX (prevented clicks/pops)
-      │  └── Yields raw int16 PCM chunks (1024 bytes = 512 samples = 32ms)
-      │
-      │  Edge TTS:
-      │  ├── edge_tts.Communicate(text, voice).stream()
-      │  ├── Collect MP3 chunks → miniaudio.decode() → 16kHz Mono int16 PCM
-      │  └── Yields PCM in 1024-byte chunks
-      │
-      ▼
-AudioPlayback.write(audio_chunk)
-      │
-      │  thread_queue.Queue.put_nowait()  ← FIX (thread-safe: asyncio → PortAudio C thread)
-      │
-      ▼
-AudioPlayback._playback_callback()  [PortAudio C OS thread — NOT asyncio]
-      │
-      │  Drain thread_queue.Queue → bytearray buffer
-      │  Fill outdata frames (zero-pad if buffer underrun)
-      │  _stop_requested → fill with zeros immediately (<32ms barge-in)
-      │
-      ▼
-OS Speaker (sounddevice OutputStream, 16kHz, 16-bit Mono)
+    subgraph ExecutionPlane ["5. Execution, Policy & Tool Runtime"]
+        Policy["Policy Engine & Confirmation Manager\n(Risk Tiering & Approvals)"]
+        ToolRegistry["Tool Registry\n(Tasks, Routines, Calendar, Email, Reminders, Volume)"]
+    end
+
+    subgraph PersistencePlane ["6. Memory & Persistence Subsystem"]
+        MemoryService["Memory Service & Context Firewall\n(Token Budget & Deduplication)"]
+        SQLite["SQLite (aiosqlite)\n(Conversations, Tasks, Routines, Config)"]
+        Chroma["ChromaDB Vector Store\n(Semantic Facts & Episodic Memory)"]
+    end
+
+    subgraph BackgroundServices ["7. Background Automation & Customization"]
+        Scheduler["Poiesis Scheduler\n(APScheduler Cron/Intervals)"]
+        SkinManager["Skin & Persona Manager\n(Dynamic Voice & Prompt Injection)"]
+    end
+
+    %% Pipeline & Core Interconnections
+    Mic -.-> VAD
+    VAD --> STTRouter
+    STTRouter --> EventBus
+    EventBus <--> TurnRouter
+    TurnRouter -->|Barge-in / Cancel| Speaker
+    TurnRouter -->|Complex Turns| Manager
+    
+    %% Agent & Execution Flow
+    Manager <--> Organizer
+    Organizer --> Policy
+    Policy --> ToolRegistry
+    
+    %% Memory & State Flow
+    Manager <--> MemoryService
+    Organizer <--> MemoryService
+    MemoryService <--> SQLite
+    MemoryService <--> Chroma
+    
+    %% Output & Audio Return
+    Manager --> TTS
+    TTS --> Speaker
+    
+    %% Scheduling & Skins
+    Scheduler -.-> EventBus
+    SkinManager -.-> Manager
+    CompositionRoot --- EventBus
 ```
 
 ---
 
-## 4. Barge-In Interruption Flow
+## 3. Subsystem Breakdown
 
-```
-User starts speaking while assistant is playing audio
-      │
-      ▼
-SileroVAD detects SpeechStarted → EventBus.publish(SpeechStarted)
-      │
-      ▼
-VoicePipeline._on_speech_started()
-      │
-      │  is_assistant_active =
-      │      playback.is_playing_audio       ← checks thread_queue + bytearray buffer
-      │   OR _is_speaking_tts
-      │   OR active_context not yet cancelled
-      │
-      ├── playback.stop()                    ← sets _stop_requested=True, clears buffer (<32ms)
-      ├── _is_speaking_tts = False
-      ├── active_context.cancellation_token.cancel()  ← propagates to LLM stream + TTS
-      ├── _turn_task.cancel()                ← kills asyncio task for current generation
-      └── EventBus.publish(BargeIn())
+### 3.1. Acoustic & Voice Processing Engine (`src/poiesis/voice`)
+Responsible for physical audio streaming, frame-level voice detection, speech-to-text, and audio rendering.
+- **Audio Capture (`audio.py`):** Captures 16 kHz, 16-bit mono linear PCM in 512-sample (32 ms) frames using PortAudio (`sounddevice`). Employs a bounded circular queue to eliminate latency drift.
+- **Voice Activity Detection (`vad/silero.py`):** Runs Silero VAD v5 ONNX with RNN hidden-state continuity. Features an energy heuristic fallback (RMS) and a 320 ms pre-speech circular buffer to preserve beginning phonemes.
+- **STT Router (`stt/router.py`):** Supports unified switching between cloud streaming (Deepgram Nova WebSocket) and local models (SenseVoice, Moonshine, Whisper, Cactus). Emits `TranscriptPartial` and `TranscriptFinal` events.
+- **Audio Playback & Barge-in (`audio.py`):** Dedicated playback thread consuming an asyncio queue. Instantly clears the buffer and halts output when user speech interruption (barge-in) is detected.
+- **TTS Synthesis Engine (`tts/`):** Streamed audio output via Deepgram Aura, Microsoft Edge TTS, or Kokoro ONNX, chunked along sentence boundaries to minimize Time-to-First-Audio (TTFA).
 
-New TranscriptFinal arrives:
-      │
-      ▼
-_on_transcript_final()
-      ├── playback.reset()  ← clears _stop_requested for new turn
-      └── asyncio.create_task(_process_turn(text, new_context))
+### 3.2. Turn Orchestrator & Fast Path (`src/poiesis/classifier`)
+Bypasses the full LLM loop for latency-critical interactions.
+- **Laya Classifier Adapter:** Evaluates interim and final transcripts against structured intent classes in under 50 ms.
+- **Fast Interrupt Detector:** Detects conversational cancellations, stop commands, and barge-in intents instantly.
+- **Cadence & Acknowledgment Routing:** Selects between instant acoustic tokens (*"Mm-hmm"*, *"Got it"*) and full cognitive passes.
+
+### 3.3. Dual-Agent Cognitive Core (`src/poiesis/manager` & `src/poiesis/agents`)
+Separates conversational dialogue from deterministic tool operations:
+- **Manager Agent (`manager.py`):**
+  - Maintains multi-turn conversation context, persona voice, and communicative intent.
+  - Generates streaming conversational output.
+  - Delegates concrete actions and structured requirements to the Organizer.
+- **Organizer Agent (`agents/organizer/agent.py`):**
+  - Specialized execution agent that reasons over tools, arguments, and schemas.
+  - Translates natural language directives into structured function calls.
+  - Returns deterministic results and execution status back to the Manager.
+
+### 3.4. Memory Subsystem & Context Firewall (`src/poiesis/memory`)
+Provides multi-tiered persistence and strict token management:
+- **Relational Storage (`database/`):** Async SQLite (`aiosqlite`) storing chat sessions, structured tasks, routines, and user preferences.
+- **Semantic Vector Storage (`memory/vector/chroma.py`):** ChromaDB embedding store for semantic fact extraction and long-term user context.
+- **Context Firewall & Budget Manager (`memory/context_firewall.py`, `budget.py`):** Sanitizes prompts, prevents context window overflow, and deduplicates retrieved memories.
+
+### 3.5. Safety Policy & Confirmation Manager (`src/poiesis/policy`)
+Enforces authorization and risk governance on agent actions:
+- **Policy Engine (`policy_engine.py`):** Evaluates tool invocations against safety tiers (Read-Only, Safe Modification, High Risk / Destructive).
+- **Confirmation Manager (`confirmation_manager.py`):** Pauses execution and dispatches confirmation events for high-risk operations (e.g., sending emails, deleting records).
+
+### 3.6. Tool Registry & Execution Plane (`src/poiesis/tools`)
+Modular, type-safe execution primitives:
+- **System Tools:** OS volume control, device settings, process helpers.
+- **Personal Productivity Tools:** Task tracking, routines, calendar management, reminders, and email workflows.
+
+### 3.7. Scheduler & Background Workers (`src/poiesis/scheduler`)
+- **Poiesis Scheduler:** Built on `APScheduler` for cron-based and interval-based scheduling.
+- **Proactive Event Generation:** Fires reminders and routines through the internal `EventBus` to initiate proactive voice turns.
+
+### 3.8. Skin & Persona Engine (`src/poiesis/skins`)
+- Dynamically loads persona configuration (prompt modifiers, voice IDs, speaking styles, behavioral guidelines) from YAML skins without code modification.
+
+---
+
+## 4. Backend Execution Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant AudioIn as AudioCapture & Silero VAD
+    participant STT as STT Router
+    participant Classifier as Laya Fast Classifier
+    participant EventBus as Core EventBus
+    participant Manager as Manager Agent
+    participant Organizer as Organizer Agent
+    participant Policy as Policy & Tools
+    participant AudioOut as TTS & AudioPlayback
+
+    AudioIn->>STT: Chunks stream on speech boundary
+    STT->>Classifier: Partial & Final Transcripts
+    alt User Interruption (Barge-in)
+        Classifier->>AudioOut: Flush playback queue & stop speaker
+    else Normal Turn
+        Classifier->>EventBus: Dispatch UserUtterance Event
+        EventBus->>Manager: Ingest utterance & retrieve context
+        Manager->>Organizer: Delegate actionable tasks (if any)
+        Organizer->>Policy: Validate tool policy & execute
+        Policy-->>Organizer: Execution result
+        Organizer-->>Manager: Summarized result
+        Manager->>AudioOut: Stream response chunks to TTS
+        AudioOut->>AudioOut: Render PCM to speaker
+    end
 ```
 
 ---
 
-## 5. LLM Provider System
+## 5. Architectural Quality Attributes
 
-```
-BaseLLMClient (ABC)
-├── generate(messages, tools) → LLMResponse
-├── stream(messages) → AsyncIterator[str]
-└── generate_structured(messages, schema) → BaseModel
-
-LLMFactory (singleton)
-├── LLMProvider.CLOUDFLARE → CloudflareLLMClient
-│       ├── httpx AsyncClient → POST Cloudflare Workers AI REST API
-│       ├── SSE streaming (server-sent events)
-│       ├── Retry: max 3, exponential backoff
-│       ├── CancelledError / GeneratorExit handled ← FIX (no athrow() crash)
-│       └── Tool call parsing from Cloudflare response format
-│
-└── LLMProvider.LOCAL → LocalLLMClient
-        ├── httpx AsyncClient → POST http://localhost:11434/api/chat
-        ├── OpenAI-compatible request/response format
-        ├── Falls back gracefully if Ollama not running
-        └── CancelledError / GeneratorExit handled ← FIX
-```
-
----
-
-## 6. TTS Provider System
-
-```
-BaseTTSProvider (ABC)
-├── synthesize(text) → bytes
-└── stream_synthesize(text, voice_id, context) → AsyncIterator[bytes]
-
-TTSFactory (singleton, selected by TTS_PROVIDER env var)
-├── TTSProvider.DEEPGRAM → DeepgramTTSProvider
-│       ├── httpx streaming POST → linear16 encoding
-│       ├── WAV header (RIFF) stripped from first chunk ← FIX
-│       ├── Alphanumeric guard (skip empty/punctuation-only chunks)
-│       └── Cancellation-token aware mid-stream
-│
-└── TTSProvider.EDGE → EdgeTTSProvider
-        ├── edge_tts.Communicate WebSocket stream → MP3 chunks
-        ├── miniaudio.decode() → 16kHz Mono int16 PCM
-        ├── Alphanumeric guard (skip non-speakable tokens)
-        └── Cancellation-token aware mid-stream
-```
-
----
-
-## 7. Database Layer
-
-```
-SQLite  (data/poiesis.db)
-    WAL mode ON · foreign_keys ON · synchronous = NORMAL
-
-Tables:
-├── tasks           (id, title, description, status, priority, due_at, ...)
-├── routines        (id, title, recurrence_rule RRULE, next_run_at, is_active, ...)
-├── calendar_events (id, title, start_at, end_at, location, is_all_day, ...)
-├── reminders       (id, title, remind_at, is_recurring, recurrence_rule, is_done)
-├── conversations   (id, session_id, role, content, tool_calls JSON, created_at)
-├── memories        (id, category, content, chroma_id, created_at, updated_at)
-├── scheduler_jobs  (id, job_type, entity_id, trigger_at, is_recurring, status)
-├── user_config     (key, value, updated_at)
-└── skins           (id, name, agent_type, voice_id, personality_description, is_active)
-
-Database class (aiosqlite)
-├── connect()       — enforces PRAGMAs on every connection
-├── transaction()   — async context manager, auto-rollback on exception
-├── execute()       — single query + commit
-├── fetch_one()     — returns Optional[dict]
-└── fetch_all()     — returns list[dict]
-
-Migrations (src/poiesis/database/migrations.py)
-└── Idempotent SQL scripts — safe to re-run on every startup
-```
-
----
-
-## 8. Core Infrastructure
-
-```
-EventBus  (src/poiesis/core/event_bus.py)
-├── Async pub/sub: publish(Event) → all subscribers notified
-├── Fault-tolerant: subscriber failure does not block other subscribers
-├── Supports both sync and async handlers
-└── Events defined in core/events.py:
-    Voice:   SpeechStarted, SpeechEnded, BargeIn
-             TranscriptPartial, TranscriptFinal
-             TTSStarted, TTSFinished
-    Agent:   AgentChanged
-    Tool:    ToolStarted, ToolFinished
-    Policy:  ConfirmationRequired, ConfirmationReceived
-    Sched:   SchedulerTriggered
-
-ExecutionContext  (src/poiesis/core/context.py)
-├── request_id      — UUID per turn (tracing)
-├── session_id      — UUID per session
-├── current_agent   — "manager" | "organizer"
-├── current_skin    — "kairo" | "kooki"
-├── privacy_mode    — privacy | balanced | intelligence
-├── permission_state — granted | pending_confirmation | denied
-└── cancellation_token (CancellationToken)
-        ├── cancel()          — propagates to all streams
-        ├── is_cancelled      — checked at every yield point
-        ├── raise_if_cancelled()
-        └── add_callback()    — for cleanup hooks
-
-CredentialStore  (src/poiesis/core/credentials.py)
-├── EnvCredentialStore   — reads from os.environ / .env
-└── KeyringCredentialStore — reads from OS system keyring (future)
-
-ToolRegistry  (src/poiesis/core/tool_registry.py)
-└── Registers tools per agent, returns ToolSchema list for LLM prompting
-
-AgentRegistry  (src/poiesis/core/agent_registry.py)
-└── Registers BaseAgent instances by name for routing
-```
-
----
-
-## 9. Configuration System
-
-```
-Settings (pydantic-settings BaseSettings)
-    Loaded from: .env file + environment variables
-
-┌─────────────────────────────────────────────────────────────┐
-│ Variable               │ Default              │ Options      │
-├─────────────────────────────────────────────────────────────┤
-│ LLM_PROVIDER           │ cloudflare           │ cloudflare,  │
-│                        │                      │ local        │
-│ LLM_MODEL              │ llama-3.1-8b-instruct│ any model    │
-│ TTS_PROVIDER           │ deepgram             │ deepgram,    │
-│                        │                      │ edge         │
-│ PRIVACY_MODE           │ balanced             │ privacy,     │
-│                        │                      │ balanced,    │
-│                        │                      │ intelligence │
-│ DEEPGRAM_API_KEY       │ —                    │ SecretStr    │
-│ CLOUDFLARE_ACCOUNT_ID  │ —                    │ str          │
-│ CLOUDFLARE_API_TOKEN   │ —                    │ SecretStr    │
-│ LOCAL_LLM_URL          │ localhost:11434      │ URL          │
-│ SQLITE_PATH            │ ./data/poiesis.db    │ Path         │
-│ CHROMA_PATH            │ ./data/chroma        │ Path         │
-│ CREDENTIAL_BACKEND     │ env                  │ env, keyring │
-│ LOG_LEVEL              │ INFO                 │ DEBUG..ERROR │
-│ USER_TIMEZONE          │ Asia/Kolkata         │ IANA tz      │
-│ ACTIVE_MANAGER_SKIN    │ kairo                │ str          │
-│ ACTIVE_ORGANIZER_SKIN  │ kooki                │ str          │
-└─────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 10. Interfaces
-
-```
-Voice Mode (default)
-    poiesis
-    └── PoiesisApp.start(enable_voice=True)
-        → Continuous mic listening, VAD gating, full voice loop
-
-Text / REPL Mode
-    poiesis --text [--debug]
-    └── PoiesisApp.start(enable_voice=False)
-        → TextREPL.run()
-            ├── stdin → process_turn(text)
-            ├── handler = PoiesisApp.process_text
-            ├── Standard mode: prints "Kairo > ..." response
-            └── Debug mode: prints request_id, active agent, tool calls
-
-No-Voice Mode
-    poiesis --no-voice
-    └── PoiesisApp.start(enable_voice=False)
-        → No AudioCapture / Playback / STT (for environments without audio hw)
-```
-
----
-
-## 11. Observability & Logging
-
-```
-structlog  (src/poiesis/observability/logging.py)
-├── Every log entry includes:
-│   ├── timestamp (ISO 8601 UTC)
-│   ├── level
-│   ├── component  (e.g. "voice.vad", "voice.stt.deepgram", "llm.factory")
-│   └── key=value structured fields
-│
-├── Sensitive key redaction (api_key, token, secret, password, authorization)
-│
-├── Development mode: colored human-readable console output
-└── Production mode: single-line JSON (json_format=True)
-
-TTFA Measurement (Time to First Audio)
-├── SpeechEnded → _speech_end_time = perf_counter()
-├── First audio chunk played → log "✨ TTFA: X ms"
-├── Stale timer expiry: >5s with no transcript → reset (noise guard) ← FIX
-└── Target: < 800 ms under normal conditions (PRD Section 34)
-```
-
----
-
-## 12. Thread Safety Model
-
-```
-Thread boundaries in Poiesis:
-
-┌─────────────────────────┐        ┌────────────────────────────┐
-│   asyncio event loop    │        │  PortAudio C OS Thread     │
-│   (main thread)         │        │  (sounddevice callback)    │
-├─────────────────────────┤        ├────────────────────────────┤
-│ AudioCapture.write →    │        │ AudioCapture._audio_callback│
-│   asyncio.Queue via     │◄──────►│   → call_soon_threadsafe() │
-│   call_soon_threadsafe  │        │                            │
-│                         │        │ AudioPlayback._playback_   │
-│ AudioPlayback.write →   │◄──────►│   callback                 │
-│   thread_queue.Queue    │        │   → thread_queue.Queue     │
-│   .put_nowait()    ← FIX│        │     .get_nowait()   ← FIX  │
-└─────────────────────────┘        └────────────────────────────┘
-
-Rule: asyncio.Queue is ONLY used for AudioCapture (asyncio→asyncio).
-      thread_queue.Queue is used for AudioPlayback (asyncio→C thread).
-```
-
----
-
-## 13. Hardware & Audio Specs
-
-```
-Microphone Input:
-├── Sample Rate:   16,000 Hz (16 kHz)
-├── Channels:      1 (Mono)
-├── Bit Depth:     16-bit signed integer (int16)
-├── Frame Size:    512 samples = 32 ms per chunk
-└── Format:        Raw PCM bytes (numpy int16 → bytes)
-
-Speaker Output:
-├── Sample Rate:   16,000 Hz
-├── Channels:      1 (Mono)
-├── Bit Depth:     16-bit signed integer
-├── Chunk Size:    512 samples = 32 ms
-├── Buffer:        Contiguous bytearray (arbitrary incoming sizes handled)
-└── Barge-in Stop: < 32 ms (single callback cycle)
-
-Silero VAD Model:
-├── File:         models/silero_vad.onnx  (2.3 MB)
-├── Input Shape:  (1, 576) float32 (64 rolling context + 512 frame) ← FIX (v5 requirement)
-├── RNN State:    (2, 1, 128) float32  — stateful across frames
-├── Speech Thr:   0.5 probability
-├── Silence Gap:  600 ms
-└── Pre-roll:     320 ms (10 frames) buffered before detection onset
-```
-
----
-
-## 14. Key Design Decisions (ADR Index)
-
-| ADR | Title | Decision |
-|-----|-------|----------|
-| [ADR-001](./DECISIONS/ADR-001-Required_sys_library.md) | Required system libraries | libportaudio2, onnxruntime, sounddevice |
-| [ADR-002](./DECISIONS/ADR-002-async-stream-cancellation-and-audio-feedback.md) | Stream cancellation & audio feedback | CancellationToken, WAV header strip, bytearray buffer |
-| [ADR-003](./DECISIONS/ADR-003-voice-pipeline-v1-scope-and-future-resilience.md) | Voice Pipeline V1 scope & resilience | Headphone-first echo strategy, KeepAlive, reconnect guard |
-
----
-
-## 15. Phase Completion Status
-
-| Phase | Name | Status |
-|-------|------|--------|
-| 1 | Project Foundation (config, logging, structure) | ✅ Complete |
-| 2 | Database Layer (SQLite, migrations, models) | ✅ Complete |
-| 3 | LLM & Provider Abstraction | ✅ Complete |
-| 4 | Voice Layer (VAD, STT, TTS, pipeline, barge-in) | ✅ Complete + Hardened |
-| 5 | Policy Layer | ✅ Complete |
-| 6 | Memory Layer (ChromaDB, MemoryService) | ✅ Complete |
-| 7 | Manager Agent (Kairo) | ✅ Complete |
-| 8 | Organizer Agent (Kooki) + Tools | ✅ Complete |
-| 9 | Scheduler | ✅ Complete |
-| 10 | Skin System | ✅ Complete |
-| 11 | GUI — Floating HUD (Tauri) | 🔜 Next |
-| 12 | Observability & Testing (full suite) | ⏳ Pending |
-
----
-
-## 16. File Structure
-
-```
-Aither_Project/
-├── src/poiesis/
-│   ├── main.py                    CLI entrypoint (argparse)
-│   ├── app.py                     Composition Root (PoiesisApp)
-│   ├── config.py                  Settings (pydantic-settings)
-│   ├── core/
-│   │   ├── agent.py               BaseAgent ABC
-│   │   ├── agent_registry.py      AgentRegistry (name → agent)
-│   │   ├── context.py             ExecutionContext + CancellationToken
-│   │   ├── credentials.py         CredentialStore (env / keyring)
-│   │   ├── event_bus.py           Async pub/sub EventBus
-│   │   ├── events.py              All Event types (Voice, Tool, Policy, Sched)
-│   │   ├── exceptions.py          PoiesisError hierarchy
-│   │   ├── message.py             Message, Response, Role, ToolCall
-│   │   ├── tool.py                BaseTool ABC + ToolResult
-│   │   └── tool_registry.py       ToolRegistry (name → tool per agent)
-│   ├── database/
-│   │   ├── connection.py          Database (aiosqlite, WAL, transactions)
-│   │   ├── migrations.py          Idempotent DDL runner
-│   │   └── models.py              Pydantic models for all 9 tables
-│   ├── llm/
-│   │   ├── client.py              BaseLLMClient ABC
-│   │   ├── factory.py             LLMFactory (singleton, cached)
-│   │   └── providers/
-│   │       ├── cloudflare.py      Cloudflare Workers AI (SSE, retry)
-│   │       └── local.py           Local Ollama / OpenAI-compatible
-│   ├── voice/
-│   │   ├── audio.py               AudioCapture + AudioPlayback (thread-safe)
-│   │   ├── pipeline.py            VoicePipeline (orchestrator)
-│   │   ├── vad/silero.py          SileroVAD (ONNX, 512-sample guard)
-│   │   ├── stt/deepgram.py        DeepgramStreamingSTT (keepalive, reconnect)
-│   │   └── tts/
-│   │       ├── base.py            BaseTTSProvider ABC
-│   │       ├── deepgram.py        DeepgramTTSProvider (WAV-stripped)
-│   │       ├── edge.py            EdgeTTSProvider (MP3 → PCM via miniaudio)
-│   │       └── factory.py         TTSFactory (singleton)
-│   ├── interfaces/
-│   │   └── repl.py                TextREPL (--text mode)
-│   └── observability/
-│       └── logging.py             structlog setup + sensitive-key redaction
-├── models/
-│   └── silero_vad.onnx            Neural VAD model (2.3 MB, local)
-├── docs/
-│   ├── architecture.md            This document
-│   ├── Poiesis_PRD_v1.0.md        Product Requirements
-│   ├── Poiesis_V1_Tasks.md        Task breakdown
-│   └── DECISIONS/
-│       ├── ADR-001-Required_sys_library.md
-│       ├── ADR-002-async-stream-cancellation-and-audio-feedback.md
-│       └── ADR-003-voice-pipeline-v1-scope-and-future-resilience.md
-├── tests/unit/                    85 tests passing
-├── pyproject.toml                 uv + dependencies
-└── .env                           Secrets (gitignored)
-```
+1. **Sub-Second Latency:** Fast-path classifiers and sentence-chunked streaming TTS minimize Time-to-First-Audio (TTFA).
+2. **Local-First & Offline Resilience:** Fully operable without external internet access when using local ONNX VAD, local STT, Ollama, and local TTS.
+3. **Decoupled Architecture:** Clean separation of concerns between voice I/O, event routing, reasoning (Manager), execution (Organizer), and data persistence.
+4. **Deterministic Tool Execution:** Policy-guided safety barriers eliminate accidental or destructive command execution.

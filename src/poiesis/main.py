@@ -47,7 +47,7 @@ async def run_app(args: argparse.Namespace) -> None:
     print("=" * 55 + "\n")
 
     barge_in = False if args.no_barge_in else None
-    await app.start(enable_voice=not args.no_voice, enable_barge_in=barge_in)
+    await app.start(enable_voice=not args.no_voice, enable_barge_in=barge_in, debug=args.debug)
     try:
         # Keep process alive while voice pipeline runs
         while app.is_running:

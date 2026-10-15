@@ -151,7 +151,12 @@ class PoiesisApp:
                 self._organizer.llm = self.llm
         return self._manager
 
-    async def start(self, enable_voice: bool = True, enable_barge_in: Optional[bool] = None) -> None:
+    async def start(
+        self,
+        enable_voice: bool = True,
+        enable_barge_in: Optional[bool] = None,
+        debug: bool = False,
+    ) -> None:
         """
         Deterministic startup sequence:
         1. Setup logging
@@ -221,6 +226,7 @@ class PoiesisApp:
                 message_handler=self.stream_voice_turn,
                 enable_barge_in=barge_in,
                 skin_manager=self.skin_manager,
+                debug=debug,
             )
             await self.voice_pipeline.start()
 

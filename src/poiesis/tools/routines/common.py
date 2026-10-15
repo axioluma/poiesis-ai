@@ -182,7 +182,7 @@ async def resolve_routine_by_id_or_title(
     # 2. Determine search query (either title, or routine_id if it was passed as a name string)
     search_query = (title or "").strip()
     if not search_query and clean_id:
-        search_query = clean_id
+        search_query = clean_id.replace("_id", "").replace("_", " ").strip()
 
     if not search_query or search_query.lower() == "none":
         return None

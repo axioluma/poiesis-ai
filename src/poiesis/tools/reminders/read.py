@@ -92,13 +92,13 @@ async def list_reminders(
 
         if date:
             d_str = date.strip().lower()
-            now_local = ts.get_local_now()
+            today_local = ts.today()
             target_date = None
             if d_str == "today":
-                target_date = now_local.date()
+                target_date = today_local
             elif d_str == "tomorrow":
                 from datetime import timedelta
-                target_date = (now_local + timedelta(days=1)).date()
+                target_date = today_local + timedelta(days=1)
             else:
                 try:
                     from datetime import date as dt_date

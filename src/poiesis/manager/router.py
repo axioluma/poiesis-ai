@@ -227,7 +227,7 @@ class ManagerRouter:
                 logger.debug("Laya router classification failed, falling back to heuristics/LLM", error=str(laya_err))
 
         if laya_decision is not None:
-            from poiesis.classifier.schemas import RouteChoice
+            from poiesis.classifier.schemas import RouteChoice, IntentAction, CapabilityChoice, AgentChoice
             route_map = {
                 RouteChoice.LOCAL_SYSTEM: RouteIntent.SYSTEM_TOOL,
                 RouteChoice.KOOKI_ORGANIZER: RouteIntent.ORGANIZER_DELEGATE,
@@ -236,25 +236,47 @@ class ManagerRouter:
             }
             mapped_intent = route_map.get(laya_decision.route, RouteIntent.DIRECT_RESPONSE)
             conf = float(laya_decision.route_confidence)
+            action_val = laya_decision.action.value if hasattr(laya_decision.action, "value") else str(laya_decision.action)
+            cap = getattr(laya_decision, "capability", None)
+            cap_val = cap.value if hasattr(cap, "value") else str(cap) if cap else ""
+            agent = getattr(laya_decision, "target_agent", None)
+            agent_val = agent.value if hasattr(agent, "value") else str(agent) if agent else ""
 
-            # Safety check: If Laya claims MEMORY_MANAGEMENT but the query explicitly matches organizer keywords
-            # (e.g. remind, reminder, schedule, task), organizer takes precedence.
-            if mapped_intent == RouteIntent.MEMORY_MANAGEMENT and RE_ORGANIZER.search(content_clean):
+            # Check direct capability alignment
+            if cap_val == CapabilityChoice.MANAGER_CONVERSATION.value or action_val == "general" or laya_decision.action == IntentAction.GENERAL:
+                mapped_intent = RouteIntent.DIRECT_RESPONSE
+            elif cap_val == CapabilityChoice.MANAGER_SYSTEM.value:
+                mapped_intent = RouteIntent.SYSTEM_TOOL
+            elif cap_val == CapabilityChoice.MANAGER_MEMORY.value:
+                mapped_intent = RouteIntent.MEMORY_MANAGEMENT
+            elif cap_val.startswith("ORGANIZER_") or agent_val == AgentChoice.ORGANIZER.value:
                 mapped_intent = RouteIntent.ORGANIZER_DELEGATE
 
-            # Only trust Laya route if it meets the confidence threshold
-            if conf >= 0.35:
+            # Safety check: If Laya claims MEMORY_MANAGEMENT or SYSTEM_TOOL (due to 'cancel') but the query explicitly matches organizer keywords
+            # (e.g. remind, reminder, schedule, task, meeting, calendar), organizer takes precedence.
+            if mapped_intent in (RouteIntent.MEMORY_MANAGEMENT, RouteIntent.SYSTEM_TOOL) and RE_ORGANIZER.search(content_clean):
+                mapped_intent = RouteIntent.ORGANIZER_DELEGATE
+
+            # When routing to ORGANIZER_DELEGATE, require high confidence (>= 0.60) unless regex explicitly matches task/calendar keywords.
+            # If confidence is weak (< 0.60) and no explicit organizer keywords match, keep it with Manager (DIRECT_RESPONSE).
+            if mapped_intent == RouteIntent.ORGANIZER_DELEGATE and conf < 0.60 and not RE_ORGANIZER.search(content_clean):
+                mapped_intent = RouteIntent.DIRECT_RESPONSE
+
+            # Only trust Laya route if it meets the confidence threshold or is DIRECT_RESPONSE
+            if conf >= 0.35 or mapped_intent == RouteIntent.DIRECT_RESPONSE:
                 logger.info(
                     "Laya classified intent in ManagerRouter",
                     intent=mapped_intent.value,
-                    action=laya_decision.action.value,
+                    action=action_val,
+                    capability=cap_val,
+                    agent=agent_val,
                     confidence=round(conf, 3),
                     query=content_clean[:60],
                 )
                 return RoutingDecision(
                     intent=mapped_intent,
-                    confidence=conf,
-                    reasoning=f"Laya neural classification (action={laya_decision.action.value}, route={laya_decision.route.value})",
+                    confidence=max(conf, 0.85) if mapped_intent == RouteIntent.DIRECT_RESPONSE else conf,
+                    reasoning=f"Laya neural classification (cap={cap_val}, action={action_val}, route={mapped_intent.value})",
                     action=laya_decision.action,
                     is_safe_direct_execution=bool(getattr(laya_decision, "is_safe_direct_execution", False)),
                 )
@@ -271,6 +293,7 @@ class ManagerRouter:
                 intent=RouteIntent.ORGANIZER_DELEGATE,
                 confidence=1.0,
                 reasoning="Fast-path matched organizer keyword.",
+                action=laya_decision.action if laya_decision and hasattr(laya_decision, "action") else None,
             )
 
         if RE_SYSTEM_TOOL.search(content_clean):
@@ -278,6 +301,7 @@ class ManagerRouter:
                 intent=RouteIntent.SYSTEM_TOOL,
                 confidence=1.0,
                 reasoning="Fast-path matched system tool keyword.",
+                action=laya_decision.action if laya_decision and hasattr(laya_decision, "action") else None,
             )
 
         if RE_MEMORY.search(content_clean):
@@ -285,6 +309,7 @@ class ManagerRouter:
                 intent=RouteIntent.MEMORY_MANAGEMENT,
                 confidence=1.0,
                 reasoning="Fast-path matched memory keyword.",
+                action=laya_decision.action if laya_decision and hasattr(laya_decision, "action") else None,
             )
 
         if not self.llm:

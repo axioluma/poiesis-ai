@@ -446,18 +446,6 @@ class ManagerAgent(BaseAgent):
         try:
             synth_res = await self.llm.generate(messages=synth_messages, tools=None, context=context)
             content = (synth_res.content or "").strip()
-            # Clean any stray role prefix, markdown bolding, bullets, or numbered lists
-            content = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", content, flags=re.IGNORECASE).strip()
-            content = re.sub(r"\*\*(.*?)\*\*", r"\1", content)
-            # Remove markdown bullets (- or *) and convert newlines to conversational pauses
-            if re.search(r"(?:^|\n)\s*[-*•]\s+", content):
-                lines = [re.sub(r"^\s*[-*•]\s*", "", line).strip() for line in content.split("\n") if line.strip()]
-                if lines and len(lines) > 1 and not lines[0].endswith(":"):
-                    content = " ".join(lines)
-                elif lines and len(lines) > 1 and lines[0].endswith(":"):
-                    lead = lines[0].rstrip(":")
-                    items = ", ".join(lines[1:])
-                    content = f"{lead}: {items}."
             return content or organizer_resp.content
         except Exception as e:
             logger.warning("Manager synthesis failed, falling back to organizer content", error=str(e))
@@ -623,7 +611,6 @@ class ManagerAgent(BaseAgent):
                         Message(role=Role.USER, content=user_text),
                         context=ctx,
                     )
-                    ctx.metadata.pop("laya_decision", None)
                     ctx.metadata.pop("delegated_by_manager", None)
                     final_content = await self._synthesize_delegated_response(user_text, organizer_resp, ctx)
                     if self.conversation_store:

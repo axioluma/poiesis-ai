@@ -82,6 +82,36 @@ class ChoiceOptionProbability(BaseModel):
     probability: float = Field(ge=0.0, le=1.0, description="Calibrated confidence probability [0.0, 1.0]")
 
 
+class AgentChoice(str, Enum):
+    """Primary executive agent domain."""
+    MANAGER = "MANAGER"       # Dialogue, reasoning, user memory, local OS/system controls
+    ORGANIZER = "ORGANIZER"   # Tasks, scheduling, calendar, reminders, habits, email
+
+
+class CapabilityChoice(str, Enum):
+    """Specific agent capability clusters namespaced by owning agent."""
+    # Manager capabilities
+    MANAGER_CONVERSATION = "MANAGER_CONVERSATION"  # Dialogue, reasoning, general knowledge, greetings
+    MANAGER_MEMORY = "MANAGER_MEMORY"              # Remembering or recalling user personal facts & preferences
+    MANAGER_SYSTEM = "MANAGER_SYSTEM"              # Hardware settings, volume, brightness, screenshots, apps
+
+    # Organizer capabilities
+    ORGANIZER_CALENDAR = "ORGANIZER_CALENDAR"      # Calendar events, appointments, schedule availability
+    ORGANIZER_TASK = "ORGANIZER_TASK"              # To-dos, tasks, task list management, prioritization
+    ORGANIZER_REMINDER = "ORGANIZER_REMINDER"      # Scheduled reminders, countdown timers, alarms
+    ORGANIZER_ROUTINE = "ORGANIZER_ROUTINE"        # Daily habits, recurring routines, workouts
+    ORGANIZER_EMAIL = "ORGANIZER_EMAIL"            # Searching, reading, drafting, and sending email
+
+
+class OperationChoice(str, Enum):
+    """Operational action verb executed against the capability."""
+    CONVERSE = "CONVERSE"  # Open-ended discussion, answering questions, chatting
+    QUERY = "QUERY"        # Reading, listing, checking, searching, or getting status
+    CREATE = "CREATE"      # Creating, scheduling, setting, adding, or drafting new items
+    UPDATE = "UPDATE"      # Modifying, rescheduling, postponing, editing, or adjusting
+    DELETE = "DELETE"      # Deleting, clearing, canceling, removing, or purging
+
+
 class ClassificationDecision(BaseModel):
     """
     Standardized, validated decision structure returned by Laya System 1 classification.
@@ -106,3 +136,8 @@ class ClassificationDecision(BaseModel):
     filler_action: FillerChoice = Field(default=FillerChoice.NONE, description="Vocal filler strategy")
     speculative: bool = Field(default=False, description="Whether decision was derived on a speculative stable prefix")
     latency_ms: float = Field(ge=0.0, description="Inference turnaround latency in milliseconds")
+
+    # Namespaced matrix fields (backward-compatible extensions)
+    target_agent: Optional[AgentChoice] = Field(default=None, description="Classified primary executive agent domain")
+    capability: Optional[CapabilityChoice] = Field(default=None, description="Classified agent capability domain")
+    operation: Optional[OperationChoice] = Field(default=None, description="Classified operational verb")

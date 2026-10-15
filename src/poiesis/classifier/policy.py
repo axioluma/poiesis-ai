@@ -40,7 +40,10 @@ class SafetyPolicyEngine:
             return False
 
         # Only local system or pre-approved read actions can execute direct
-        return decision.route == RouteChoice.LOCAL_SYSTEM and decision.is_safe_direct_execution
+        is_system = (decision.route == RouteChoice.LOCAL_SYSTEM) or (
+            decision.capability is not None and getattr(decision.capability, "value", str(decision.capability)) == "MANAGER_SYSTEM"
+        )
+        return is_system and decision.is_safe_direct_execution
 
     def can_speculate(self, decision: ClassificationDecision) -> bool:
         """

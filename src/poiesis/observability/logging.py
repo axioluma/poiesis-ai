@@ -84,6 +84,11 @@ def setup_logging(level: str = "INFO", json_format: bool = False) -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(log_level)
 
+    # Silence verbose third-party loggers from polluting stdout
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("apscheduler").setLevel(logging.WARNING)
+
 
 def get_logger(component: str) -> structlog.stdlib.BoundLogger:
     """

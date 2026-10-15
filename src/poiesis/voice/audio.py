@@ -179,7 +179,10 @@ class AudioPlayback:
         thread_queue.Queue.get_nowait() is safe here; asyncio primitives are NOT.
         """
         if status:
-            logger.warning("Audio playback status flag", status=str(status))
+            if status.output_underflow and len(self._buffer) == 0:
+                logger.debug("Audio playback underflow while idling", status=str(status))
+            else:
+                logger.warning("Audio playback status flag", status=str(status))
 
         # Check for immediate barge-in cancellation (< 32 ms)
         if self._stop_requested:

@@ -98,12 +98,14 @@ class DeleteRoutineTool(BaseTool):
             search_title = validated.title
 
             await delete_routine(routine_id=clean_id, title=search_title, title_query=search_title, db=self.db)
+            spoken = f"Removed {search_title or 'routine'} from your routines."
             return ToolResult(
                 status="success",
                 data={
                     "routine_id": clean_id,
                     "title": search_title,
                     "message": "Routine deleted successfully.",
+                    "spoken_message": spoken,
                 },
             )
         except Exception as exc:

@@ -74,9 +74,11 @@ class ExecutionContext(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    llm_calls: int = 0
 
     def record_tokens(self, prompt: int = 0, completion: int = 0, total: Optional[int] = None) -> None:
         """Accumulate token consumption across operations in this execution turn."""
+        self.llm_calls += 1
         self.prompt_tokens += prompt
         self.completion_tokens += completion
         if total is not None and total > 0:

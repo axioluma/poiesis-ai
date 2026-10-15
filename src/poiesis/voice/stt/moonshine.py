@@ -82,6 +82,8 @@ class MoonshineSTTProvider(BaseSTTProvider):
         self._is_connected = False
         self._last_transcript = ""
         self._last_emitted_partial = ""
+        self._is_decoding = False
+        self._last_partial_len = 0
         self._lock = asyncio.Lock()
 
     def _resolve_providers(self) -> List[str]:
@@ -206,8 +208,14 @@ class MoonshineSTTProvider(BaseSTTProvider):
         self._audio_buffer.extend(chunk)
 
         # Decode partial hypothesis if buffer contains at least 320ms of audio (10240 bytes)
-        # and has grown by at least 160ms (5120 bytes) since last partial
-        if len(self._audio_buffer) >= 10240:
+        # and has grown by at least 320ms (10240 bytes) since last partial, and no decode task is running
+        if (
+            not self._is_decoding
+            and len(self._audio_buffer) >= 10240
+            and (len(self._audio_buffer) - self._last_partial_len) >= 10240
+        ):
+            self._is_decoding = True
+            self._last_partial_len = len(self._audio_buffer)
             asyncio.create_task(self._process_partial())
 
     async def _process_partial(self) -> None:
@@ -227,6 +235,8 @@ class MoonshineSTTProvider(BaseSTTProvider):
                     await self.event_bus.publish(TranscriptPartial(transcript=text))
         except Exception as exc:
             logger.debug("Partial decode skipped", error=str(exc))
+        finally:
+            self._is_decoding = False
 
     async def finalize(self) -> Optional[STTResult]:
         """
@@ -239,6 +249,8 @@ class MoonshineSTTProvider(BaseSTTProvider):
         t0 = time.perf_counter()
         buffer_copy = bytes(self._audio_buffer)
         self._audio_buffer.clear()
+        self._last_partial_len = 0
+        self._is_decoding = False
 
         text = await self._decode_pcm(buffer_copy)
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -264,14 +276,16 @@ class MoonshineSTTProvider(BaseSTTProvider):
         """Clear current utterance buffer on fresh speech onset."""
         self._audio_buffer.clear()
         self._last_emitted_partial = ""
+        self._last_partial_len = 0
+        self._is_decoding = False
 
     async def flush_utterance(self) -> None:
         """Flush accumulated buffer immediately into a finalized transcript."""
         await self.finalize()
 
-    async def _decode_pcm(self, raw_pcm: bytes) -> str:
+    def _decode_pcm_sync(self, raw_pcm: bytes) -> str:
         """
-        Run Moonshine ONNX encoder and KV-cached autoregressive decoder on PCM audio.
+        Run Moonshine ONNX encoder and KV-cached autoregressive decoder synchronously.
         """
         if not raw_pcm or self._enc_session is None or self._tokenizer is None:
             return ""
@@ -331,6 +345,12 @@ class MoonshineSTTProvider(BaseSTTProvider):
         clean_tokens = [t for t in tokens if t not in (1, 2)]
         transcript = self._tokenizer.decode(clean_tokens).strip()
         return transcript
+
+    async def _decode_pcm(self, raw_pcm: bytes) -> str:
+        """
+        Offload Moonshine ONNX decoding to worker thread to prevent event loop blocking.
+        """
+        return await asyncio.to_thread(self._decode_pcm_sync, raw_pcm)
 
     async def transcribe_chunk(self, audio_chunk: bytes) -> STTResult:
         """

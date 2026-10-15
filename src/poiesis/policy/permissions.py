@@ -119,9 +119,9 @@ class PermissionEvaluator:
             baseline_tier = self._infer_baseline_tier(tool_name)
 
         # 2. Dynamic Scope & Reversibility Evaluation
-        # Special case: delete_task (Single vs Bulk - PRD Section 17)
-        if tool_name == "delete_task":
-            return self._evaluate_delete_task(args)
+        # Special case: delete_task & delete_routine (Single vs Bulk - PRD Section 17)
+        if tool_name in ("delete_task", "delete_routine"):
+            return self._evaluate_delete_task(args, tool_name=tool_name)
 
         # Special case: bulk deletion tools
         if tool_name.startswith("bulk_") or "delete_all" in tool_name or "clear_" in tool_name:
@@ -215,15 +215,15 @@ class PermissionEvaluator:
             reason=f"{tool_name} is a Tier 4 high-impact operation requiring confirmation",
         )
 
-    def _evaluate_delete_task(self, args: Dict[str, Any]) -> PermissionAssessment:
+    def _evaluate_delete_task(self, args: Dict[str, Any], tool_name: str = "delete_task") -> PermissionAssessment:
         """
-        Evaluate delete_task specifically adhering to PRD Section 17:
-        - Single task delete: executes immediately + offers verbal undo
-        - Bulk task delete: blocked until user confirms
+        Evaluate delete_task/delete_routine specifically adhering to PRD Section 17:
+        - Single task/routine delete: executes immediately + offers verbal undo
+        - Bulk task/routine delete: blocked until user confirms
         """
-        task_id = args.get("task_id")
-        task_ids = args.get("task_ids")
-        title = args.get("title")
+        task_id = args.get("routine_id") or args.get("task_id") or args.get("event_id") or args.get("id")
+        task_ids = args.get("routine_ids") or args.get("task_ids") or args.get("event_ids") or args.get("ids")
+        title = args.get("title") or args.get("title_query")
         is_all = args.get("all", False)
 
         is_bulk = False
@@ -237,18 +237,19 @@ class PermissionEvaluator:
             # Empty filter with neither ID nor title implies delete all
             is_bulk = True
 
+        item_label = "routines" if "routine" in tool_name else "tasks"
         if is_bulk:
-            count_str = f"{len(task_ids)} tasks" if isinstance(task_ids, list) and task_ids else "all tasks"
+            count_str = f"{len(task_ids)} {item_label}" if isinstance(task_ids, list) and task_ids else f"all {item_label}"
             return PermissionAssessment(
                 tier=PermissionTier.TIER_3,
                 allowed=False,
                 requires_confirmation=True,
                 feedback_mode=FeedbackMode.CONFIRMATION,
                 confirmation_prompt=f"That will delete {count_str}. Are you sure?",
-                reason="Bulk task deletion requires explicit confirmation",
+                reason=f"Bulk {item_label} deletion requires explicit confirmation",
             )
 
-        # Single task deletion: execute immediately + verbal undo
+        # Single item deletion: execute immediately + verbal undo
         return PermissionAssessment(
             tier=PermissionTier.TIER_2,
             allowed=True,
@@ -256,7 +257,7 @@ class PermissionEvaluator:
             feedback_mode=FeedbackMode.VOICE_FEEDBACK,
             offer_verbal_undo=True,
             verbal_response="Deleted. Say undo if you want to reverse it.",
-            reason="Single task deletion executes immediately with verbal undo",
+            reason=f"Single {item_label[:-1]} deletion executes immediately with verbal undo",
         )
 
     def _infer_baseline_tier(self, tool_name: str) -> PermissionTier:

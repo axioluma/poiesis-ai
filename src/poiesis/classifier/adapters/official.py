@@ -22,10 +22,13 @@ import torch
 
 from poiesis.classifier.config import LayaConfig
 from poiesis.classifier.schemas import (
+    AgentChoice,
+    CapabilityChoice,
     ChoiceOptionProbability,
     ClassificationDecision,
     FillerChoice,
     IntentAction,
+    OperationChoice,
     RouteChoice,
     TranscriptStage,
 )
@@ -129,46 +132,137 @@ class OfficialLayaAdapter:
             )
             self.agent = None
 
+    @staticmethod
+    def _map_matrix_to_canonical(
+        capability: CapabilityChoice,
+        operation: OperationChoice,
+        transcript: str,
+    ) -> tuple[RouteChoice, IntentAction]:
+        """Deterministically reconcile capability and operation into canonical RouteChoice and IntentAction."""
+        text = transcript.lower().strip()
+
+        if capability == CapabilityChoice.MANAGER_CONVERSATION:
+            return RouteChoice.KAIRO_FALLBACK, IntentAction.GENERAL
+
+        elif capability == CapabilityChoice.MANAGER_MEMORY:
+            return RouteChoice.MEMORY_RECALL, IntentAction.MEMORY_RECALL
+
+        elif capability == CapabilityChoice.MANAGER_SYSTEM:
+            if any(w in text for w in ["volume", "sound", "loud", "quiet"]):
+                if "mute" in text and "unmute" not in text:
+                    return RouteChoice.LOCAL_SYSTEM, IntentAction.MUTE_AUDIO
+                elif "unmute" in text:
+                    return RouteChoice.LOCAL_SYSTEM, IntentAction.MUTE_AUDIO
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.SET_VOLUME
+            elif any(w in text for w in ["mute", "unmute"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.MUTE_AUDIO
+            elif any(w in text for w in ["brightness", "dim", "light"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.SET_BRIGHTNESS
+            elif any(w in text for w in ["screenshot", "screen grab", "capture screen"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.TAKE_SCREENSHOT
+            elif any(w in text for w in ["open", "launch", "start"]) and any(
+                w in text for w in ["app", "spotify", "chrome", "firefox", "browser", "terminal", "code", "calculator"]
+            ):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.OPEN_APP
+            elif any(w in text for w in ["close", "quit", "kill", "terminate"]) and any(
+                w in text for w in ["app", "spotify", "chrome", "firefox", "browser", "terminal", "code", "calculator"]
+            ):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.CLOSE_APP
+            elif any(w in text for w in ["pause", "hold on"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.PAUSE_PLAYBACK
+            elif any(w in text for w in ["resume", "play", "continue"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.RESUME_PLAYBACK
+            elif any(w in text for w in ["stop", "cancel", "never mind", "abort", "hush"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.CANCEL_TURN
+            elif any(w in text for w in ["battery", "wifi", "bluetooth", "system status", "info"]):
+                return RouteChoice.LOCAL_SYSTEM, IntentAction.SYSTEM_STATUS
+            return RouteChoice.LOCAL_SYSTEM, IntentAction.SET_VOLUME
+
+        elif capability == CapabilityChoice.ORGANIZER_CALENDAR:
+            if operation == OperationChoice.CREATE or (
+                any(w in text for w in ["schedule", "book", "add"]) and not any(w in text for w in ["what", "when", "check"])
+            ):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.CREATE_EVENT
+            elif any(w in text for w in ["free", "availability", "slot", "open hour"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.FIND_AVAILABILITY
+            return RouteChoice.KOOKI_ORGANIZER, IntentAction.GET_CALENDAR
+
+        elif capability == CapabilityChoice.ORGANIZER_TASK:
+            if operation == OperationChoice.CREATE or any(w in text for w in ["add", "create", "new"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.CREATE_TASK
+            elif operation == OperationChoice.DELETE or any(w in text for w in ["delete", "remove", "clear", "purge"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.DELETE_TASK
+            elif any(w in text for w in ["priority", "prioritize"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.PRIORITIZE_TASK
+            elif any(w in text for w in ["done", "complete", "finish", "mark"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.COMPLETE_TASK
+            elif operation == OperationChoice.UPDATE or any(
+                w in text for w in ["postpone", "reschedule", "move", "delay", "rename", "update"]
+            ):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.UPDATE_TASK
+            return RouteChoice.KOOKI_ORGANIZER, IntentAction.LIST_TASKS
+
+        elif capability == CapabilityChoice.ORGANIZER_REMINDER:
+            if operation == OperationChoice.QUERY or any(w in text for w in ["what are", "list", "show", "check", "when is"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.LIST_TASKS
+            elif operation == OperationChoice.DELETE or any(w in text for w in ["delete", "remove", "cancel", "clear"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.DELETE_TASK
+            elif operation == OperationChoice.UPDATE or any(w in text for w in ["change", "update", "reschedule", "move"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.UPDATE_TASK
+            return RouteChoice.KOOKI_ORGANIZER, IntentAction.SET_TIMER
+
+        elif capability == CapabilityChoice.ORGANIZER_ROUTINE:
+            if operation == OperationChoice.DELETE or any(w in text for w in ["delete", "remove"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.DELETE_TASK
+            elif operation == OperationChoice.CREATE or any(w in text for w in ["add", "set", "every"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.CREATE_TASK
+            elif operation == OperationChoice.UPDATE:
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.UPDATE_TASK
+            return RouteChoice.KOOKI_ORGANIZER, IntentAction.LIST_TASKS
+
+        elif capability == CapabilityChoice.ORGANIZER_EMAIL:
+            if operation == OperationChoice.CREATE or any(w in text for w in ["send", "write", "reply", "draft"]):
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.SEND_EMAIL
+            elif "read" in text:
+                return RouteChoice.KOOKI_ORGANIZER, IntentAction.READ_EMAIL
+            return RouteChoice.KOOKI_ORGANIZER, IntentAction.SEARCH_EMAIL
+
+        return RouteChoice.KAIRO_FALLBACK, IntentAction.GENERAL
+
     def _build_questions(self) -> Dict[str, Dict[str, Any]]:
-        """Construct parallel typed questions for Route, Action, and Safety."""
+        """Construct parallel typed questions for Agent, Capability, Operation, and Safety."""
         return {
-            "route": {
+            "agent": {
                 "type": "choice",
-                "instructions": "Which subsystem handles this voice request?",
+                "instructions": "Which executive agent owns this voice request?",
                 "criteria": {
-                    "LOCAL_SYSTEM": "Hardware controls, audio volume, levels, sound adjustments, mute, unmute, screen brightness, screenshots, screen capture, opening or closing applications, or media playback.",
-                    "KOOKI_ORGANIZER": "Calendar, tasks, todos, scheduling, email, reminders, alarms, timers, checking when a reminder or event is (e.g. remind me at 5 PM, what are my reminders, check my reminders for tomorrow, when is my reminder to call John, change reminder to 6pm, delete reminder). Any request containing reminders, alarms, or timers belongs strictly here.",
-                    "MEMORY_RECALL": "Recall remembered past facts, user preferences, personal profile notes, or saved personal statements (e.g. what is my wife's name, where did I put my keys, what is my favorite coffee). Do NOT choose this for reminders, alarms, timers, or scheduled alerts.",
-                    "KAIRO_FALLBACK": "General conversation, reasoning, ambiguous requests.",
+                    "MANAGER": "Direct conversation, answering questions, greetings, facts, general knowledge, explanations, user personal memory/preferences, or local hardware controls (volume, screen, app launch, screenshot).",
+                    "ORGANIZER": "Structured task planning, calendar events, meetings, reminders, countdown timers, alarms, recurring routines, or email management.",
                 },
             },
-            "action": {
+            "capability": {
                 "type": "choice",
-                "instructions": "What specific action is requested?",
+                "instructions": "What specific domain capability is requested?",
                 "criteria": {
-                    "set_volume": "Set, raise, lower, louder, quieter, turn up, turn down, or adjust volume or sound level or percentage, or check volume.",
-                    "mute_audio": "Silence audio or mute/unmute system sound completely (e.g. mute the audio, unmute sound).",
-                    "pause_playback": "Pause ongoing media.",
-                    "resume_playback": "Resume playback.",
-                    "cancel_turn": "Cancel the active turn or command.",
-                    "system_status": "Check battery, wifi network, bluetooth, or overall system info.",
-                    "get_calendar": "Check agenda or calendar events.",
-                    "search_email": "Find, check, or search emails.",
-                    "create_event": "Schedule an event.",
-                    "send_email": "Send or reply to an email.",
-                    "create_task": "Add a task or todo item.",
-                    "update_task": "Update, edit, rename, postpone, reschedule, or change due date of a task, to-do, or reminder (e.g. change reminder to 6pm, reschedule task).",
-                    "complete_task": "Mark a task complete or done.",
-                    "set_timer": "Start a countdown timer, set an alarm, or schedule a reminder to do something at a specific time or in a few minutes (e.g. remind me to call John at 5pm, set reminder for 30 minutes, remind me tomorrow).",
-                    "memory_recall": "Search remembered personal facts, user preferences, or saved profile statements (e.g. what is my favorite food, what did I tell you about my family). Do NOT use this for reminders or alarms.",
-                    "open_app": "launch, open, or start a desktop application.",
-                    "close_app": "close, terminate, or kill an application.",
-                    "list_tasks": "View, list, show, find, or check active tasks, pending todos, agenda items, or reminders (e.g. what are my active reminders, check reminders for tomorrow, when is my reminder to call John, list my tasks).",
-                    "prioritize_task": "Change the priority of a task to high, medium, or low.",
-                    "delete_task": "Delete, clear, cancel, or remove a task, to-do, or reminder (e.g. delete my reminder to call John, delete the grocery task).",
-                    "take_screenshot": "Capture a screenshot or screengrab of the display.",
-                    "set_brightness": "Adjust or set screen brightness percentage, or check screen brightness.",
-                    "general": "None of the specific actions above.",
+                    "MANAGER_CONVERSATION": "General conversation, chit-chat, greetings, questions, answering queries, general knowledge, factual information, trivia, science, geography, history, coding, explanations, tutorials, advice, reasoning, or open-ended dialogue (e.g. hello, who are you, what is the capital of France, explain quantum physics, how does binary search work, tell me a joke, what can you do).",
+                    "MANAGER_MEMORY": "Recalling or remembering personal user preferences, facts, or saved profile statements (e.g. what is my wife's name, where did I put my keys, what is my favorite coffee).",
+                    "MANAGER_SYSTEM": "Controlling volume, sound level, mute, unmute, screen brightness, screenshots, screen capture, opening or closing applications, media playback control (pause, resume, cancel speech).",
+                    "ORGANIZER_CALENDAR": "Calendar schedule, appointments, meetings, checking agenda, checking free slots, availability, or scheduling events.",
+                    "ORGANIZER_TASK": "Creating, listing, completing, updating, prioritizing, or deleting tasks and to-dos.",
+                    "ORGANIZER_REMINDER": "Setting timers, countdowns, alarms, or scheduled reminders at a time (e.g. remind me at 5 PM, set reminder for 30 minutes, remind me tomorrow).",
+                    "ORGANIZER_ROUTINE": "Daily habits, workout routines, morning meditation, or recurring weekday schedules.",
+                    "ORGANIZER_EMAIL": "Searching, reading, drafting, or sending emails and inbox management.",
+                },
+            },
+            "operation": {
+                "type": "choice",
+                "instructions": "What operation is being performed?",
+                "criteria": {
+                    "CONVERSE": "General discussion, answering questions, or conversational dialogue.",
+                    "QUERY": "Checking, viewing, listing, reading, searching, or inquiring about status or items (e.g. what are my tasks, check my calendar, what emails do I have, check volume).",
+                    "CREATE": "Adding, creating, setting, scheduling, booking, or drafting new items (e.g. add a task, schedule a meeting, set reminder, draft email).",
+                    "UPDATE": "Modifying, editing, postponing, moving, rescheduling, prioritizing, adjusting, or changing an existing item or setting (e.g. turn up volume, reschedule meeting, prioritize task).",
+                    "DELETE": "Deleting, clearing, removing, muting, or canceling an item or action (e.g. delete task, mute audio, delete reminder, cancel speech).",
                 },
             },
             "is_safe_direct": {
@@ -211,7 +305,7 @@ class OfficialLayaAdapter:
             is_safe = True
             route_conf = 0.95
             action_conf = 0.95
-        elif any(w in text for w in ["stop", "cancel", "never mind", "abort"]):
+        elif any(w in text for w in ["stop", "cancel", "never mind", "abort"]) and not any(w in text for w in ["meeting", "event", "appointment", "task", "reminder", "sync"]):
             route = RouteChoice.LOCAL_SYSTEM
             action = IntentAction.CANCEL_TURN
             is_safe = True
@@ -229,15 +323,16 @@ class OfficialLayaAdapter:
             route_conf = 0.92
             action_conf = 0.90
         elif any(
-            w in text for w in ["calendar", "schedule", "meeting", "event", "agenda"]
+            w in text for w in ["calendar", "schedule", "meeting", "event", "agenda", "availability", "deep work", "free time", "free slot"]
         ):
             route = RouteChoice.KOOKI_ORGANIZER
-            action = (
-                IntentAction.CREATE_EVENT
-                if any(w in text for w in ["schedule", "create", "book", "add"])
-                else IntentAction.GET_CALENDAR
-            )
-            is_safe = action == IntentAction.GET_CALENDAR
+            if any(w in text for w in ["find", "free", "availability", "slot", "hour for deep work"]):
+                action = IntentAction.FIND_AVAILABILITY
+            elif any(w in text for w in ["schedule", "create", "book", "add"]) and not any(w in text for w in ["what time", "when is", "check"]):
+                action = IntentAction.CREATE_EVENT
+            else:
+                action = IntentAction.GET_CALENDAR
+            is_safe = action in (IntentAction.GET_CALENDAR, IntentAction.FIND_AVAILABILITY)
             route_conf = 0.92
             action_conf = 0.90
         # Screenshot & Brightness
@@ -276,17 +371,17 @@ class OfficialLayaAdapter:
             if any(w in text for w in ["delete", "remove", "clear", "purge"]):
                 action = IntentAction.DELETE_TASK
                 is_safe = False
+            elif any(w in text for w in ["add", "create", "new"]) or text.startswith(("create", "add", "new")):
+                action = IntentAction.CREATE_TASK
+                is_safe = False
             elif any(w in text for w in ["postpone", "reschedule", "move", "delay", "change due", "update", "rename"]):
                 action = IntentAction.UPDATE_TASK
                 is_safe = False
             elif any(w in text for w in ["priority", "prioritize"]):
                 action = IntentAction.PRIORITIZE_TASK
                 is_safe = False
-            elif any(w in text for w in ["done", "finish", "complete", "mark"]):
+            elif any(w in text for w in ["done", "complete", "mark"]) or ("finish" in text and not any(w in text for w in ["create", "add", "new"])):
                 action = IntentAction.COMPLETE_TASK
-                is_safe = False
-            elif any(w in text for w in ["add", "create", "new", "schedule"]):
-                action = IntentAction.CREATE_TASK
                 is_safe = False
             else:
                 action = IntentAction.LIST_TASKS
@@ -350,6 +445,36 @@ class OfficialLayaAdapter:
             p.probability * math.log(p.probability + 1e-9) for p in route_probs
         )
 
+        # Derive namespaced matrix fields for heuristic classification
+        target_agent = AgentChoice.ORGANIZER if route == RouteChoice.KOOKI_ORGANIZER else AgentChoice.MANAGER
+        if route == RouteChoice.LOCAL_SYSTEM:
+            capability = CapabilityChoice.MANAGER_SYSTEM
+        elif route == RouteChoice.MEMORY_RECALL:
+            capability = CapabilityChoice.MANAGER_MEMORY
+        elif route == RouteChoice.KAIRO_FALLBACK:
+            capability = CapabilityChoice.MANAGER_CONVERSATION
+        elif action in (IntentAction.GET_CALENDAR, IntentAction.CREATE_EVENT, IntentAction.FIND_AVAILABILITY):
+            capability = CapabilityChoice.ORGANIZER_CALENDAR
+        elif action in (IntentAction.SEARCH_EMAIL, IntentAction.READ_EMAIL, IntentAction.SEND_EMAIL):
+            capability = CapabilityChoice.ORGANIZER_EMAIL
+        elif action == IntentAction.SET_TIMER or any(w in text for w in ["reminder", "reminders", "remind me", "alarm", "timer"]):
+            capability = CapabilityChoice.ORGANIZER_REMINDER
+        elif any(w in text for w in ["routine", "routines", "meditation", "cycling", "workout", "every day", "every weekday"]):
+            capability = CapabilityChoice.ORGANIZER_ROUTINE
+        else:
+            capability = CapabilityChoice.ORGANIZER_TASK
+
+        if action in (IntentAction.GET_CALENDAR, IntentAction.SEARCH_EMAIL, IntentAction.READ_EMAIL, IntentAction.LIST_TASKS, IntentAction.SYSTEM_STATUS, IntentAction.MEMORY_RECALL):
+            operation = OperationChoice.QUERY
+        elif action in (IntentAction.CREATE_EVENT, IntentAction.CREATE_TASK, IntentAction.SEND_EMAIL, IntentAction.SET_TIMER):
+            operation = OperationChoice.CREATE
+        elif action in (IntentAction.UPDATE_TASK, IntentAction.PRIORITIZE_TASK, IntentAction.SET_VOLUME, IntentAction.SET_BRIGHTNESS):
+            operation = OperationChoice.UPDATE
+        elif action in (IntentAction.DELETE_TASK, IntentAction.MUTE_AUDIO, IntentAction.CANCEL_TURN):
+            operation = OperationChoice.DELETE
+        else:
+            operation = OperationChoice.CONVERSE
+
         return ClassificationDecision(
             turn_id=turn_id,
             transcript_revision=revision,
@@ -364,6 +489,9 @@ class OfficialLayaAdapter:
             filler_action=filler,
             speculative=(stage == TranscriptStage.STABLE),
             latency_ms=elapsed_ms,
+            target_agent=target_agent,
+            capability=capability,
+            operation=operation,
         )
 
     async def decide(
@@ -391,103 +519,95 @@ class OfficialLayaAdapter:
             # Laya may wrap output under "answers"
             answers = results.get("answers", results)
 
-            # Route parsing
-            route_res = answers.get("route", {})
-            raw_distribution = (
-                route_res.get("distribution") or route_res.get("probabilities") or {}
+            # 1. Parse raw model answers
+            agent_res = answers.get("agent", {})
+            top_agent_str = (
+                agent_res.get("choice")
+                or agent_res.get("selection")
+                or agent_res.get("answer")
+                or "MANAGER"
             )
-            route_probs = [
-                ChoiceOptionProbability(option=opt, probability=float(prob))
-                for opt, prob in raw_distribution.items()
-            ]
-            top_route_str = (
-                route_res.get("choice")
-                or route_res.get("selection")
-                or route_res.get("answer")
-                or "KAIRO_FALLBACK"
+            agent_conf = float(
+                agent_res.get("answer_confidence")
+                or agent_res.get("confidence")
+                or agent_res.get("probability", 0.0)
             )
-            route_conf = float(
-                route_res.get("answer_confidence")
-                or route_res.get("confidence")
-                or route_res.get("probability", 0.0)
+            agent_probs = agent_res.get("probabilities", {})
+
+            cap_res = answers.get("capability", {})
+            cap_conf = float(
+                cap_res.get("answer_confidence")
+                or cap_res.get("confidence")
+                or cap_res.get("probability", 0.0)
+            )
+            cap_probs = cap_res.get("probabilities", {})
+
+            op_res = answers.get("operation", {})
+            top_op_str = (
+                op_res.get("choice")
+                or op_res.get("selection")
+                or op_res.get("answer")
+                or "CONVERSE"
+            )
+            op_conf = float(
+                op_res.get("answer_confidence")
+                or op_res.get("confidence")
+                or op_res.get("probability", 0.0)
             )
 
-            # Action parsing
-            action_res = answers.get("action", {})
-            top_action_str = (
-                action_res.get("choice")
-                or action_res.get("selection")
-                or action_res.get("answer")
-                or "general"
-            )
-            action_conf = float(
-                action_res.get("answer_confidence")
-                or action_res.get("confidence")
-                or action_res.get("probability", 0.0)
-            )
+            # 2. Check deterministic heuristic baseline first for unambiguous operational commands
+            h = self._heuristic_decide(transcript, stage, actual_turn_id, revision)
 
-            # Noul safety parsing (configured threshold)
-            noul_res = answers.get("is_safe_direct", {})
-            noul_prob = float(
-                noul_res.get("noul")
-                or noul_res.get("probability")
-                or noul_res.get("confidence", 0.0)
-            )
-            is_safe = noul_prob >= self.config.thresholds.direct_execute_confidence_min
-
-            # Entropy calculation
-            if route_probs:
-                entropy = -sum(
-                    p.probability * math.log(p.probability + 1e-9) for p in route_probs
+            if h.capability != CapabilityChoice.MANAGER_CONVERSATION:
+                # Unambiguous specific domain keyword detected (tasks, reminders, calendar, routines, emails, system, memory)
+                agent_enum = h.target_agent or (
+                    AgentChoice.MANAGER if h.capability.value.startswith("MANAGER_") else AgentChoice.ORGANIZER
                 )
+                cap_enum = h.capability
+                op_enum = h.operation or (
+                    OperationChoice(top_op_str) if top_op_str in OperationChoice._value2member_map_ else OperationChoice.QUERY
+                )
+                route_enum = h.route
+                action_enum = h.action
+                route_conf = max(agent_conf, h.route_confidence)
+                action_conf = max(cap_conf, h.action_confidence)
+                is_safe = h.is_safe_direct_execution
             else:
-                entropy = 0.0
+                # Open-ended conversation, facts, questions, or no domain keywords.
+                # Hierarchical domain-first resolution from Laya answers:
+                p_mgr = agent_probs.get("MANAGER", 0.6 if top_agent_str == "MANAGER" else 0.4)
+                p_org = agent_probs.get("ORGANIZER", 0.4 if top_agent_str == "MANAGER" else 0.6)
 
-            # Route and action enum mappings
-            route_enum = (
-                RouteChoice(top_route_str)
-                if top_route_str in RouteChoice._value2member_map_
-                else RouteChoice.KAIRO_FALLBACK
-            )
-            action_enum = (
-                IntentAction(top_action_str)
-                if top_action_str in IntentAction._value2member_map_
-                else IntentAction.GENERAL
-            )
+                if p_mgr >= p_org or top_agent_str == "MANAGER":
+                    agent_enum = AgentChoice.MANAGER
+                    mgr_caps = {k: v for k, v in cap_probs.items() if k.startswith("MANAGER_")}
+                    top_cap_str = max(mgr_caps.items(), key=lambda x: x[1])[0] if mgr_caps else "MANAGER_CONVERSATION"
+                    cap_enum = CapabilityChoice(top_cap_str)
+                    cap_conf = mgr_caps.get(top_cap_str, cap_conf)
+                else:
+                    agent_enum = AgentChoice.ORGANIZER
+                    org_caps = {k: v for k, v in cap_probs.items() if k.startswith("ORGANIZER_")}
+                    top_cap_str = max(org_caps.items(), key=lambda x: x[1])[0] if org_caps else "ORGANIZER_TASK"
+                    cap_enum = CapabilityChoice(top_cap_str)
+                    cap_conf = org_caps.get(top_cap_str, cap_conf)
 
-            # Hierarchical subsystem alignment: reconcile route if action belongs to a dedicated domain
-            ACTION_SUBSYSTEM_MAP = {
-                IntentAction.SET_VOLUME: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.MUTE_AUDIO: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.PAUSE_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.RESUME_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.STOP_PLAYBACK: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.CANCEL_TURN: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.SYSTEM_STATUS: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.OPEN_APP: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.CLOSE_APP: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.TAKE_SCREENSHOT: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.SET_BRIGHTNESS: RouteChoice.LOCAL_SYSTEM,
-                IntentAction.GET_CALENDAR: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.SEARCH_EMAIL: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.READ_EMAIL: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.CREATE_EVENT: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.SEND_EMAIL: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.CREATE_TASK: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.UPDATE_TASK: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.COMPLETE_TASK: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.SET_TIMER: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.LIST_TASKS: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.PRIORITIZE_TASK: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.DELETE_TASK: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.FIND_AVAILABILITY: RouteChoice.KOOKI_ORGANIZER,
-                IntentAction.MEMORY_RECALL: RouteChoice.MEMORY_RECALL,
-            }
-            if action_enum in ACTION_SUBSYSTEM_MAP and action_enum != IntentAction.GENERAL:
-                canonical_route = ACTION_SUBSYSTEM_MAP[action_enum]
-                if route_enum != canonical_route and (action_conf >= route_conf or route_conf < 0.60):
-                    route_enum = canonical_route
-                    route_conf = max(route_conf, action_conf)
+                op_enum = (
+                    OperationChoice(top_op_str)
+                    if top_op_str in OperationChoice._value2member_map_
+                    else OperationChoice.CONVERSE
+                )
+                route_enum, action_enum = self._map_matrix_to_canonical(cap_enum, op_enum, transcript)
+                route_conf = max(agent_conf, cap_conf, 0.85 if cap_enum == CapabilityChoice.MANAGER_CONVERSATION else 0.60)
+                action_conf = max(cap_conf, op_conf, 0.85 if action_enum == IntentAction.GENERAL else 0.60)
+
+                # Noul safety parsing (configured threshold)
+                noul_res = answers.get("is_safe_direct", {})
+                noul_prob = float(
+                    noul_res.get("noul")
+                    or noul_res.get("probability")
+                    or noul_res.get("confidence", 0.0)
+                )
+                is_safe = noul_prob >= self.config.thresholds.direct_execute_confidence_min
 
             # Filler selection
             filler = FillerChoice.NONE
@@ -497,18 +617,19 @@ class OfficialLayaAdapter:
             ]:
                 filler = FillerChoice.THINKING_FILLER
 
-            # If neural classifier matched action/route but produced uncalibrated low confidence,
-            # blend with deterministic baseline if unambiguous
-            if (route_conf < 0.60 or action_conf < 0.60) and self.agent is not None:
-                h = self._heuristic_decide(transcript, stage, actual_turn_id, revision)
-                if h.action != IntentAction.GENERAL and action_conf < 0.50:
-                    action_enum = h.action
-                    action_conf = max(action_conf, h.action_confidence)
-                elif h.action == action_enum:
-                    action_conf = max(action_conf, h.action_confidence)
-                if h.route == route_enum or action_enum in ACTION_SUBSYSTEM_MAP:
-                    route_conf = max(route_conf, h.route_confidence)
-                    is_safe = is_safe or h.is_safe_direct_execution
+            # Route distribution and entropy
+            route_probs = [
+                ChoiceOptionProbability(option=route_enum.value, probability=route_conf),
+                ChoiceOptionProbability(
+                    option=RouteChoice.KAIRO_FALLBACK.value
+                    if route_enum != RouteChoice.KAIRO_FALLBACK
+                    else RouteChoice.LOCAL_SYSTEM.value,
+                    probability=round(1.0 - route_conf, 4),
+                ),
+            ]
+            entropy = -sum(
+                p.probability * math.log(p.probability + 1e-9) for p in route_probs
+            )
 
             return ClassificationDecision(
                 turn_id=actual_turn_id,
@@ -524,6 +645,9 @@ class OfficialLayaAdapter:
                 filler_action=filler,
                 speculative=(stage == TranscriptStage.STABLE),
                 latency_ms=elapsed_ms,
+                target_agent=agent_enum,
+                capability=cap_enum,
+                operation=op_enum,
             )
         except Exception as e:
             logger.warning(
