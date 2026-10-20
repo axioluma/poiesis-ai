@@ -207,6 +207,13 @@ class MoonshineSTTProvider(BaseSTTProvider):
 
         self._audio_buffer.extend(chunk)
 
+        # Enforce sliding-window ceiling to guarantee input frames never exceed
+        # Moonshine's fixed 4096-frame ONNX positional embedding limit (node_add_12)
+        # 640_000 bytes = 20 seconds at 16kHz 16-bit mono (1000 frames << 4096)
+        max_buffer_bytes = 640_000
+        if len(self._audio_buffer) > max_buffer_bytes:
+            self._audio_buffer = bytearray(self._audio_buffer[-max_buffer_bytes:])
+
         # Decode partial hypothesis if buffer contains at least 320ms of audio (10240 bytes)
         # and has grown by at least 320ms (10240 bytes) since last partial, and no decode task is running
         if (
