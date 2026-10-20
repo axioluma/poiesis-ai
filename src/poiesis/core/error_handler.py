@@ -26,8 +26,15 @@ logger = get_logger("core.error_handler")
 MSG_STT_FAILURE = "I didn't catch that, could you repeat?"
 MSG_LLM_TIMEOUT_FILLER = "I'm taking longer than usual. Still thinking..."
 MSG_LLM_PROVIDER_FAILURE = "I'm having trouble connecting right now."
+MSG_LOCAL_LLM_OFFLINE = "My local language model is not reachable. Please make sure Ollama is running on your machine."
 MSG_NETWORK_FAILURE = "It looks like I'm offline. Let me try using a local model."
 MSG_PERMISSION_DENIAL_PREFIX = "I need your confirmation to do that."
+
+
+def is_local_llm_error(exc: Exception) -> bool:
+    """Determine whether an exception stems specifically from local Ollama connection failure."""
+    err_str = (str(exc) + " " + str(getattr(exc, "__cause__", ""))).lower()
+    return "local llm" in err_str or "ollama" in err_str or "11434" in err_str
 
 
 def is_network_error(exc: Exception) -> bool:
@@ -78,8 +85,10 @@ def format_network_failure_message() -> str:
     return MSG_NETWORK_FAILURE
 
 
-def format_llm_provider_failure_message() -> str:
-    """LLM provider failure response: 'I'm having trouble connecting right now.'"""
+def format_llm_provider_failure_message(exc: Optional[Exception] = None) -> str:
+    """LLM provider failure response: returns natural diagnostic phrase."""
+    if exc and is_local_llm_error(exc):
+        return MSG_LOCAL_LLM_OFFLINE
     return MSG_LLM_PROVIDER_FAILURE
 
 
