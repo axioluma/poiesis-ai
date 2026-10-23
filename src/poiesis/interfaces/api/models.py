@@ -15,7 +15,8 @@ class StatusResponse(BaseModel):
         default="idle",
         description="Current voice pipeline state ('idle' | 'listening' | 'processing' | 'speaking' | 'waiting_for_confirmation')",
     )
-    privacy_mode: str = Field(default="balanced", description="Privacy mode ('privacy' | 'balanced' | 'intelligence')")
+    privacy_mode: str = Field(default="privacy", description="Privacy mode ('privacy' | 'balanced' | 'intelligence')")
+    llm_provider: str = Field(default="local", description="Active LLM provider ('local' | 'cloudflare')")
     session_id: str = Field(description="Active conversation session ID")
     avatar_path: Optional[str] = Field(default=None, description="Path or asset URI for avatar image")
     accent_color: Optional[str] = Field(default=None, description="Hex or CSS accent color")
@@ -75,4 +76,146 @@ class PrivacyModeResponse(BaseModel):
 class ModeRequest(BaseModel):
     """Request to directly switch specialist agent mode."""
     mode: str = Field(description="Target specialist mode: 'organizer' or 'manager'")
+
+
+class TaskItem(BaseModel):
+    """Individual task item for GUI display."""
+    id: str
+    title: str
+    description: Optional[str] = None
+    status: str = "todo"
+    priority: str = "medium"
+    due_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    created_at: str
+
+
+class TaskListResponse(BaseModel):
+    """Response containing list of tasks."""
+    tasks: List[TaskItem] = Field(default_factory=list)
+    count: int = 0
+
+
+class CalendarItem(BaseModel):
+    """Individual calendar event for GUI display."""
+    id: str
+    title: str
+    description: Optional[str] = None
+    start_at: str
+    end_at: str
+    location: Optional[str] = None
+    is_all_day: bool = False
+    created_at: str
+
+
+class CalendarListResponse(BaseModel):
+    """Response containing list of calendar events."""
+    events: List[CalendarItem] = Field(default_factory=list)
+    count: int = 0
+
+
+class ReminderItem(BaseModel):
+    """Individual reminder item for GUI display."""
+    id: str
+    title: str
+    remind_at: str
+    is_recurring: bool = False
+    recurrence_rule: Optional[str] = None
+    is_done: bool = False
+    created_at: str
+
+
+class ReminderListResponse(BaseModel):
+    """Response containing list of reminders."""
+    reminders: List[ReminderItem] = Field(default_factory=list)
+    count: int = 0
+
+
+class AudioDeviceItem(BaseModel):
+    """Audio hardware device item."""
+    index: int
+    name: str
+    type: str  # "input" | "output"
+    channels: int
+    is_default: bool = False
+
+
+class AudioDevicesResponse(BaseModel):
+    """Enumeration of available input and output audio hardware."""
+    input_devices: List[AudioDeviceItem] = Field(default_factory=list)
+    output_devices: List[AudioDeviceItem] = Field(default_factory=list)
+    default_input: Optional[int] = None
+    default_output: Optional[int] = None
+
+
+class SelectDeviceRequest(BaseModel):
+    """Request to configure preferred input/output audio devices."""
+    input_device_index: Optional[int] = None
+    output_device_index: Optional[int] = None
+
+
+class SetupStatusResponse(BaseModel):
+    """First-run onboarding status and model availability."""
+    first_run_completed: bool = False
+    models_ready: bool = False
+    models: Dict[str, bool] = Field(default_factory=dict)
+    active_manager: str = "kairo"
+    active_organizer: str = "kooki"
+    llm_provider: str = "local"
+    llm_ready: bool = False
+    local_llm_available: bool = False
+    local_llm_model: str = "qwen2.5:1.5b"
+    local_llm_models: List[str] = Field(default_factory=list)
+
+
+class SetupCompleteRequest(BaseModel):
+    """Request payload to finalize first-run onboarding setup."""
+    input_device_index: Optional[int] = None
+    output_device_index: Optional[int] = None
+    privacy_mode: Optional[str] = "balanced"
+    active_manager_skin: Optional[str] = "kairo"
+    active_organizer_skin: Optional[str] = "kooki"
+
+
+class ModelInfoItem(BaseModel):
+    """Status record for an individual voice, intent, or intelligence model."""
+    name: str
+    category: str  # "vad" | "stt" | "tts" | "router" | "llm"
+    provider: str
+    is_installed: bool
+    is_active: bool
+    size_mb: float = 0.0
+    description: str = ""
+
+
+class ModelsStatusResponse(BaseModel):
+    """Full inventory of supported and installed voice/routing models."""
+    models: List[ModelInfoItem] = Field(default_factory=list)
+    total_installed_mb: float = 0.0
+    active_stt: str = "moonshine"
+    active_tts: str = "kokoro"
+    active_router: str = "laya"
+    active_llm: str = "qwen2.5:1.5b"
+
+
+class LLMConfigRequest(BaseModel):
+    """Request to update active LLM engine (Local vs Cloud API Key)."""
+    provider: str = Field(description="Target LLM provider ('local' | 'cloudflare' | 'openrouter')")
+    model: Optional[str] = Field(default=None, description="Optional model identifier")
+    cloudflare_account_id: Optional[str] = Field(default=None, description="Cloudflare Account ID")
+    cloudflare_api_token: Optional[str] = Field(default=None, description="Cloudflare API Token")
+    openrouter_api_key: Optional[str] = Field(default=None, description="OpenRouter API Key")
+    openrouter_model: Optional[str] = Field(default=None, description="OpenRouter Model Identifier")
+    local_url: Optional[str] = Field(default=None, description="Local Ollama endpoint URL")
+
+
+class LLMConfigResponse(BaseModel):
+    """Response after updating LLM engine."""
+    status: str = Field(default="ok")
+    provider: str
+    model: str
+    message: str
+
+
+
 

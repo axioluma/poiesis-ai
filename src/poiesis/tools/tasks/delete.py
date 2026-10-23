@@ -97,8 +97,12 @@ async def bulk_delete_tasks(
     elif bool(all_tasks) is True:
         is_all = True
 
-    if status and isinstance(status, str) and status.lower().strip() in {"all", "all_tasks", "everything"}:
-        is_all = True
+    if status and isinstance(status, str):
+        if status.lower().strip() in {"all", "all_tasks", "everything"}:
+            is_all = True
+        elif status.lower().strip() in {"done", "completed", "todo", "in_progress"}:
+            # Status-specific filtering takes precedence over ambiguous all_tasks flag
+            is_all = False
 
     # 2. Normalize and sanitize ids list
     valid_ids: List[str] = []

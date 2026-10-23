@@ -126,6 +126,14 @@ class EventSSEBridge:
         }
         return mapping.get(type(event), type(event).__name__.lower())
 
+    def close(self) -> None:
+        """Signal all active SSE subscriber streams to terminate cleanly on server shutdown."""
+        for queue in list(self._subscribers):
+            try:
+                queue.put_nowait(None)
+            except Exception:
+                pass
+
     async def subscribe(self) -> AsyncIterator[str]:
         """
         Yield SSE formatted strings to a connected HTTP client.
@@ -146,6 +154,9 @@ class EventSSEBridge:
                 try:
                     # Wait for next event with a 15-second heartbeat timeout
                     item = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    if item is None:
+                        # Server shutdown sentinel: exit stream cleanly
+                        break
                     event_type = item["type"]
                     data_str = json.dumps(item["data"])
                     yield f"event: {event_type}\ndata: {data_str}\n\n"

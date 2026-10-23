@@ -119,18 +119,30 @@ class PermissionEvaluator:
             baseline_tier = self._infer_baseline_tier(tool_name)
 
         # 2. Dynamic Scope & Reversibility Evaluation
-        # Special case: delete_task & delete_routine (Single vs Bulk - PRD Section 17)
-        if tool_name in ("delete_task", "delete_routine"):
+        # Special case: delete_task, delete_routine, delete_reminder, delete_event (Single vs Bulk - PRD Section 17)
+        if tool_name in ("delete_task", "delete_routine", "delete_reminder", "delete_event"):
             return self._evaluate_delete_task(args, tool_name=tool_name)
 
         # Special case: bulk deletion tools
         if tool_name.startswith("bulk_") or "delete_all" in tool_name or "clear_" in tool_name:
+            is_all_tasks = bool(args.get("all_tasks")) or (
+                isinstance(args.get("all_tasks"), str) and args.get("all_tasks").lower() in ("true", "1", "yes")
+            )
+            if tool_name == "bulk_delete_tasks" and args.get("status") in ("done", "completed") and not is_all_tasks:
+                # Clearing completed tasks is safe housekeeping: Tier 2 (executes with verbal summary)
+                return PermissionAssessment(
+                    tier=PermissionTier.TIER_2,
+                    allowed=True,
+                    requires_confirmation=False,
+                    feedback_mode=FeedbackMode.VOICE_FEEDBACK,
+                    verbal_response="Cleared completed tasks.",
+                )
             return PermissionAssessment(
                 tier=PermissionTier.TIER_4,
                 allowed=False,
                 requires_confirmation=True,
                 feedback_mode=FeedbackMode.STRONG_CONFIRMATION,
-                confirmation_prompt=f"This will permanently clear or delete multiple items with {tool_name}. Are you sure?",
+                confirmation_prompt="This will permanently delete all tasks. Are you sure?",
                 reason="Bulk destructive operations require strong confirmation (Tier 4)",
             )
 
@@ -221,8 +233,8 @@ class PermissionEvaluator:
         - Single task/routine delete: executes immediately + offers verbal undo
         - Bulk task/routine delete: blocked until user confirms
         """
-        task_id = args.get("routine_id") or args.get("task_id") or args.get("event_id") or args.get("id")
-        task_ids = args.get("routine_ids") or args.get("task_ids") or args.get("event_ids") or args.get("ids")
+        task_id = args.get("reminder_id") or args.get("routine_id") or args.get("task_id") or args.get("event_id") or args.get("id")
+        task_ids = args.get("reminder_ids") or args.get("routine_ids") or args.get("task_ids") or args.get("event_ids") or args.get("ids")
         title = args.get("title") or args.get("title_query")
         is_all = args.get("all", False)
 
@@ -237,7 +249,7 @@ class PermissionEvaluator:
             # Empty filter with neither ID nor title implies delete all
             is_bulk = True
 
-        item_label = "routines" if "routine" in tool_name else "tasks"
+        item_label = "reminders" if "reminder" in tool_name else "routines" if "routine" in tool_name else "events" if "event" in tool_name else "tasks"
         if is_bulk:
             count_str = f"{len(task_ids)} {item_label}" if isinstance(task_ids, list) and task_ids else f"all {item_label}"
             return PermissionAssessment(

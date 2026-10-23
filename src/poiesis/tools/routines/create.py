@@ -48,7 +48,10 @@ class CreateRoutineInput(BaseModel):
     @model_validator(mode="after")
     def combine_time_and_frequency(self) -> "CreateRoutineInput":
         if self.time and self.time not in self.recurrence_rule:
-            self.recurrence_rule = f"{self.recurrence_rule} at {self.time}"
+            if self.recurrence_rule == "FREQ=DAILY;BYHOUR=7;BYMINUTE=0":
+                self.recurrence_rule = f"daily at {self.time}"
+            else:
+                self.recurrence_rule = f"{self.recurrence_rule} at {self.time}"
         return self
 
 

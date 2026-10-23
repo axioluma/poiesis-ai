@@ -4,6 +4,7 @@ Coordinates initialization, dependency wiring, and graceful shutdown in a determ
 """
 import asyncio
 from pathlib import Path
+import time
 from typing import AsyncIterator, Optional, Union
 from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.classifier import (
@@ -15,7 +16,7 @@ from poiesis.classifier import (
     TranscriptStage,
     load_laya_config,
 )
-from poiesis.config import Settings, settings
+from poiesis.config import LLMProvider, Settings, settings
 from poiesis.core.agent_registry import AgentRegistry
 from poiesis.core.context import ExecutionContext
 from poiesis.core.credentials import CredentialStore, get_credential_store
@@ -156,6 +157,7 @@ class PoiesisApp:
         enable_voice: bool = True,
         enable_barge_in: Optional[bool] = None,
         debug: bool = False,
+        ptt_mode: Optional[bool] = None,
     ) -> None:
         """
         Deterministic startup sequence:
@@ -182,6 +184,33 @@ class PoiesisApp:
         logger.info("Initializing skin manager...")
         await self.skin_manager.initialize()
 
+        # 2.6 Restore saved LLM configuration from user_config table
+        try:
+            saved_llm_prov = await self.db.fetch_one("SELECT value FROM user_config WHERE key = 'llm_provider';")
+            if saved_llm_prov and saved_llm_prov.get("value"):
+                p_val = saved_llm_prov["value"].lower().strip()
+                if p_val == "openrouter":
+                    self.settings.LLM_PROVIDER = LLMProvider.OPENROUTER
+                    saved_key = await self.db.fetch_one("SELECT value FROM user_config WHERE key = 'openrouter_api_key';")
+                    if saved_key and saved_key.get("value"):
+                        from pydantic import SecretStr
+                        self.settings.OPENROUTER_API_KEY = SecretStr(saved_key["value"])
+                        if self.credential_store:
+                            await self.credential_store.set("OPENROUTER_API_KEY", saved_key["value"])
+                    saved_model = await self.db.fetch_one("SELECT value FROM user_config WHERE key = 'openrouter_model';")
+                    if saved_model and saved_model.get("value"):
+                        self.settings.OPENROUTER_MODEL = saved_model["value"]
+                        self.settings.LLM_MODEL = saved_model["value"]
+                elif p_val == "cloudflare":
+                    self.settings.LLM_PROVIDER = LLMProvider.CLOUDFLARE
+                    saved_cf_id = await self.db.fetch_one("SELECT value FROM user_config WHERE key = 'cloudflare_account_id';")
+                    if saved_cf_id and saved_cf_id.get("value"):
+                        self.settings.CLOUDFLARE_ACCOUNT_ID = saved_cf_id["value"]
+                elif p_val == "local":
+                    self.settings.LLM_PROVIDER = LLMProvider.LOCAL
+        except Exception as exc:
+            logger.debug("Could not restore saved LLM configuration from DB", error=str(exc))
+
         # 3. Resolve LLM client from factory
         logger.info("Initializing LLM client...", provider=self.settings.LLM_PROVIDER.value)
         self.llm = get_llm_client()
@@ -199,10 +228,17 @@ class PoiesisApp:
         if enable_voice:
             logger.info("Initializing voice capture, VAD, STT, and playback pipeline...")
             capture = AudioCapture()
-            vad_model_path = Path("models/silero_vad.onnx")
+            project_root = Path(__file__).resolve().parent.parent.parent
+            vad_candidates = [
+                project_root / "models" / "silero_vad.onnx",
+                Path("models/silero_vad.onnx"),
+                Path.cwd() / "models" / "silero_vad.onnx",
+                Path.cwd().parent / "models" / "silero_vad.onnx",
+            ]
+            vad_model_path = next((p for p in vad_candidates if p.is_file()), Path("models/silero_vad.onnx"))
             vad = SileroVAD(
                 event_bus=self.event_bus,
-                model_path=vad_model_path if vad_model_path.exists() else None,
+                model_path=vad_model_path if vad_model_path.is_file() else None,
                 threshold=0.50,
                 min_speech_ms=64,
             )
@@ -214,6 +250,7 @@ class PoiesisApp:
             playback = AudioPlayback()
 
             barge_in = enable_barge_in if enable_barge_in is not None else self.settings.ENABLE_BARGE_IN
+            active_ptt = ptt_mode if ptt_mode is not None else getattr(self.settings, "PTT_MODE", False)
 
             self.voice_pipeline = VoicePipeline(
                 capture=capture,
@@ -227,6 +264,7 @@ class PoiesisApp:
                 enable_barge_in=barge_in,
                 skin_manager=self.skin_manager,
                 debug=debug,
+                ptt_mode=active_ptt,
             )
             await self.voice_pipeline.start()
 
@@ -236,8 +274,66 @@ class PoiesisApp:
         # 7. Start scheduler and recover jobs (TASK-037, TASK-037A)
         await self.scheduler.start()
 
+        # 8. Background pre-warming (Zero Cold-Start on Turn 1)
+        await self._prewarm_subsystems()
+
         self.is_running = True
         logger.info(" Poiesis runtime started successfully.")
+
+    async def _prewarm_subsystems(self) -> None:
+        """
+        Pre-warm LLM KV-cache, vector memory embeddings, and agent singletons during boot.
+        Eliminates the multi-second first-turn cold-start latency so Turn 1 responds instantly.
+        """
+        logger.info("Pre-warming subsystems for instantaneous first turn...")
+        t0 = time.perf_counter()
+
+        # 1. Warm up Manager & Organizer singletons
+        mgr = self.manager
+
+        # 2. Warm up Vector Memory & Embedding model in RAM
+        try:
+            await self.memory.get_relevant_context("hello")
+        except Exception as e:
+            logger.debug("Memory warmup skipped", error=str(e))
+
+        # 3. Warm up Laya Classifier forward pass
+        try:
+            if hasattr(self, "_laya_adapter") and self._laya_adapter:
+                await self._laya_adapter.decide("hello", stage=TranscriptStage.FINAL)
+        except Exception as e:
+            logger.debug("Laya warmup skipped", error=str(e))
+
+        # 4. Warm up LLM KV-cache with system instructions and tools
+        if self.llm and hasattr(self.llm, "warmup"):
+            try:
+                from poiesis.manager.manager import DELEGATE_ORGANIZER_TOOL, SWITCH_SPECIALIST_TOOL
+                tools = []
+                if self.tool_registry:
+                    tools.extend(self.tool_registry.get_schemas("manager"))
+                tools.append(DELEGATE_ORGANIZER_TOOL)
+                tools.append(SWITCH_SPECIALIST_TOOL)
+
+                await self.llm.warmup(
+                    system_prompt=mgr.system_prompt,
+                    tools=tools,
+                )
+            except Exception as e:
+                logger.debug("LLM KV-cache warmup skipped", error=str(e))
+
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+        logger.info("Subsystem pre-warming complete", elapsed_ms=elapsed_ms)
+
+    async def start_ptt_recording(self) -> None:
+        """Trigger start of Push-to-Talk speech recording."""
+        if self.voice_pipeline:
+            await self.voice_pipeline.start_ptt_recording()
+
+    async def stop_ptt_recording(self) -> None:
+        """Trigger stop of Push-to-Talk speech recording and finalize STT."""
+        if self.voice_pipeline:
+            await self.voice_pipeline.stop_ptt_recording()
+
 
     async def _handle_scheduled_notification(self, text: str) -> None:
         """Forward scheduled notification speech to the voice pipeline speaker or console."""
@@ -280,6 +376,19 @@ class PoiesisApp:
                 await self.llm.unload()
             except Exception as e:
                 logger.debug("LLM unload skipped", error=str(e))
+
+        # 4.6 Close Laya adapter and clean GPU VRAM cache
+        if hasattr(self, "_laya_adapter") and self._laya_adapter and hasattr(self._laya_adapter, "close"):
+            try:
+                self._laya_adapter.close()
+            except Exception as e:
+                logger.debug("Laya close skipped", error=str(e))
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
         # 5. Clear event bus and registries
         self.event_bus.clear()
@@ -343,11 +452,14 @@ class PoiesisApp:
         # 2. Check Laya fast-path direct execution (Phase 4)
         if self.settings.ENABLE_LAYA_ROUTER:
             try:
+                t_laya_0 = time.perf_counter()
                 decision = await self._laya_adapter.decide(
                     transcript=msg.content,
                     stage=TranscriptStage.FINAL,
                     turn_id=ctx.request_id,
                 )
+                laya_ms = round((time.perf_counter() - t_laya_0) * 1000, 2)
+                ctx.metadata["laya_latency_ms"] = laya_ms
                 ctx.metadata["laya_decision"] = decision
                 logger.info(
                     "Laya classified text input",
@@ -355,47 +467,68 @@ class PoiesisApp:
                     action=decision.action.value,
                     safe=decision.is_safe_direct_execution,
                     conf=round(decision.route_confidence, 2),
+                    latency_ms=laya_ms,
                 )
                 if self._policy_engine.can_execute_direct(decision):
                     import re
                     content_lower = msg.content.lower().strip()
 
-                    if decision.action in (IntentAction.SET_VOLUME, IntentAction.MUTE_AUDIO):
-                        digits = re.findall(r"\d+", content_lower)
+                    if decision.action == IntentAction.GET_VOLUME:
+                        vol = volume_tool.get_volume()
+                        return Response(content=f"Current volume is {vol}%.", agent_name="system")
+
+                    elif decision.action == IntentAction.GET_BRIGHTNESS:
+                        b = brightness_tool.get_brightness()
+                        return Response(content=f"Current brightness is {b}%.", agent_name="system")
+
+                    elif decision.action == IntentAction.MUTE_AUDIO:
                         if "unmute" in content_lower:
                             volume_tool.unmute()
                             return Response(content="Audio unmuted.", agent_name="system")
-                        elif digits or any(w in content_lower for w in ["louder", "quieter", "turn up", "turn down", "increase", "decrease", "down to", "up to"]):
-                            if digits:
-                                vol = volume_tool.set_volume(int(digits[0]))
-                            elif any(w in content_lower for w in ["louder", "raise", "increase", "up"]):
-                                vol = volume_tool.adjust_volume(15)
-                            else:
-                                vol = volume_tool.adjust_volume(-15)
-                            return Response(content=f"Volume set to {vol}%.", agent_name="system")
-                        elif "mute" in content_lower or "silence" in content_lower:
+                        else:
                             volume_tool.mute()
                             return Response(content="Audio muted.", agent_name="system")
-                        elif re.search(r"\b(?:what(?:'s|\s+is)|how\s+loud|check|current|level)\b", content_lower):
+
+                    elif decision.action == IntentAction.SET_VOLUME:
+                        digits = re.findall(r"\d+", content_lower)
+                        is_decrease = any(w in content_lower for w in ["quieter", "lower", "decrease", "down"])
+                        is_increase = any(w in content_lower for w in ["louder", "raise", "increase", "up"])
+                        has_to_target = bool(re.search(r"\bto\b", content_lower) or "set" in content_lower)
+
+                        if digits and (has_to_target or (not is_decrease and not is_increase)):
+                            vol = volume_tool.set_volume(int(digits[0]))
+                        elif digits and is_decrease:
+                            vol = volume_tool.adjust_volume(-int(digits[0]))
+                        elif digits and is_increase:
+                            vol = volume_tool.adjust_volume(int(digits[0]))
+                        elif is_increase:
+                            vol = volume_tool.adjust_volume(15)
+                        elif is_decrease:
+                            vol = volume_tool.adjust_volume(-15)
+                        else:
                             vol = volume_tool.get_volume()
                             return Response(content=f"Current volume is {vol}%.", agent_name="system")
-                        else:
-                            vol = volume_tool.set_volume(50)
-                            return Response(content=f"Volume set to {vol}%.", agent_name="system")
+                        return Response(content=f"Volume set to {vol}%.", agent_name="system")
 
                     elif decision.action == IntentAction.SET_BRIGHTNESS:
-                        if re.search(r"\b(?:what(?:'s|\s+is)|how\s+bright|check|current)\b", content_lower) and not re.search(r"\b(?:set|turn|make|increase|decrease|lower|raise)\b", content_lower):
-                            b = brightness_tool.get_brightness()
-                            return Response(content=f"Current brightness is {b}%.", agent_name="system")
                         digits = re.findall(r"\d+", content_lower)
-                        if digits:
+                        is_decrease = any(w in content_lower for w in ["dim", "dimmer", "lower", "decrease", "darker", "down"])
+                        is_increase = any(w in content_lower for w in ["bright", "brighter", "raise", "increase", "up"])
+                        has_to_target = bool(re.search(r"\bto\b", content_lower) or "set" in content_lower)
+
+                        if digits and (has_to_target or (not is_decrease and not is_increase)):
                             b = brightness_tool.set_brightness(int(digits[0]))
-                        elif any(w in content_lower for w in ["brighter", "raise", "increase", "up"]):
+                        elif digits and is_decrease:
+                            b = brightness_tool.adjust_brightness(-int(digits[0]))
+                        elif digits and is_increase:
+                            b = brightness_tool.adjust_brightness(int(digits[0]))
+                        elif is_increase:
                             b = brightness_tool.adjust_brightness(15)
-                        elif any(w in content_lower for w in ["dimmer", "lower", "decrease", "down", "darker"]):
+                        elif is_decrease:
                             b = brightness_tool.adjust_brightness(-15)
                         else:
-                            b = brightness_tool.set_brightness(50)
+                            b = brightness_tool.get_brightness()
+                            return Response(content=f"Current brightness is {b}%.", agent_name="system")
                         return Response(content=f"Brightness set to {b}%.", agent_name="system")
 
                     elif decision.action == IntentAction.TAKE_SCREENSHOT:
@@ -414,6 +547,10 @@ class PoiesisApp:
                             try:
                                 apps_tool.open_application(app_name)
                                 return Response(content=f"Opened {app_name}.", agent_name="system")
+                            except FileNotFoundError:
+                                return Response(content=f"Could not open {app_name} because it is not installed.", agent_name="system")
+                            except ValueError as val_err:
+                                return Response(content=str(val_err), agent_name="system")
                             except Exception as app_err:
                                 return Response(content=f"Could not open {app_name}: {app_err}", agent_name="system")
 
@@ -427,16 +564,21 @@ class PoiesisApp:
                                     break
                         if app_name:
                             try:
-                                apps_tool.close_application(app_name)
-                                return Response(content=f"Closed {app_name}.", agent_name="system")
+                                closed = apps_tool.close_application(app_name)
+                                if closed:
+                                    return Response(content=f"Closed {app_name}.", agent_name="system")
+                                else:
+                                    return Response(content=f"{app_name.capitalize()} is not currently running.", agent_name="system")
+                            except ValueError as val_err:
+                                return Response(content=str(val_err), agent_name="system")
                             except Exception as app_err:
                                 return Response(content=f"Could not close {app_name}: {app_err}", agent_name="system")
 
                     elif decision.action == IntentAction.SYSTEM_STATUS:
                         if "battery" in content_lower:
                             stat = system_info.get_battery_status()
-                            pct = stat.get("percent", 0)
-                            state = stat.get("state", "Discharging")
+                            pct = stat.get("percentage", stat.get("percent", 0))
+                            state = stat.get("status", stat.get("state", "Discharging"))
                             return Response(content=f"Battery is at {pct}% ({state}).", agent_name="system")
                         elif "wifi" in content_lower or "network" in content_lower:
                             stat = system_info.get_wifi_status()
@@ -446,12 +588,21 @@ class PoiesisApp:
                             return Response(content=reply, agent_name="system")
                         elif "bluetooth" in content_lower:
                             stat = system_info.get_bluetooth_status()
-                            pwr = stat.get("powered", False)
+                            pwr = stat.get("enabled", stat.get("powered", False))
                             reply = "Bluetooth is active." if pwr else "Bluetooth is disabled or blocked."
                             return Response(content=reply, agent_name="system")
                         else:
                             stat = system_info.get_system_info()
-                            return Response(content=f"System: {stat.get('os', 'Linux')}. Battery: {stat.get('battery_percent', 0)}%. WiFi: {stat.get('wifi_ssid', 'offline')}.", agent_name="system")
+                            bat = stat.get("battery", {})
+                            wifi = stat.get("wifi", {})
+                            bat_pct = bat.get("percentage", 0)
+                            wifi_str = f"connected to '{wifi.get('ssid')}'" if wifi.get("connected") and wifi.get("ssid") else "offline"
+                            return Response(content=f"System: {stat.get('os', 'Linux')}. Battery: {bat_pct}%. WiFi: {wifi_str}.", agent_name="system")
+
+                    elif decision.action == IntentAction.CANCEL_TURN:
+                        if self.voice_pipeline and hasattr(self.voice_pipeline, "playback"):
+                            self.voice_pipeline.playback.stop()
+                        return Response(content="", agent_name="system")
             except Exception as laya_err:
                 logger.debug("Laya fast-path evaluation skipped: %s", laya_err)
 

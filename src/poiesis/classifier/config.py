@@ -40,6 +40,8 @@ class LayaPolicy(BaseModel):
             "get_calendar",
             "system_status",
             "memory_recall",
+            "get_volume",
+            "get_brightness",
         ]
     )
 

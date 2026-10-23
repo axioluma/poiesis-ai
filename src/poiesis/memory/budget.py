@@ -13,7 +13,7 @@ from typing import List, Tuple
 from poiesis.core.message import Message, Role
 
 # Strict limits defined in PRD Section 18 and TASK-021
-MAX_SYSTEM_SKIN_TOKENS = 400
+MAX_SYSTEM_SKIN_TOKENS = 600
 MAX_TOOL_SCHEMA_TOKENS = 700
 MAX_MEMORY_CONTEXT_TOKENS = 300
 MAX_RECENT_TURNS_TOKENS = 800

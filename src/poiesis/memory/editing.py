@@ -97,6 +97,10 @@ RE_UPDATE_MEMORY = re.compile(
     r"(?i)^(?:please\s+)?(?:update|change)\s+(?:my\s+)?(.+?)\s+to\s+(.+)$"
 )
 
+RE_QUERY_PREFERENCE = re.compile(
+    r"(?i)^(?:what\s+(?:is|are)\s+my\s+(.+?)|when\s+do\s+my\s+(.+?)\s+end)\??$"
+)
+
 CATEGORY_SYNONYMS = {
     "preferences": "preference",
     "preference": "preference",
@@ -154,6 +158,9 @@ class MemoryCommandHandler:
             return True
 
         if RE_LIST_MEMORIES.match(normalized):
+            return True
+
+        if RE_QUERY_PREFERENCE.match(normalized):
             return True
 
         # For update, check if it contains explicit memory keywords or matches pattern
@@ -279,5 +286,23 @@ class MemoryCommandHandler:
                 stored = await self.memory_service.store(content=new_content, category=inferred_cat)
                 logger.info("Memory created via update command fallback", memory_id=stored.id, category=inferred_cat)
                 return f"I've saved that as a new memory: {stored.content}"
+
+        # 4. Direct Preference / Stored Fact Query (e.g. "What is my favorite coffee?", "What are my work hours?")
+        m_pref = RE_QUERY_PREFERENCE.match(normalized)
+        if m_pref:
+            topic = (m_pref.group(1) or m_pref.group(2) or "").strip().rstrip(".,!?")
+            if topic:
+                raw_memories = await self.memory_service.search(topic, limit=3)
+                if raw_memories:
+                    mem = raw_memories[0]
+                    content = mem.content.strip().rstrip(".,!?")
+                    if content.lower().startswith("user "):
+                        content = content[5:].strip()
+                    natural_fact = convert_to_second_person(content)
+                    if not natural_fact.lower().startswith("your ") and not natural_fact.lower().startswith("you "):
+                        natural_fact = f"your {natural_fact}"
+                    natural_fact = re.sub(r"\b(\d+)\s*(am|pm)\b", lambda m: f"{m.group(1)} {m.group(2).upper()}", natural_fact, flags=re.IGNORECASE)
+                    spoken = natural_fact[0].upper() + natural_fact[1:] + "."
+                    return spoken
 
         return None

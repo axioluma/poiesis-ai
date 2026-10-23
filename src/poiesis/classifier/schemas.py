@@ -32,6 +32,7 @@ class RouteChoice(str, Enum):
 class IntentAction(str, Enum):
     """Fine-grained operational action classification."""
     # Local System (Hardware & Playback)
+    GET_VOLUME = "get_volume"
     SET_VOLUME = "set_volume"
     MUTE_AUDIO = "mute_audio"
     PAUSE_PLAYBACK = "pause_playback"
@@ -42,26 +43,43 @@ class IntentAction(str, Enum):
     OPEN_APP= "open_app"
     CLOSE_APP= "close_app"
     TAKE_SCREENSHOT = "take_screenshot"
+    GET_BRIGHTNESS = "get_brightness"
     SET_BRIGHTNESS = "set_brightness"
 
     # Organizer Domains (Tasks, Calendar, Email)
     GET_CALENDAR = "get_calendar"
+    CREATE_EVENT = "create_event"
+    UPDATE_EVENT = "update_event"
+    DELETE_EVENT = "delete_event"
+    FIND_AVAILABILITY = "find_availability"
     SEARCH_EMAIL = "search_email"
     READ_EMAIL = "read_email"
-    CREATE_EVENT = "create_event"
     SEND_EMAIL = "send_email"
     CREATE_TASK = "create_task"
     UPDATE_TASK = "update_task"
     COMPLETE_TASK = "complete_task"
     SET_TIMER = "set_timer"
+    CREATE_REMINDER = "create_reminder"
+    UPDATE_REMINDER = "update_reminder"
+    DELETE_REMINDER = "delete_reminder"
+    LIST_REMINDERS = "list_reminders"
+    GET_REMINDER = "get_reminder"
     LIST_TASKS = "list_tasks"
     PRIORITIZE_TASK = "prioritize_task"
     DELETE_TASK = "delete_task"
-    FIND_AVAILABILITY = "find_availability"
+    CREATE_ROUTINE = "create_routine"
+    UPDATE_ROUTINE = "update_routine"
+    DELETE_ROUTINE = "delete_routine"
+    PAUSE_ROUTINE = "pause_routine"
+    RESUME_ROUTINE = "resume_routine"
+    LIST_ROUTINES = "list_routines"
+    GET_ROUTINE = "get_routine"
 
 
-    # Memory
+    # Memory & Persona
     MEMORY_RECALL = "memory_recall"
+    SWITCH_AGENT = "switch_agent"
+    IDENTITY_CHECK = "identity_check"
 
     # Fallback / General
     GENERAL = "general"

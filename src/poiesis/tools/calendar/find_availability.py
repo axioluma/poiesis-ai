@@ -158,6 +158,17 @@ def _extract_time_window(text: Optional[str]) -> tuple[Optional[int], Optional[i
         ).strip()
         return sh, eh, cleaned or None
 
+    lower = s.lower()
+    if "afternoon" in lower:
+        cleaned = re.sub(r"\bafternoon\b", "", s, flags=re.IGNORECASE).strip()
+        return 12, 17, cleaned or None
+    elif "morning" in lower:
+        cleaned = re.sub(r"\bmorning\b", "", s, flags=re.IGNORECASE).strip()
+        return 9, 12, cleaned or None
+    elif "evening" in lower:
+        cleaned = re.sub(r"\bevening\b", "", s, flags=re.IGNORECASE).strip()
+        return 17, 21, cleaned or None
+
     return None, None, text
 
 
@@ -465,15 +476,27 @@ class FindAvailabilityTool(BaseTool):
             w_sh = validated.start_hour if validated.start_hour is not None else kwargs.get("work_start_hour", kwargs.get("start_time"))
             w_eh = validated.end_hour if validated.end_hour is not None else kwargs.get("work_end_hour", kwargs.get("end_time"))
 
-            if validated.time_range:
-                tr_sh, tr_eh, _ = _extract_time_window(validated.time_range)
-                if tr_sh is not None:
+            # Check time_range or other text fields for window keywords
+            time_window_src = validated.time_range or kwargs.get("time_of_day") or kwargs.get("window")
+            if time_window_src:
+                tr_sh, tr_eh, _ = _extract_time_window(str(time_window_src))
+                if tr_sh is not None and w_sh is None:
                     w_sh = tr_sh
-                if tr_eh is not None:
+                if tr_eh is not None and w_eh is None:
                     w_eh = tr_eh
 
+            target_date_arg = validated.date
+            if target_date_arg:
+                d_sh, d_eh, cleaned_d = _extract_time_window(str(target_date_arg))
+                if d_sh is not None and w_sh is None:
+                    w_sh = d_sh
+                if d_eh is not None and w_eh is None:
+                    w_eh = d_eh
+                if cleaned_d:
+                    target_date_arg = cleaned_d
+
             slots = await find_free_slots(
-                date=validated.date,
+                date=target_date_arg,
                 duration_minutes=validated.duration_minutes,
                 count=validated.count,
                 work_start_hour=w_sh if w_sh is not None else 9,

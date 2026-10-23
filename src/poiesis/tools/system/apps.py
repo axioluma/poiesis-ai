@@ -50,14 +50,14 @@ def resolve_binary(name: str) -> Optional[List[str]]:
         if bin_path:
             return [bin_path]
 
-    # If no specific binary was resolved on disk, return the candidate name directly
-    return [candidates[0]]
+    return None
 
 
 def open_application(name: str) -> bool:
     """
     Launch an approved desktop application safely.
     Raises ValueError if application is not in the approved whitelist.
+    Raises FileNotFoundError if the binary is not installed on the system.
     """
     clean_name = name.strip().lower()
     if not is_app_approved(clean_name):
@@ -65,7 +65,7 @@ def open_application(name: str) -> bool:
 
     cmd = resolve_binary(clean_name)
     if not cmd:
-        raise RuntimeError(f"Could not resolve executable binary for '{name}'.")
+        raise FileNotFoundError(f"Application '{name}' is not installed on this system.")
 
     try:
         subprocess.Popen(
@@ -84,6 +84,7 @@ def open_application(name: str) -> bool:
 def close_application(name: str) -> bool:
     """
     Terminate an approved desktop application safely.
+    Returns True if the application was found and closed, False if not running.
     Raises ValueError if application is not in the approved whitelist.
     """
     clean_name = name.strip().lower()
@@ -91,24 +92,32 @@ def close_application(name: str) -> bool:
         raise ValueError(f"Application '{name}' is not in the approved whitelist.")
 
     cmd_candidates = APP_COMMAND_MAP.get(clean_name, [clean_name])
-    target_proc = cmd_candidates[0]
 
     pkill_bin = shutil.which("pkill")
     if pkill_bin:
         try:
-            res = subprocess.run(
-                [pkill_bin, "-f", target_proc],
-                capture_output=True,
-                check=False,
-                timeout=3,
-            )
-            logger.info("Closed application via pkill", app=clean_name, returncode=res.returncode)
-            return True
+            terminated = False
+            for target_proc in cmd_candidates:
+                res = subprocess.run(
+                    [pkill_bin, "-f", target_proc],
+                    capture_output=True,
+                    check=False,
+                    timeout=3,
+                )
+                if res.returncode == 0:
+                    terminated = True
+
+            if terminated:
+                logger.info("Closed application via pkill", app=clean_name)
+                return True
+            else:
+                logger.info("Application is not running", app=clean_name)
+                return False
         except Exception as e:
             logger.error("Failed to close application", app=clean_name, error=str(e))
             raise RuntimeError(f"Failed to close '{name}': {e}") from e
 
-    return True
+    return False
 
 
 class OpenAppTool(BaseTool):
@@ -145,6 +154,11 @@ class OpenAppTool(BaseTool):
                 status="success",
                 data={"app": name, "message": f"Opened {name}."},
             )
+        except FileNotFoundError:
+            return ToolResult(
+                status="error",
+                error_message=f"Could not open {name} because it is not installed.",
+            )
         except Exception as e:
             return ToolResult(status="error", error_message=str(e))
 
@@ -178,10 +192,16 @@ class CloseAppTool(BaseTool):
             return ToolResult(status="error", error_message=msg)
 
         try:
-            close_application(name)
-            return ToolResult(
-                status="success",
-                data={"app": name, "message": f"Closed {name}."},
-            )
+            closed = close_application(name)
+            if closed:
+                return ToolResult(
+                    status="success",
+                    data={"app": name, "message": f"Closed {name}."},
+                )
+            else:
+                return ToolResult(
+                    status="success",
+                    data={"app": name, "message": f"{name.capitalize()} is not currently running."},
+                )
         except Exception as e:
             return ToolResult(status="error", error_message=str(e))

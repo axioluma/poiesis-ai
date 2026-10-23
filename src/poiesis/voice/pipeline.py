@@ -70,6 +70,7 @@ class VoicePipeline:
         session_id: Optional[str] = None,
         skin_manager: Optional[SkinManager] = None,
         debug: bool = False,
+        ptt_mode: bool = False,
     ) -> None:
         self.capture = capture
         self.vad = vad
@@ -83,10 +84,12 @@ class VoicePipeline:
         self.session_id = session_id or str(uuid4())
         self.skin_manager = skin_manager or get_skin_manager()
         self.debug = debug
+        self.ptt_mode = ptt_mode
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
         self._is_speaking_tts = False
+        self._ptt_recording = False
         self._pipeline_task: Optional[asyncio.Task] = None
         self._turn_task: Optional[asyncio.Task] = None
         self._speech_end_time: float = 0.0
@@ -528,7 +531,40 @@ class VoicePipeline:
         await self.stt.connect()
 
         self._pipeline_task = asyncio.create_task(self._audio_loop())
-        logger.info("Voice pipeline started successfully")
+        logger.info("Voice pipeline started successfully", ptt_mode=self.ptt_mode)
+
+    async def start_ptt_recording(self) -> None:
+        """Begin recording user speech in Push-to-Talk mode."""
+        if not self._is_running or self._ptt_recording:
+            return
+
+        # Instant barge-in: stop any active assistant speech/generation immediately
+        if self.playback.is_playing_audio or self._is_speaking_tts:
+            self.playback.stop()
+            self._is_speaking_tts = False
+            if self._active_context:
+                self._active_context.cancellation_token.cancel()
+            if self._turn_task and not self._turn_task.done():
+                self._turn_task.cancel()
+                self._turn_task = None
+
+        self._ptt_recording = True
+        self._speech_end_time = 0.0
+        if hasattr(self.stt, "reset_utterance"):
+            self.stt.reset_utterance()
+        logger.info("PTT: Recording started (holding Spacebar)")
+        await self.event_bus.publish(SpeechStarted())
+
+    async def stop_ptt_recording(self) -> None:
+        """End recording user speech in Push-to-Talk mode and finalize transcription."""
+        if not self._ptt_recording:
+            return
+
+        self._ptt_recording = False
+        self._speech_end_time = time.perf_counter()
+        logger.info("PTT: Recording stopped (Spacebar released), finalizing STT")
+        await self.event_bus.publish(SpeechEnded())
+        await self.stt.finalize()
 
     async def _audio_loop(self) -> None:
         """Pumps microphone chunks into VAD and forwards active speech to STT."""
@@ -536,6 +572,12 @@ class VoicePipeline:
             async for chunk in self.capture.stream():
                 if not self._is_running:
                     break
+
+                # Push-to-Talk mode: bypass VAD entirely and forward frames only while PTT button is held
+                if self.ptt_mode:
+                    if self._ptt_recording:
+                        await self.stt.send_audio(chunk)
+                    continue
 
                 # Echo guard: when barge-in is disabled, suppress mic processing while assistant is actively speaking/playing
                 if not self.enable_barge_in and (self.playback.is_playing_audio or self._is_speaking_tts):
@@ -561,6 +603,7 @@ class VoicePipeline:
             pass
         except Exception as exc:
             logger.error("Error in audio capture loop", error=str(exc))
+
 
     async def speak_notification(self, text: str) -> None:
         """

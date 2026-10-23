@@ -64,12 +64,17 @@ class AudioCapture:
         status: sd.CallbackFlags,
     ) -> None:
         """Callback invoked by PortAudio OS thread on each input frame."""
+        if not self._is_running or self._queue is None or self._loop is None or self._loop.is_closed():
+            return
+
         if status:
             logger.warning("Audio input status flag", status=str(status))
 
-        if self._is_running and self._queue is not None and self._loop is not None:
+        try:
             raw_bytes = indata.tobytes()
             self._loop.call_soon_threadsafe(self._enqueue_chunk, raw_bytes)
+        except (RuntimeError, Exception):
+            pass
 
     async def start(self) -> None:
         """Open the microphone stream at 16 kHz and start capturing."""
@@ -107,7 +112,7 @@ class AudioCapture:
 
         if self._stream is not None:
             try:
-                self._stream.stop()
+                self._stream.abort()
                 self._stream.close()
             except Exception as exc:
                 logger.warning("Error closing audio input stream", error=str(exc))
@@ -179,9 +184,8 @@ class AudioPlayback:
         thread_queue.Queue.get_nowait() is safe here; asyncio primitives are NOT.
         """
         if status:
-            if status.output_underflow and len(self._buffer) == 0:
-                logger.debug("Audio playback underflow while idling", status=str(status))
-            else:
+            # Underflow while idle is normal and expected when waiting for speech synthesis chunks
+            if not (status.output_underflow and len(self._buffer) == 0):
                 logger.warning("Audio playback status flag", status=str(status))
 
         # Check for immediate barge-in cancellation (< 32 ms)
@@ -290,7 +294,7 @@ class AudioPlayback:
         self._is_playing = False
         if self._stream is not None:
             try:
-                self._stream.stop()
+                self._stream.abort()
                 self._stream.close()
             except Exception as exc:
                 logger.warning("Error closing audio output stream", error=str(exc))

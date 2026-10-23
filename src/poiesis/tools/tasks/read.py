@@ -177,6 +177,18 @@ class GetTaskTool(BaseTool):
                 task_dict["due_at"] = due_local_str
             task_dict["flag"] = flag
             task_dict["due_date_local"] = due_local_str
+
+            details = [f"status: {task.status.value}"]
+            if due_local_str:
+                details.append(f"due {due_local_str}")
+            if task.priority and task.priority.value not in ("none", "normal"):
+                details.append(f"priority: {task.priority.value}")
+            if flag == "overdue":
+                details.append("OVERDUE")
+            if task.description:
+                details.append(f"description: {task.description}")
+            msg = f"Task '{task.title}' ({', '.join(details)})."
+
             return ToolResult(
                 status="success",
                 data={
@@ -185,6 +197,7 @@ class GetTaskTool(BaseTool):
                     "title": task.title,
                     "flag": flag,
                     "due_date_local": due_local_str,
+                    "message": msg,
                 },
             )
         except Exception as exc:
@@ -289,6 +302,23 @@ class ListTasksTool(BaseTool):
                 status_notes.append(f"{due_today_count} due today")
             note_str = f" ({', '.join(status_notes)})" if status_notes else ""
 
+            task_summaries = []
+            for t_dict in task_dicts:
+                details = []
+                if t_dict.get("due_date_local"):
+                    details.append(f"due {t_dict['due_date_local']}")
+                if t_dict.get("priority") and t_dict["priority"] not in ("none", "normal"):
+                    details.append(f"priority: {t_dict['priority']}")
+                if t_dict.get("flag") == "overdue":
+                    details.append("OVERDUE")
+                elif t_dict.get("flag") == "due_today":
+                    details.append("due today")
+                detail_str = f" ({', '.join(details)})" if details else ""
+                task_summaries.append(f"'{t_dict['title']}'{detail_str}")
+
+            summary = "; ".join(task_summaries) if task_summaries else "No tasks found."
+            msg = f"Found {len(tasks)} tasks{note_str}: {summary}." if tasks else "No tasks found."
+
             return ToolResult(
                 status="success",
                 data={
@@ -296,7 +326,8 @@ class ListTasksTool(BaseTool):
                     "count": len(tasks),
                     "overdue_count": overdue_count,
                     "due_today_count": due_today_count,
-                    "message": f"Found {len(tasks)} tasks{note_str}.",
+                    "summary": summary,
+                    "message": msg,
                 },
             )
         except Exception as exc:

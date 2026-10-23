@@ -50,3 +50,14 @@ class BaseLLMClient(ABC):
         Generate structured output guaranteed to conform to the given Pydantic schema.
         """
         pass
+
+    async def warmup(
+        self,
+        system_prompt: Optional[str] = None,
+        tools: Optional[List[ToolSchema]] = None,
+    ) -> None:
+        """
+        Optional warmup hook to pre-ingest system prompts and tools into KV cache.
+        Default implementation is a no-op.
+        """
+        pass

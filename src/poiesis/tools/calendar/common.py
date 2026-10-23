@@ -63,9 +63,11 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
     """Parse string or datetime into UTC datetime object."""
     if val is None:
         return None
+    time_svc = get_time_service()
     if isinstance(val, datetime):
         if val.tzinfo is None:
-            return val.replace(tzinfo=timezone.utc)
+            user_tz = time_svc.user_timezone
+            val = user_tz.localize(val) if hasattr(user_tz, "localize") else val.replace(tzinfo=user_tz)
         return val.astimezone(timezone.utc)
 
     val_str = str(val).strip()
@@ -74,9 +76,23 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
 
     # 1. Try ISO parsing first
     try:
-        dt = datetime.fromisoformat(val_str.replace("Z", "+00:00"))
+        has_explicit_offset = re.search(r"[+-]\d{2}:\d{2}$", val_str) is not None
+        if has_explicit_offset:
+            dt = datetime.fromisoformat(val_str)
+            return dt.astimezone(timezone.utc)
+
+        # Naive or ending with 'Z' from LLM: bind wall-clock to user timezone
+        naive_str = val_str.rstrip("Z").replace("+00:00", "")
+        dt = datetime.fromisoformat(naive_str)
         if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
+            user_tz = time_svc.user_timezone
+            dt = user_tz.localize(dt) if hasattr(user_tz, "localize") else dt.replace(tzinfo=user_tz)
+        curr_year = time_svc.local_now().year
+        if dt.year < curr_year:
+            try:
+                dt = dt.replace(year=curr_year)
+            except ValueError:
+                pass
         return dt.astimezone(timezone.utc)
     except Exception:
         pass
@@ -85,7 +101,6 @@ def parse_datetime_or_relative(val: Optional[Union[str, datetime]]) -> Optional[
     lower = val_str.lower().strip()
 
     # Check relative duration (e.g. 'in 10 minutes', 'in 1 hour', 'in 30s')
-    time_svc = get_time_service()
     rel_duration = time_svc.parse_relative_duration(lower)
     if rel_duration is not None:
         return now + rel_duration
@@ -154,28 +169,53 @@ async def resolve_event_by_id_or_title(
 ) -> Optional[Dict[str, Any]]:
     """Find a calendar event row by ID or case-insensitive title search."""
     if event_id:
-        cursor = await conn.execute("SELECT * FROM calendar_events WHERE id = ?;", (event_id,))
+        cursor = await conn.execute("SELECT * FROM calendar_events WHERE id = ?;", (str(event_id).strip(),))
         row = await cursor.fetchone()
         if row:
             return dict(row)
+        if not title:
+            title = str(event_id).strip()
 
     if title:
-        clean_title = title.strip()
+        raw_title = str(title).strip()
         cursor = await conn.execute(
             "SELECT * FROM calendar_events WHERE LOWER(title) = LOWER(?);",
-            (clean_title,),
+            (raw_title,),
         )
         row = await cursor.fetchone()
         if row:
             return dict(row)
 
-        cursor = await conn.execute(
-            "SELECT * FROM calendar_events WHERE LOWER(title) LIKE ? ORDER BY start_at ASC LIMIT 1;",
-            (f"%{clean_title.lower()}%",),
-        )
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+        clean_title = re.sub(
+            r"^(?:meeting\s+with|event\s+with|sync\s+with|call\s+with|chat\s+with|meeting|event|sync|call)\s+",
+            "",
+            raw_title,
+            flags=re.IGNORECASE,
+        ).strip()
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        # 1. Search upcoming / active events first (end_at >= now) ordered by start_at ASC
+        for cand in (raw_title, clean_title):
+            if cand:
+                cursor = await conn.execute(
+                    "SELECT * FROM calendar_events WHERE end_at >= ? AND (LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ?) ORDER BY start_at ASC LIMIT 1;",
+                    (now_iso, f"%{cand.lower()}%", f"%{cand.lower()}%"),
+                )
+                row = await cursor.fetchone()
+                if row:
+                    return dict(row)
+
+        # 2. Fall back to past events ordered by start_at DESC (most recent first)
+        for cand in (raw_title, clean_title):
+            if cand:
+                cursor = await conn.execute(
+                    "SELECT * FROM calendar_events WHERE LOWER(title) LIKE ? OR LOWER(COALESCE(description, '')) LIKE ? ORDER BY start_at DESC LIMIT 1;",
+                    (f"%{cand.lower()}%", f"%{cand.lower()}%"),
+                )
+                row = await cursor.fetchone()
+                if row:
+                    return dict(row)
 
     return None
 

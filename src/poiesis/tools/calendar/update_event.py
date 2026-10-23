@@ -2,7 +2,7 @@
 Calendar event update tool for Organizer agent (TASK-033).
 Updates event title, timing, description, or location in SQLite.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Union
 
 from pydantic import AliasChoices, BaseModel, Field
@@ -93,6 +93,7 @@ async def update_event(
         new_all_day = 1 if (is_all_day if is_all_day is not None else existing.get("is_all_day")) else 0
 
         new_start = existing["start_at"]
+        parsed_start = None
         if start_at:
             parsed_start = parse_datetime_or_relative(start_at)
             if parsed_start:
@@ -103,6 +104,18 @@ async def update_event(
             parsed_end = parse_datetime_or_relative(end_at)
             if parsed_end:
                 new_end = parsed_end.isoformat()
+        elif start_at and parsed_start:
+            # Preserve original duration if end_at was not explicitly specified
+            try:
+                old_start_dt = datetime.fromisoformat(existing["start_at"].replace("Z", "+00:00"))
+                old_end_dt = datetime.fromisoformat(existing["end_at"].replace("Z", "+00:00"))
+                dur = old_end_dt - old_start_dt
+                if dur.total_seconds() > 0:
+                    new_end = (parsed_start + dur).isoformat()
+                else:
+                    new_end = (parsed_start + timedelta(hours=1)).isoformat()
+            except Exception:
+                new_end = (parsed_start + timedelta(hours=1)).isoformat()
 
         query = """
             UPDATE calendar_events

@@ -13,11 +13,16 @@ class LLMProvider(str, Enum):
     CLOUDFLARE = "cloudflare"
     LOCAL = "local"
     MULTI_ROUTER = "multi_router"
+    OPENROUTER = "openrouter"
 
 
 class TTSProvider(str, Enum):
     DEEPGRAM = "deepgram"
     EDGE = "edge"
+    KOKORO = "kokoro"
+    DEEPGRAM_AURA = "deepgram_aura"
+    PIPER = "piper"
+    CHAT_TTS = "chat_tts"
 
 
 class PrivacyMode(str, Enum):
@@ -46,8 +51,16 @@ class Settings(BaseSettings):
         description="Deepgram API key for streaming STT & TTS",
     )
     TTS_PROVIDER: TTSProvider = Field(
-        default=TTSProvider.DEEPGRAM,
-        description="Active TTS provider backend (deepgram or edge)",
+        default=TTSProvider.KOKORO,
+        description="Active TTS provider backend (kokoro, deepgram, deepgram_aura, edge, piper, or chat_tts)",
+    )
+    TTS_VOICE: Optional[str] = Field(
+        default=None,
+        description="Default voice ID for speech synthesis (e.g. af_sarah for Kokoro, aura-asteria-en for Deepgram)",
+    )
+    TTS_SPEED: float = Field(
+        default=1.0,
+        description="Speech synthesis playback speed factor",
     )
     ENABLE_BARGE_IN: bool = Field(
         default=True,
@@ -73,16 +86,21 @@ class Settings(BaseSettings):
         default=True,
         description="Enable Laya System 1 typed choice decision engine and fast-path routing (Invariant #1).",
     )
+    PTT_MODE: bool = Field(
+        default=False,
+        description="Enable Push-to-Talk (PTT) mode instead of continuous VAD listening",
+    )
+
 
     # LLM Configuration
     LLM_PROVIDER: LLMProvider = Field(
-        default=LLMProvider.CLOUDFLARE,
-            description="Active LLM provider backend",
-        )
+        default=LLMProvider.LOCAL,
+        description="Active LLM provider backend",
+    )
     LLM_MODEL: str = Field(
-            default="@cf/meta/llama-3.1-8b-instruct",
-            description="Target model identifier",
-        )
+        default="qwen2.5:1.5b",
+        description="Target model identifier",
+    )
     CLOUDFLARE_ACCOUNT_ID: Optional[str] = Field(
             default=None,
             description="Cloudflare account ID for Workers AI",
@@ -91,9 +109,21 @@ class Settings(BaseSettings):
             default=None,
             description="Cloudflare API token for Workers AI",
         )
+    OPENROUTER_API_KEY: Optional[SecretStr] = Field(
+        default=None,
+        description="OpenRouter API key for cloud LLM routing",
+    )
+    OPENROUTER_MODEL: str = Field(
+        default="meta-llama/llama-3.3-70b-instruct",
+        description="Default OpenRouter model identifier",
+    )
     LOCAL_LLM_URL: str = Field(
-            default="http://localhost:11434",
+            default="http://127.0.0.1:11434",
             description="URL for local Ollama / OpenAI-compatible endpoint",
+        )
+    LOCAL_LLM_CONTEXT_SIZE: int = Field(
+            default=2048,
+            description="Context window size for local LLM (controls KV cache memory in GPU VRAM)",
         )
 
     # Email Configuration (IMAP / SMTP) (TASK-035)
@@ -150,8 +180,8 @@ class Settings(BaseSettings):
     
         # Privacy & Security
     PRIVACY_MODE: PrivacyMode = Field(
-            default=PrivacyMode.BALANCED,
-            description="Active privacy/intelligence trade-off mode",
+            default=PrivacyMode.PRIVACY,
+            description="Active privacy/intelligence trade-off mode (defaults to 100% on-device private)",
         )
     CREDENTIAL_BACKEND: CredentialBackend = Field(
             default=CredentialBackend.ENV,

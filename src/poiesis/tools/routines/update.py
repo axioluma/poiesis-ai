@@ -32,7 +32,7 @@ class UpdateRoutineInput(BaseModel):
     )
     title_query: Optional[str] = Field(
         None,
-        validation_alias=AliasChoices("title_query", "query", "search", "routine_name"),
+        validation_alias=AliasChoices("title_query", "query", "search", "routine_name", "routine"),
         description="Search routine by title if ID is not known.",
     )
     title: Optional[str] = Field(

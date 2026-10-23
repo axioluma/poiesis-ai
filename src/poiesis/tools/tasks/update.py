@@ -11,6 +11,7 @@ from poiesis.core.tool_registry import ToolSchema
 from poiesis.database.connection import Database
 from poiesis.database.models import Priority, TaskModel, TaskStatus
 from poiesis.observability.logging import get_logger
+from poiesis.core.time_service import get_time_service
 from poiesis.tools.tasks.common import (
     TaskNotFoundError,
     format_task_due_local,

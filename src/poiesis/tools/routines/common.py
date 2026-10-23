@@ -46,23 +46,19 @@ def parse_recurrence_rule(rule_or_text: str) -> str:
     Examples:
     - 'FREQ=DAILY;BYHOUR=7' -> 'FREQ=DAILY;BYHOUR=7;BYMINUTE=0'
     - 'daily at 7 AM' -> 'FREQ=DAILY;BYHOUR=7;BYMINUTE=0'
+    - 'every weekday at 7am' -> 'FREQ=WEEKLY;BYHOUR=7;BYMINUTE=0;BYDAY=MO,TU,WE,TH,FR'
     - 'every day at 6:30 PM' -> 'FREQ=DAILY;BYHOUR=18;BYMINUTE=30'
     """
     clean = rule_or_text.strip()
     if clean.upper().startswith("RRULE:"):
         clean = clean[6:].strip()
 
-    if "FREQ=" in clean.upper():
-        normalized = clean.upper()
-        if "BYMINUTE=" not in normalized:
-            normalized += ";BYMINUTE=0"
-        return normalized
-
     lower = clean.lower()
-    hour = 7
-    minute = 0
 
-    time_match = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?", lower)
+    # Extract time component if present
+    time_match = re.search(r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", lower)
+    hour: Optional[int] = None
+    minute: Optional[int] = None
     if time_match:
         h = int(time_match.group(1))
         m = int(time_match.group(2)) if time_match.group(2) else 0
@@ -74,48 +70,60 @@ def parse_recurrence_rule(rule_or_text: str) -> str:
         hour = h
         minute = m
 
+    # If already clean RRULE without appended natural language time
+    if "FREQ=" in clean.upper() and " at " not in lower:
+        normalized = clean.upper()
+        if "BYMINUTE=" not in normalized:
+            normalized += ";BYMINUTE=0"
+        return normalized
+
     freq = "DAILY"
-    if "weekly" in lower or "week" in lower:
+    byday = ""
+    if "weekday" in lower or "weekdays" in lower:
+        freq = "WEEKLY"
+        byday = ";BYDAY=MO,TU,WE,TH,FR"
+    elif "weekly" in lower or "week" in lower:
         freq = "WEEKLY"
     elif "monthly" in lower or "month" in lower:
         freq = "MONTHLY"
 
-    return f"FREQ={freq};BYHOUR={hour};BYMINUTE={minute}"
+    final_h = hour if hour is not None else 7
+    final_m = minute if minute is not None else 0
+
+    return f"FREQ={freq};BYHOUR={final_h};BYMINUTE={final_m}{byday}"
 
 
 def compute_next_run(rrule_str: str, from_dt: Optional[datetime] = None) -> datetime:
     """Compute the next occurrence timestamp in UTC based on recurrence rule and user timezone."""
     ts = get_time_service()
-    if from_dt is not None:
-        base = from_dt
-        hour = 7
-        minute = 0
-        h_match = re.search(r"BYHOUR=(\d+)", rrule_str, re.IGNORECASE)
-        if h_match:
-            hour = int(h_match.group(1))
-        m_match = re.search(r"BYMINUTE=(\d+)", rrule_str, re.IGNORECASE)
-        if m_match:
-            minute = int(m_match.group(1))
-        candidate = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if candidate <= base:
-            candidate += timedelta(days=1)
-        return candidate
-
-    local_now = ts.local_now()
     hour = 7
     minute = 0
-
     h_match = re.search(r"BYHOUR=(\d+)", rrule_str, re.IGNORECASE)
     if h_match:
         hour = int(h_match.group(1))
-
     m_match = re.search(r"BYMINUTE=(\d+)", rrule_str, re.IGNORECASE)
     if m_match:
         minute = int(m_match.group(1))
 
+    is_weekdays = "BYDAY=MO,TU,WE,TH,FR" in rrule_str or "WEEKDAY" in rrule_str.upper()
+
+    if from_dt is not None:
+        base = from_dt
+        candidate = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= base:
+            candidate += timedelta(days=1)
+        if is_weekdays:
+            while candidate.weekday() >= 5:
+                candidate += timedelta(days=1)
+        return candidate
+
+    local_now = ts.local_now()
     cand_local = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if cand_local <= local_now:
         cand_local += timedelta(days=1)
+    if is_weekdays:
+        while cand_local.weekday() >= 5:
+            cand_local += timedelta(days=1)
     return ts.to_utc(cand_local)
 
 

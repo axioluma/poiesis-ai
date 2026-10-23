@@ -243,18 +243,20 @@ class ManagerRouter:
             agent_val = agent.value if hasattr(agent, "value") else str(agent) if agent else ""
 
             # Check direct capability alignment
-            if cap_val == CapabilityChoice.MANAGER_CONVERSATION.value or action_val == "general" or laya_decision.action == IntentAction.GENERAL:
+            if action_val in ("identity_check", "switch_agent"):
+                mapped_intent = RouteIntent.DIRECT_RESPONSE if action_val == "identity_check" else RouteIntent.ORGANIZER_DELEGATE
+            elif cap_val == CapabilityChoice.MANAGER_CONVERSATION.value or action_val == "general" or laya_decision.action == IntentAction.GENERAL:
                 mapped_intent = RouteIntent.DIRECT_RESPONSE
             elif cap_val == CapabilityChoice.MANAGER_SYSTEM.value:
                 mapped_intent = RouteIntent.SYSTEM_TOOL
-            elif cap_val == CapabilityChoice.MANAGER_MEMORY.value:
+            elif cap_val == CapabilityChoice.MANAGER_MEMORY.value or action_val == "memory_recall":
                 mapped_intent = RouteIntent.MEMORY_MANAGEMENT
             elif cap_val.startswith("ORGANIZER_") or agent_val == AgentChoice.ORGANIZER.value:
                 mapped_intent = RouteIntent.ORGANIZER_DELEGATE
 
             # Safety check: If Laya claims MEMORY_MANAGEMENT or SYSTEM_TOOL (due to 'cancel') but the query explicitly matches organizer keywords
             # (e.g. remind, reminder, schedule, task, meeting, calendar), organizer takes precedence.
-            if mapped_intent in (RouteIntent.MEMORY_MANAGEMENT, RouteIntent.SYSTEM_TOOL) and RE_ORGANIZER.search(content_clean):
+            if mapped_intent in (RouteIntent.MEMORY_MANAGEMENT, RouteIntent.SYSTEM_TOOL) and RE_ORGANIZER.search(content_clean) and not RE_MEMORY.search(content_clean):
                 mapped_intent = RouteIntent.ORGANIZER_DELEGATE
 
             # When routing to ORGANIZER_DELEGATE, require high confidence (>= 0.60) unless regex explicitly matches task/calendar keywords.

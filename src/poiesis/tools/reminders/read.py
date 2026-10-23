@@ -151,7 +151,7 @@ class GetReminderTool(BaseTool):
                 return ToolResult(status="error", error_message=f"Reminder not found (id='{validated.reminder_id}', title='{validated.title}').")
             ts = get_time_service()
             local_dt = ts.from_utc(reminder.remind_at)
-            time_str = local_dt.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+            time_str = local_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
             r_dict = reminder.model_dump(mode="json")
             r_dict["remind_at_local"] = time_str
             return ToolResult(
@@ -217,13 +217,23 @@ class ListRemindersTool(BaseTool):
             reminder_dicts = []
             for r in reminders:
                 local_dt = ts.from_utc(r.remind_at)
-                time_str = local_dt.strftime("%b %d at %I:%M %p").replace(" 0", " ")
+                time_str = local_dt.strftime("%A, %b %d at %I:%M %p").replace(" 0", " ")
                 formatted.append(f"{r.title} ({time_str})")
                 r_dict = r.model_dump(mode="json")
                 r_dict["remind_at_local"] = time_str
                 reminder_dicts.append(r_dict)
 
-            summary = ", ".join(formatted) if formatted else "No upcoming reminders."
+            if formatted:
+                summary = ", ".join(formatted)
+            elif validated.date:
+                d_lower = validated.date.lower().strip()
+                if d_lower in ("today", "tomorrow"):
+                    summary = f"No upcoming reminders scheduled for {d_lower}."
+                else:
+                    summary = f"No upcoming reminders scheduled for {validated.date}."
+            else:
+                summary = "No upcoming reminders."
+
             return ToolResult(
                 status="success",
                 data={

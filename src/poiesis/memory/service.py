@@ -321,7 +321,14 @@ class MemoryService:
             # If similarity score is present, filter by threshold
             if mem.similarity_score is not None and mem.similarity_score < similarity_threshold:
                 continue
-            context_lines.append(f"- [{mem.category}] {mem.content}")
+            content = mem.content.strip().rstrip(".,!?")
+            if content.lower().startswith("user "):
+                content = content[5:].strip()
+            from poiesis.memory.editing import convert_to_second_person
+            converted = convert_to_second_person(content)
+            if not converted.lower().startswith("your ") and not converted.lower().startswith("you "):
+                converted = f"your {converted}"
+            context_lines.append(f"- [{mem.category}] {converted}")
 
         if not context_lines:
             return ""

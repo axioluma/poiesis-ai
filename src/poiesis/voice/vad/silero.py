@@ -20,7 +20,8 @@ DEFAULT_SAMPLE_RATE = 16000        # 16 kHz
 DEFAULT_FRAME_SIZE = 512           # 512 samples (~32 ms at 16 kHz)
 DEFAULT_SILENCE_MS = 600           # 600 ms of silence to declare speech ended
 PRE_SPEECH_BUFFER_CHUNKS = 10      # Buffer ~320 ms before detection to avoid cutting consonants
-DEFAULT_MODEL_PATH = Path("models/silero_vad.onnx")
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "silero_vad.onnx"
 
 
 class SileroVAD:
@@ -61,8 +62,27 @@ class SileroVAD:
         # Silero VAD v5 requires a 64-sample context from the previous frame (total 576 samples)
         self._context = np.zeros(64, dtype=np.float32)
 
-        if self._session is None and self.model_path is not None and self.model_path.exists():
-            self._init_session(self.model_path)
+        if self._session is None:
+            resolved_path = None
+            candidates = [
+                self.model_path,
+                DEFAULT_MODEL_PATH,
+                Path.cwd() / "models" / "silero_vad.onnx",
+                Path.cwd().parent / "models" / "silero_vad.onnx",
+                Path("models/silero_vad.onnx"),
+            ]
+            for c in candidates:
+                if c is not None and c.is_file():
+                    resolved_path = c
+                    break
+
+            if resolved_path:
+                self._init_session(resolved_path)
+            else:
+                logger.warning(
+                    "Silero VAD ONNX model not found, falling back to energy heuristic",
+                    candidate=str(self.model_path),
+                )
 
     def _init_session(self, path: Path) -> None:
         """Initialize onnxruntime inference session."""

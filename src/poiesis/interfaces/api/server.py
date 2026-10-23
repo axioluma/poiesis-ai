@@ -22,6 +22,8 @@ def create_api_app(
     app_instance: Optional[PoiesisApp] = None,
     enable_voice: bool = True,
     enable_barge_in: Optional[bool] = None,
+    debug: bool = False,
+    ptt_mode: Optional[bool] = None,
 ) -> FastAPI:
     """
     Construct and configure the FastAPI application.
@@ -33,16 +35,22 @@ def create_api_app(
 
     @asynccontextmanager
     async def lifespan(api_app: FastAPI):
-        logger.info("Poiesis API server starting up...", enable_voice=enable_voice)
+        logger.info("Poiesis API server starting up...", enable_voice=enable_voice, debug=debug, ptt_mode=ptt_mode)
         if target_app and not getattr(target_app, "is_running", False):
             start_fn = getattr(target_app, "start", None)
             if start_fn:
-                res = start_fn(enable_voice=enable_voice, enable_barge_in=enable_barge_in)
+                res = start_fn(
+                    enable_voice=enable_voice,
+                    enable_barge_in=enable_barge_in,
+                    debug=debug,
+                    ptt_mode=ptt_mode,
+                )
                 if asyncio.iscoroutine(res):
                     await res
         bridge.setup_subscriptions()
         yield
         logger.info("Poiesis API server shutting down...")
+        bridge.close()
         if target_app and getattr(target_app, "is_running", False):
             shutdown_fn = getattr(target_app, "shutdown", None)
             if shutdown_fn:
@@ -91,12 +99,16 @@ def run_server(
     log_level: str = "info",
     enable_voice: bool = True,
     enable_barge_in: Optional[bool] = None,
+    debug: bool = False,
+    ptt_mode: Optional[bool] = None,
 ) -> None:
     """Run the FastAPI application with Uvicorn."""
     fastapi_app = create_api_app(
         app_instance=app_instance,
         enable_voice=enable_voice,
         enable_barge_in=enable_barge_in,
+        debug=debug,
+        ptt_mode=ptt_mode,
     )
     uvicorn.run(
         fastapi_app,
@@ -104,6 +116,7 @@ def run_server(
         port=port,
         log_level=log_level,
     )
+
 
 
 if __name__ == "__main__":

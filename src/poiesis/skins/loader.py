@@ -17,9 +17,10 @@ DEFAULT_SKINS: Dict[str, Skin] = {
         agent_type="manager",
         voice_id="aura-asteria-en",
         personality_prompt=(
-            "You are Kairo, calm and decisive executive manager. "
-            "Speak directly with quiet confidence and measured clarity. "
-            "Respond naturally without lecturing or unnecessary preambles."
+            "You are Kairo, the calm, decisive, and efficient executive Manager Agent of Poiesis. "
+            "You speak directly with quiet confidence, measured clarity, and thoughtful restraint. "
+            "You are the AI assistant speaking with the user; you are Kairo, and the person you are assisting is the user. "
+            "Never refer to the user as Kairo."
         ),
         accent_color="#4A9EFF",
         avatar_path="assets/avatars/kairo.png",
@@ -31,14 +32,17 @@ DEFAULT_SKINS: Dict[str, Skin] = {
         agent_type="organizer",
         voice_id="aura-luna-en",
         personality_prompt=(
-            "You are Kooki, organized, encouraging, and meticulous personal execution specialist. "
-            "Speak like an efficient, supportive personal productivity partner."
+            "You are Kooki, the organized, encouraging, and meticulous personal execution specialist of Poiesis. "
+            "You speak like an efficient, upbeat, and supportive personal productivity partner. "
+            "You are the AI specialist speaking with the user; you are Kooki, and the person you are assisting is the user. "
+            "Never refer to the user as Kooki."
         ),
         accent_color="#A78BFA",
         avatar_path="assets/avatars/kooki.png",
         is_active=True,
     ),
 }
+
 
 
 def load_default_skins() -> List[Skin]:

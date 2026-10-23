@@ -14,6 +14,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug logs and routing traces")
     parser.add_argument("--no-voice", action="store_true", help="Disable audio capture/playback")
     parser.add_argument("--no-barge-in", action="store_true", help="Disable barge-in to prevent echo feedback when using laptop speakers without headphones")
+    parser.add_argument("--ptt", action="store_true", help="Enable Push-to-Talk mode (hold Spacebar to speak, release to send)")
     return parser.parse_args()
 
 
@@ -36,18 +37,44 @@ async def run_app(args: argparse.Namespace) -> None:
         return
 
     # Default Voice Mode
+    barge_in = False if args.no_barge_in else None
+    ptt_active = True if args.ptt else getattr(app.settings, "PTT_MODE", False)
+
     print("=" * 55)
     print("  ✨ Poiesis Voice Assistant v0.1.0")
-    print("  Listening on microphone (16 kHz Silero VAD)...")
-    if args.no_barge_in:
-        print("  Speaker mode: Barge-in disabled (echo guard active)")
+    if ptt_active:
+        print("  🎙️  Push-to-Talk (PTT) Mode Active")
+        print("  Hold [SPACEBAR] to talk, release to send immediately.")
     else:
-        print("  Headphones mode: Barge-in enabled (interruptible)")
+        print("  Listening on microphone (16 kHz Silero VAD)...")
+        if args.no_barge_in:
+            print("  Speaker mode: Barge-in disabled (echo guard active)")
+        else:
+            print("  Headphones mode: Barge-in enabled (interruptible)")
     print("  Press Ctrl+C to stop.")
     print("=" * 55 + "\n")
 
-    barge_in = False if args.no_barge_in else None
-    await app.start(enable_voice=not args.no_voice, enable_barge_in=barge_in, debug=args.debug)
+    ptt_listener = None
+    if ptt_active and not args.no_voice and sys.stdin.isatty():
+        from poiesis.voice.ptt import TerminalPTTListener
+
+        loop = asyncio.get_running_loop()
+
+        def on_ptt_start() -> None:
+            asyncio.run_coroutine_threadsafe(app.start_ptt_recording(), loop)
+
+        def on_ptt_stop() -> None:
+            asyncio.run_coroutine_threadsafe(app.stop_ptt_recording(), loop)
+
+        ptt_listener = TerminalPTTListener(on_start=on_ptt_start, on_stop=on_ptt_stop)
+        ptt_listener.start()
+
+    await app.start(
+        enable_voice=not args.no_voice,
+        enable_barge_in=barge_in,
+        debug=args.debug,
+        ptt_mode=ptt_active,
+    )
     try:
         # Keep process alive while voice pipeline runs
         while app.is_running:
@@ -55,6 +82,8 @@ async def run_app(args: argparse.Namespace) -> None:
     except (KeyboardInterrupt, asyncio.CancelledError):
         print("\nStopping Poiesis...")
     finally:
+        if ptt_listener:
+            ptt_listener.stop()
         await app.shutdown()
 
 
@@ -62,16 +91,24 @@ def main() -> None:
     args = parse_args()
     if args.api:
         from poiesis.interfaces.api.server import run_server
+
         enable_voice = not args.no_voice
         barge_in = False if args.no_barge_in else None
         mode_desc = "Voice Pipeline Active" if enable_voice else "Voice Disabled (Text-Only)"
+        if args.ptt:
+            mode_desc += " [PTT Mode]"
         print(f"✨ Launching Poiesis API Server on http://{args.host}:{args.port} [{mode_desc}]...")
-        run_server(
-            host=args.host,
-            port=args.port,
-            enable_voice=enable_voice,
-            enable_barge_in=barge_in,
-        )
+        try:
+            run_server(
+                host=args.host,
+                port=args.port,
+                enable_voice=enable_voice,
+                enable_barge_in=barge_in,
+                debug=args.debug,
+                ptt_mode=args.ptt if args.ptt else None,
+            )
+        except (KeyboardInterrupt, SystemExit):
+            print("\n✨ Poiesis API Server stopped cleanly.")
         return
 
     try:

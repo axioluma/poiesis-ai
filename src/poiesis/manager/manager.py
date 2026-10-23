@@ -217,9 +217,8 @@ class ManagerAgent(BaseAgent):
             return path.read_text(encoding="utf-8").strip()
         return (
             "You are Kairo, the voice-first Manager Agent of Poiesis. "
-            "Respond calmly, directly, and naturally. Never lecture or claim to be an AI. "
-            "For tasks, routines, and schedules, delegate to the Organizer specialist. "
-            "For system controls, call the system tool directly."
+            "Respond calmly, directly, and naturally in 1-2 clear spoken sentences. Never lecture or claim to be an AI. "
+            "Be strictly truthful: never invent facts or assume tool outcomes. Never output internal code or tool syntax."
         )
 
     def get_organizer(self) -> Optional[BaseAgent]:
@@ -395,7 +394,7 @@ class ManagerAgent(BaseAgent):
         Synthesize the final spoken response using Manager's persona prompt (manager.txt)
         after Organizer executes tools.
         """
-        if not self.llm or not organizer_resp.tool_calls:
+        if not self.llm:
             return organizer_resp.content
 
         mgr_skin = self.skin_manager.get_active_skin("manager") if self.skin_manager else None
@@ -431,7 +430,7 @@ class ManagerAgent(BaseAgent):
         tool_history = (organizer_resp.metadata or {}).get("tool_history")
         if tool_history:
             synth_messages.extend(tool_history)
-        else:
+        elif organizer_resp.tool_calls:
             synth_messages.append(
                 Message(role=Role.ASSISTANT, content="", tool_calls=organizer_resp.tool_calls)
             )
@@ -442,14 +441,82 @@ class ManagerAgent(BaseAgent):
                     tool_call_id=organizer_resp.tool_calls[-1].id,
                 )
             )
+        else:
+            synth_messages.append(
+                Message(
+                    role=Role.ASSISTANT,
+                    content=f"[Organizer Specialist Report: {organizer_resp.content}]",
+                )
+            )
 
         try:
             synth_res = await self.llm.generate(messages=synth_messages, tools=None, context=context)
             content = (synth_res.content or "").strip()
-            return content or organizer_resp.content
+            if not content:
+                content = organizer_resp.content
+
+            return self._sanitize_voice_output(content)
         except Exception as e:
             logger.warning("Manager synthesis failed, falling back to organizer content", error=str(e))
-            return organizer_resp.content
+            return self._sanitize_voice_output(organizer_resp.content)
+
+    def _sanitize_voice_output(self, content: str) -> str:
+        """
+        Enforce strict voice-first constraints on agent spoken output:
+        1. Strip theatrical script prefixes emitted by small local LLMs ('Kairo:', 'Assistant:').
+        2. Strip markdown headers ('###'), code blocks ('```...```'), and inline backticks.
+        3. Convert markdown bullet points or numbered lists into natural spoken cadence.
+        4. Strip markdown bolding and italics (**text**, *text*).
+        5. Enforce conversational spoken length (max 2-3 sentences for voice delivery).
+        """
+        if not content:
+            return ""
+
+        text = content.strip()
+
+        # 1. Strip theatrical script prefixes
+        text = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", text, flags=re.IGNORECASE).strip()
+
+        # 2. Strip code blocks and markdown headers
+        text = re.sub(r"```[\s\S]*?```", "", text).strip()
+        text = re.sub(r"(?m)^#{1,6}\s+.*$", "", text).strip()
+        text = text.replace("`", "")
+
+        # 3. Convert markdown bullet points or numbered lists into natural spoken cadence
+        if re.search(r"(?:^|\n)\s*(?:[-*•]|\d+[\.\)])\s+", text):
+            lines = [l.strip() for l in text.splitlines() if l.strip()]
+            header = ""
+            items = []
+            for l in lines:
+                m_item = re.match(r"^(?:[-*•]|\d+[\.\)])\s+(.*)", l)
+                if m_item:
+                    cleaned_item = re.sub(r"\*{1,3}(.*?)\*{1,3}", r"\1", m_item.group(1)).rstrip(".")
+                    cleaned_item = re.sub(r"^[^:]+:\s*", "", cleaned_item).strip()
+                    if cleaned_item:
+                        items.append(cleaned_item)
+                elif not items and not header:
+                    header = l.rstrip(":")
+            if items:
+                if len(items) == 1:
+                    items_str = items[0]
+                elif len(items) == 2:
+                    items_str = f"{items[0]}, and {items[1]}"
+                else:
+                    items_str = f"{items[0]}, and {items[1]}"
+                text = f"{header}: {items_str}." if header else f"{items_str}."
+
+        # 4. Strictly voice-first: strip markdown bolding and italics
+        text = re.sub(r"\*{1,3}(.*?)\*{1,3}", r"\1", text).strip()
+
+        # 5. Clean extra whitespace & collapse multiple newlines into single spaces
+        text = re.sub(r"\s+", " ", text).strip()
+
+        # 6. Enforce conversational brevity: if output exceeds 3 sentences, keep first 2 clear sentences
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+        if len(sentences) > 3:
+            text = " ".join(sentences[:2])
+
+        return text.strip()
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:
         """
@@ -484,7 +551,47 @@ class ManagerAgent(BaseAgent):
                     await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
                 return Response(content=reply, agent_name=self.agent_type)
 
-        # 2. Check specialist mode (if currently locked into Organizer specialist mode)
+        # 2. Check for explicit switch to specialist command (TASK-027)
+        if RE_SWITCH_TO_ORGANIZER.search(user_text):
+            self.current_mode = "organizer"
+            ctx.current_agent = "organizer"
+            ctx.current_skin = org_skin_id
+            await self._publish_agent_change(
+                from_agent="manager",
+                to_agent="organizer",
+                skin_id=org_skin_id,
+                skin_name=org_skin_name,
+                accent_color=org_skin.accent_color if org_skin else None,
+            )
+            reply = f"Switched to Organizer ({org_skin_name}). How can I help with your tasks or schedule?"
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=reply)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+            return Response(content=reply, agent_name=org_skin_id)
+
+        # 3. Check for direct identity inquiry (e.g. "Who am I speaking with right now?")
+        if RE_IDENTITY_INQUIRY.search(user_text):
+            if self.current_mode == "organizer":
+                reply = (
+                    f"I'm {org_skin_name}, your voice-first Organizer Specialist in Poiesis. "
+                    f"I manage your tasks, daily routines, calendar schedules, reminders, and emails."
+                )
+                agent_name = org_skin_id
+            else:
+                reply = (
+                    f"I'm {mgr_skin_name}, your executive Manager Agent in Poiesis. "
+                    f"I coordinate your system, oversee your memory and preferences, and work closely with specialists like {org_skin_name} (Organizer) to manage your tasks and schedule."
+                )
+                agent_name = self.agent_type
+
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                asst_msg = Message(role=Role.ASSISTANT, content=reply)
+                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
+            return Response(content=reply, agent_name=agent_name)
+
+        # 4. Check specialist mode (if currently locked into Organizer specialist mode)
         if self.current_mode == "organizer":
             is_exit = await self.is_specialist_exit(message, context=ctx)
             if is_exit:
@@ -521,37 +628,6 @@ class ManagerAgent(BaseAgent):
                     tool_calls=organizer_resp.tool_calls,
                 )
 
-        # 3. Check for direct identity inquiry (e.g. "Who am I speaking with right now?")
-        if RE_IDENTITY_INQUIRY.search(user_text):
-            reply = (
-                f"I'm {mgr_skin_name}, your executive Manager Agent in Poiesis. "
-                f"I coordinate your system, oversee your memory and preferences, and work closely with specialists like {org_skin_name} (Organizer) to manage your tasks and schedule."
-            )
-            if self.conversation_store:
-                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
-                asst_msg = Message(role=Role.ASSISTANT, content=reply)
-                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
-            return Response(content=reply, agent_name=self.agent_type)
-
-        # 4. Check for explicit switch to specialist command (TASK-027)
-        if RE_SWITCH_TO_ORGANIZER.search(user_text):
-            self.current_mode = "organizer"
-            ctx.current_agent = "organizer"
-            ctx.current_skin = org_skin_id
-            await self._publish_agent_change(
-                from_agent="manager",
-                to_agent="organizer",
-                skin_id=org_skin_id,
-                skin_name=org_skin_name,
-                accent_color=org_skin.accent_color if org_skin else None,
-            )
-            reply = f"Switched to Organizer ({org_skin_name}). How can I help with your tasks or schedule?"
-            if self.conversation_store:
-                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
-                asst_msg = Message(role=Role.ASSISTANT, content=reply)
-                await self.conversation_store.save_turn(asst_msg, session_id=ctx.session_id)
-            return Response(content=reply, agent_name=org_skin_id)
-
         # 5. Check for direct time & date inquiry (< 1 ms fast-path, 100% accurate, no hallucination)
         cleaned_text = re.sub(r"[?!.,]+$", "", user_text).strip()
         time_date_reply: Optional[str] = None
@@ -583,7 +659,7 @@ class ManagerAgent(BaseAgent):
                         timestamp=datetime.now(timezone.utc).isoformat(),
                     )
                 )
-            if decision.intent == RouteIntent.ORGANIZER_DELEGATE:
+            if decision and decision.intent == RouteIntent.ORGANIZER_DELEGATE:
                 organizer = self.get_organizer()
                 if organizer:
                     logger.info("Manager delegating directly to Organizer", instruction=user_text)
@@ -612,6 +688,8 @@ class ManagerAgent(BaseAgent):
                         context=ctx,
                     )
                     ctx.metadata.pop("delegated_by_manager", None)
+                    ctx.current_agent = self.agent_type
+                    ctx.current_skin = mgr_skin_id
                     final_content = await self._synthesize_delegated_response(user_text, organizer_resp, ctx)
                     if self.conversation_store:
                         await self.conversation_store.save_turn(message, session_id=ctx.session_id)
@@ -625,7 +703,7 @@ class ManagerAgent(BaseAgent):
                         tool_calls=[tc] + (organizer_resp.tool_calls or []),
                     )
 
-            if decision.intent == RouteIntent.SYSTEM_TOOL and getattr(decision, "is_safe_direct_execution", False):
+            if decision and decision.intent == RouteIntent.SYSTEM_TOOL and getattr(decision, "is_safe_direct_execution", False):
                 resolved = self._resolve_system_tool(user_text)
                 if resolved and self.tool_registry and resolved[0] in self.tool_registry._tools:
                     tool_name, tool_args = resolved
@@ -734,7 +812,7 @@ class ManagerAgent(BaseAgent):
             if is_network_error(exc):
                 return Response(content=format_network_failure_message(), agent_name=self.agent_type)
             else:
-                return Response(content=format_llm_provider_failure_message(), agent_name=self.agent_type)
+                return Response(content=format_llm_provider_failure_message(exc), agent_name=self.agent_type)
 
         # 7. Evaluate Tool Calls & Delegation
         if llm_response.tool_calls:
@@ -751,6 +829,8 @@ class ManagerAgent(BaseAgent):
                             context=ctx,
                         )
                         ctx.metadata.pop("delegated_by_manager", None)
+                        ctx.current_agent = self.agent_type
+                        ctx.current_skin = mgr_skin_id
                         # Silent delegation incorporates the organizer's result seamlessly via Manager persona
                         final_content = await self._synthesize_delegated_response(instruction, organizer_resp, ctx)
                         if self.conversation_store:
@@ -850,11 +930,15 @@ class ManagerAgent(BaseAgent):
             if organizer:
                 logger.info("Manager executing text-based delegate_to_organizer fallback", query=user_text)
                 tc = ToolCall(id=f"call_{uuid.uuid4().hex[:8]}", name="delegate_to_organizer", arguments={"instruction": user_text})
+                ctx.metadata["delegated_by_manager"] = True
                 organizer_resp = await organizer.run(
                     Message(role=Role.USER, content=user_text),
                     context=ctx,
                 )
-                final_content = organizer_resp.content
+                ctx.metadata.pop("delegated_by_manager", None)
+                ctx.current_agent = self.agent_type
+                ctx.current_skin = mgr_skin_id
+                final_content = await self._synthesize_delegated_response(user_text, organizer_resp, ctx)
                 if self.conversation_store:
                     await self.conversation_store.save_turn(message, session_id=ctx.session_id)
                     await self.conversation_store.save_turn(
@@ -890,7 +974,7 @@ class ManagerAgent(BaseAgent):
                 )
 
         # 8. Direct Response
-        response_content = llm_response.content or "I understand."
+        response_content = self._sanitize_voice_output(llm_response.content or "I understand.")
         if self.conversation_store:
             await self.conversation_store.save_turn(message, session_id=ctx.session_id)
             await self.conversation_store.save_turn(

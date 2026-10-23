@@ -2,13 +2,14 @@
 Factory module for resolving and instantiating LLM clients based on configuration.
 Provides dynamic provider selection (Cloudflare Workers AI vs Local Ollama).
 """
-from typing import Dict, Optional, Type
+from typing import Any, Dict, Optional, Type
 from poiesis.config import LLMProvider, settings
 from poiesis.core.exceptions import LLMError
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.config import load_llm_config
 from poiesis.llm.providers.cloudflare import CloudflareLLMClient
 from poiesis.llm.providers.local import LocalLLMClient
+from poiesis.llm.providers.openrouter import OpenRouterLLMClient
 from poiesis.llm.router import LLMRouter
 from poiesis.observability.logging import get_logger
 
@@ -23,6 +24,7 @@ class LLMFactory:
         self._provider_classes: Dict[LLMProvider, Type[BaseLLMClient]] = {
             LLMProvider.CLOUDFLARE: CloudflareLLMClient,
             LLMProvider.LOCAL: LocalLLMClient,
+            LLMProvider.OPENROUTER: OpenRouterLLMClient,
             LLMProvider.MULTI_ROUTER: lambda: LLMRouter(config=load_llm_config()),  # type: ignore[dict-item]
         }
 
@@ -31,24 +33,26 @@ class LLMFactory:
         self._provider_classes[provider] = client_class
         logger.info("Registered custom LLM provider", provider=provider.value)
 
-    def get_client(self, provider: Optional[LLMProvider] = None) -> BaseLLMClient:
+    def get_client(self, provider: Optional[LLMProvider] = None, **kwargs: Any) -> BaseLLMClient:
         """
         Resolve and return the appropriate LLM client instance.
         Caches instances to avoid redundant initialization.
         
         Args:
             provider: Optional explicit provider override. Defaults to settings.LLM_PROVIDER.
+            **kwargs: Extra parameters passed to the provider constructor (e.g. model, api_key).
         """
         selected_provider = provider or settings.LLM_PROVIDER
 
         if selected_provider not in self._provider_classes:
             raise LLMError(f"Unsupported LLM provider: '{selected_provider}'. Supported: {[p.value for p in self._provider_classes]}")
 
-        provider_key = selected_provider.value
+        model_suffix = f":{kwargs.get('model')}" if kwargs.get("model") else ""
+        provider_key = f"{selected_provider.value}{model_suffix}"
         if provider_key not in self._clients:
             client_class = self._provider_classes[selected_provider]
-            logger.info("Initializing LLM client", provider=provider_key)
-            self._clients[provider_key] = client_class()
+            logger.info("Initializing LLM client", provider=selected_provider.value, kwargs=kwargs)
+            self._clients[provider_key] = client_class(**kwargs)
 
         return self._clients[provider_key]
 
@@ -79,7 +83,7 @@ class LLMFactory:
 _factory = LLMFactory()
 
 
-def get_llm_client(provider: Optional[LLMProvider] = None, wrap_firewall: bool = False) -> BaseLLMClient:
+def get_llm_client(provider: Optional[LLMProvider] = None, wrap_firewall: bool = False, **kwargs: Any) -> BaseLLMClient:
     """
     Convenience function to retrieve the configured LLM client.
     
@@ -89,7 +93,7 @@ def get_llm_client(provider: Optional[LLMProvider] = None, wrap_firewall: bool =
     """
     if wrap_firewall:
         return _factory.get_firewall_client()
-    return _factory.get_client(provider=provider)
+    return _factory.get_client(provider=provider, **kwargs)
 
 
 def get_firewall_llm_client() -> BaseLLMClient:

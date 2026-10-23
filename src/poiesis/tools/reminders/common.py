@@ -133,7 +133,7 @@ async def resolve_reminder_by_id_or_title(
     reminder_id: Optional[str] = None,
     title: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Find a reminder row by ID or case-insensitive title search."""
+    """Find a reminder row by ID or case-insensitive title search, prioritizing active reminders."""
     if reminder_id:
         cursor = await conn.execute("SELECT * FROM reminders WHERE id = ?;", (reminder_id,))
         row = await cursor.fetchone()
@@ -141,19 +141,36 @@ async def resolve_reminder_by_id_or_title(
             return dict(row)
 
     if title:
-        clean = title.strip()
-        cursor = await conn.execute("SELECT * FROM reminders WHERE LOWER(title) = LOWER(?);", (clean,))
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+        raw_clean = title.strip()
+        # Clean common user conversational prefixes
+        clean = re.sub(r"^(?:my\s+)?reminder\s+(?:to|for|about)?\s*", "", raw_clean, flags=re.IGNORECASE).strip()
+        search_terms = [clean]
+        if raw_clean != clean and raw_clean:
+            search_terms.append(raw_clean)
 
-        cursor = await conn.execute(
-            "SELECT * FROM reminders WHERE LOWER(title) LIKE ? ORDER BY remind_at ASC LIMIT 1;",
-            (f"%{clean.lower()}%",),
-        )
-        row = await cursor.fetchone()
-        if row:
-            return dict(row)
+        for term in search_terms:
+            if not term:
+                continue
+            # 1. Prioritize active (not done) reminders: closest upcoming first
+            cursor = await conn.execute(
+                "SELECT * FROM reminders WHERE is_done = 0 AND (LOWER(title) = LOWER(?) OR LOWER(title) LIKE ?) ORDER BY remind_at ASC LIMIT 1;",
+                (term, f"%{term.lower()}%"),
+            )
+            row = await cursor.fetchone()
+            if row:
+                return dict(row)
+
+        for term in search_terms:
+            if not term:
+                continue
+            # 2. Fall back to completed reminders: most recent first
+            cursor = await conn.execute(
+                "SELECT * FROM reminders WHERE LOWER(title) = LOWER(?) OR LOWER(title) LIKE ? ORDER BY is_done ASC, remind_at DESC LIMIT 1;",
+                (term, f"%{term.lower()}%"),
+            )
+            row = await cursor.fetchone()
+            if row:
+                return dict(row)
 
     return None
 

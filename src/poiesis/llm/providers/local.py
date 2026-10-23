@@ -5,13 +5,14 @@ without requiring external API keys.
 """
 import asyncio
 import json
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Type, TypeVar
 import httpx
 from pydantic import BaseModel
 from poiesis.config import settings
 from poiesis.core.context import ExecutionContext
 from poiesis.core.exceptions import LLMError, OperationCancelled
-from poiesis.core.message import Message, ToolCall
+from poiesis.core.message import Message, Role, ToolCall
 from poiesis.core.tool_registry import ToolSchema
 from poiesis.llm.client import BaseLLMClient
 from poiesis.llm.models import LLMResponse, TokenUsage
@@ -40,17 +41,19 @@ class LocalLLMClient(BaseLLMClient):
         else:
             self.endpoint_url = f"{self.base_url}/chat/completions"
 
-        if model:
+        if model and not model.startswith("@cf/"):
             self.model = model
         else:
             try:
                 from poiesis.llm.config import load_llm_config
                 cfg = load_llm_config()
-                self.model = cfg.local.model if cfg and cfg.local else "qwen2.5:1.5b"
+                cand = cfg.local.model if cfg and cfg.local else None
+                self.model = cand if cand and not cand.startswith("@cf/") else "qwen2.5:1.5b"
             except Exception:
                 self.model = "qwen2.5:1.5b"
         self.timeout = timeout
         self.transport = transport
+        self.context_size = getattr(settings, "LOCAL_LLM_CONTEXT_SIZE", 2048)
 
     def _format_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
         """Format internal Message models into OpenAI chat completion messages."""
@@ -125,12 +128,19 @@ class LocalLLMClient(BaseLLMClient):
             "model": self.model,
             "messages": self._format_messages(messages),
             "stream": False,
+            "options": {"num_ctx": self.context_size},
         }
+        if not tools:
+            # Voice conversational generation: cap at 120 tokens to guarantee low latency and concise cadence
+            payload["max_tokens"] = 120
+            payload["options"]["num_predict"] = 120
         tools_payload = self._format_tools(tools)
         if tools_payload:
             payload["tools"] = tools_payload
 
+        t_llm_start = time.perf_counter()
         response = await self._send_request(payload, stream=False)
+        llm_ms = round((time.perf_counter() - t_llm_start) * 1000, 2)
         data = response.json()
 
         choices = data.get("choices", [])
@@ -183,6 +193,16 @@ class LocalLLMClient(BaseLLMClient):
         if context is not None and hasattr(context, "record_tokens"):
             context.record_tokens(prompt=prompt_toks, completion=completion_toks, total=total_toks)
 
+        if context is not None and hasattr(context, "metadata"):
+            context.metadata.setdefault("llm_timings_ms", []).append(llm_ms)
+            context.metadata.setdefault("llm_prompts", []).append({
+                "messages": self._format_messages(messages),
+                "tools": [t.name for t in tools] if tools else None,
+                "response": content,
+                "tool_calls": [tc.model_dump() for tc in tool_calls],
+                "duration_ms": llm_ms,
+            })
+
         return LLMResponse(
             content=content,
             tool_calls=tool_calls,
@@ -204,6 +224,7 @@ class LocalLLMClient(BaseLLMClient):
             "model": self.model,
             "messages": self._format_messages(messages),
             "stream": True,
+            "options": {"num_ctx": self.context_size},
         }
 
         async with httpx.AsyncClient(timeout=self.timeout, transport=self.transport) as client:
@@ -248,12 +269,52 @@ class LocalLLMClient(BaseLLMClient):
             async with httpx.AsyncClient(timeout=10.0) as client:
                 resp = await client.post(
                     ollama_url,
-                    json={"model": self.model, "keep_alive": -1},
+                    json={
+                        "model": self.model,
+                        "keep_alive": -1,
+                        "options": {"num_ctx": self.context_size},
+                    },
                 )
                 if resp.status_code == 200:
                     logger.info("Local model preloaded into GPU VRAM for session", model=self.model)
         except Exception as exc:
             logger.debug("Could not preload local model", error=str(exc))
+
+    async def warmup(
+        self,
+        system_prompt: Optional[str] = None,
+        tools: Optional[List[ToolSchema]] = None,
+    ) -> None:
+        """
+        Pre-warm the local Ollama KV-cache by ingesting the system prompt and tools.
+        Eliminates the prompt prefill latency on the user's first conversation turn.
+        """
+        try:
+            # Ensure model is preloaded with configured context window (e.g. 2048) and keep-alive
+            await self.preload()
+
+            messages: List[Message] = []
+            if system_prompt:
+                messages.append(Message(role=Role.SYSTEM, content=system_prompt))
+            messages.append(Message(role=Role.USER, content="hello"))
+
+            payload: Dict[str, Any] = {
+                "model": self.model,
+                "messages": self._format_messages(messages),
+                "stream": False,
+                "options": {
+                    "num_ctx": self.context_size,
+                    "num_predict": 1,
+                },
+            }
+            tools_payload = self._format_tools(tools)
+            if tools_payload:
+                payload["tools"] = tools_payload
+
+            await self._send_request(payload, stream=False)
+            logger.info("Local LLM KV-cache pre-warmed successfully", model=self.model)
+        except Exception as exc:
+            logger.debug("Could not pre-warm local LLM KV-cache", error=str(exc))
 
     async def unload(self) -> None:
         """Unload model from GPU VRAM immediately on shutdown."""

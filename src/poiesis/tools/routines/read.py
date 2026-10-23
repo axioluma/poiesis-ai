@@ -232,18 +232,49 @@ class ListRoutinesTool(BaseTool):
             routines = await list_routines(active_only=validated.active_only, query=validated.query, db=self.db)
             ts = get_time_service()
             routine_dicts = []
+            formatted_list = []
             for r in routines:
                 rd = r.model_dump(mode="json")
                 if r.next_run_at:
                     local_next = ts.from_utc(r.next_run_at)
                     rd["next_run_local"] = local_next.strftime("%b %d at %I:%M %p").replace(" 0", " ")
                 routine_dicts.append(rd)
+
+                time_str = ""
+                h_match = re.search(r"BYHOUR=(\d+)", r.recurrence_rule or "", re.IGNORECASE)
+                m_match = re.search(r"BYMINUTE=(\d+)", r.recurrence_rule or "", re.IGNORECASE)
+                if h_match:
+                    h = int(h_match.group(1))
+                    m = int(m_match.group(1)) if m_match else 0
+                    ampm = "AM" if h < 12 else "PM"
+                    h_12 = h if 1 <= h <= 12 else (h - 12 if h > 12 else 12)
+                    time_str = f" at {h_12}:{m:02d} {ampm}" if m else f" at {h_12} {ampm}"
+                freq_str = "daily"
+                if "BYDAY=MO,TU,WE,TH,FR" in (r.recurrence_rule or "").upper() or "WEEKDAY" in (r.recurrence_rule or "").upper():
+                    freq_str = "every weekday"
+                elif "WEEKLY" in (r.recurrence_rule or "").upper():
+                    freq_str = "weekly"
+                elif "MONTHLY" in (r.recurrence_rule or "").upper():
+                    freq_str = "monthly"
+                status_str = "" if r.is_active else " (paused)"
+                formatted_list.append(f"{r.title}{status_str} {freq_str}{time_str}".strip())
+
+            if routines:
+                summary = ", ".join(formatted_list)
+                routine_word = "routine" if len(routines) == 1 else "routines"
+                msg = f"You have {len(routines)} active {routine_word}: {summary}."
+            else:
+                summary = "No active routines."
+                msg = "You don't have any active routines set up."
+
             return ToolResult(
                 status="success",
                 data={
                     "routines": routine_dicts,
                     "count": len(routines),
-                    "message": f"Found {len(routines)} routines.",
+                    "summary": summary,
+                    "spoken_message": msg,
+                    "message": msg,
                 },
             )
         except Exception as exc:
