@@ -11,6 +11,7 @@ class Event(BaseModel):
     """Base event published to the internal event bus."""
     event_id: str = Field(default_factory=lambda: str(uuid4()))
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    turn_id: Optional[str] = None
 
 
 # --- Voice & Audio Events ---

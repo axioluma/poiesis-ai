@@ -83,8 +83,14 @@ async def run_app(args: argparse.Namespace) -> None:
         print("\nStopping Poiesis...")
     finally:
         if ptt_listener:
-            ptt_listener.stop()
-        await app.shutdown()
+            try:
+                ptt_listener.stop()
+            except Exception:
+                pass
+        try:
+            await asyncio.shield(app.shutdown())
+        except (KeyboardInterrupt, asyncio.CancelledError, Exception):
+            pass
 
 
 def main() -> None:

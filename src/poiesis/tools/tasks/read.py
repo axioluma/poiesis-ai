@@ -303,21 +303,38 @@ class ListTasksTool(BaseTool):
             note_str = f" ({', '.join(status_notes)})" if status_notes else ""
 
             task_summaries = []
+            spoken_items = []
             for t_dict in task_dicts:
+                title = t_dict.get("title", "Untitled")
                 details = []
                 if t_dict.get("due_date_local"):
                     details.append(f"due {t_dict['due_date_local']}")
                 if t_dict.get("priority") and t_dict["priority"] not in ("none", "normal"):
-                    details.append(f"priority: {t_dict['priority']}")
+                    details.append(f"{t_dict['priority']} priority")
                 if t_dict.get("flag") == "overdue":
                     details.append("OVERDUE")
                 elif t_dict.get("flag") == "due_today":
                     details.append("due today")
                 detail_str = f" ({', '.join(details)})" if details else ""
-                task_summaries.append(f"'{t_dict['title']}'{detail_str}")
+                task_summaries.append(f"Task: \"{title}\"{detail_str}")
+
+                parts = [f"\"{title}\""]
+                if t_dict.get("priority") and t_dict["priority"] not in ("none", "normal"):
+                    parts.append(f"({t_dict['priority']} priority)")
+                if t_dict.get("due_date_local"):
+                    parts.append(f"due {t_dict['due_date_local']}")
+                spoken_items.append(" ".join(parts))
 
             summary = "; ".join(task_summaries) if task_summaries else "No tasks found."
             msg = f"Found {len(tasks)} tasks{note_str}: {summary}." if tasks else "No tasks found."
+
+            spoken_summary = ""
+            if tasks:
+                if len(spoken_items) == 1:
+                    spoken_summary = f"You have 1 active task: {spoken_items[0]}."
+                else:
+                    items_joined = ", and ".join(spoken_items) if len(spoken_items) == 2 else (", ".join(spoken_items[:-1]) + f", and {spoken_items[-1]}")
+                    spoken_summary = f"You have {len(tasks)} active tasks: {items_joined}."
 
             return ToolResult(
                 status="success",
@@ -328,6 +345,7 @@ class ListTasksTool(BaseTool):
                     "due_today_count": due_today_count,
                     "summary": summary,
                     "message": msg,
+                    "spoken_message": spoken_summary or msg,
                 },
             )
         except Exception as exc:

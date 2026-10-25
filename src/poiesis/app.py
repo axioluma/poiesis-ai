@@ -9,6 +9,7 @@ from typing import AsyncIterator, Optional, Union
 from poiesis.agents.organizer.agent import OrganizerAgent
 from poiesis.classifier import (
     FastInterruptDetector,
+    FillerChoice,
     IntentAction,
     OfficialLayaAdapter,
     RouteChoice,
@@ -250,7 +251,7 @@ class PoiesisApp:
             playback = AudioPlayback()
 
             barge_in = enable_barge_in if enable_barge_in is not None else self.settings.ENABLE_BARGE_IN
-            active_ptt = ptt_mode if ptt_mode is not None else getattr(self.settings, "PTT_MODE", False)
+            active_ptt = ptt_mode if ptt_mode is not None else getattr(self.settings, "VOICE_PTT_MODE", False)
 
             self.voice_pipeline = VoicePipeline(
                 capture=capture,
@@ -262,6 +263,9 @@ class PoiesisApp:
                 event_bus=self.event_bus,
                 message_handler=self.stream_voice_turn,
                 enable_barge_in=barge_in,
+                enable_vocal_backchannels=getattr(self.settings, "ENABLE_VOCAL_BACKCHANNELS", True),
+                enable_contextual_fillers=getattr(self.settings, "ENABLE_CONTEXTUAL_FILLERS", True),
+                enable_aec=getattr(self.settings, "ENABLE_AEC", True),
                 skin_manager=self.skin_manager,
                 debug=debug,
                 ptt_mode=active_ptt,
@@ -344,40 +348,24 @@ class PoiesisApp:
 
     async def shutdown(self) -> None:
         """
-        Graceful shutdown in reverse order:
-        1. Stop scheduler
-        2. Stop voice pipeline & audio streams
-        3. Stop memory sync
-        4. Disconnect database
-        5. Clear registries & event bus
+        Graceful shutdown:
+        1. Always unload local LLM from GPU VRAM and purge PyTorch CUDA cache.
+        2. Close Laya classifier.
+        3. Stop voice pipeline, scheduler, memory sync, and database.
+        4. Clear registries and event bus.
         """
-        if not self.is_running:
-            return
-
         logger.info("Initiating graceful shutdown...")
 
-        # 1. Stop scheduler
-        await self.scheduler.stop()
-
-        # 2. Stop voice pipeline
-        if self.voice_pipeline:
-            await self.voice_pipeline.stop()
-            self.voice_pipeline = None
-
-        # 3. Stop memory sync
-        await self.memory.stop()
-
-        # 4. Disconnect database
-        await self.db.disconnect()
-
-        # 4.5 Unload local LLM from GPU VRAM
+        # 1. Unload local LLM from GPU VRAM
         if self.llm and hasattr(self.llm, "unload"):
             try:
-                await self.llm.unload()
+                await asyncio.shield(self.llm.unload())
             except Exception as e:
-                logger.debug("LLM unload skipped", error=str(e))
+                logger.debug("LLM unload failed during shutdown", error=str(e))
+                if hasattr(self.llm, "unload_sync"):
+                    self.llm.unload_sync()
 
-        # 4.6 Close Laya adapter and clean GPU VRAM cache
+        # 2. Close Laya adapter and clear GPU VRAM cache
         if hasattr(self, "_laya_adapter") and self._laya_adapter and hasattr(self._laya_adapter, "close"):
             try:
                 self._laya_adapter.close()
@@ -390,7 +378,33 @@ class PoiesisApp:
         except Exception:
             pass
 
-        # 5. Clear event bus and registries
+        # 3. Stop scheduler
+        try:
+            await self.scheduler.stop()
+        except Exception as e:
+            logger.debug("Scheduler stop error", error=str(e))
+
+        # 4. Stop voice pipeline
+        if self.voice_pipeline:
+            try:
+                await self.voice_pipeline.stop()
+            except Exception as e:
+                logger.debug("Voice pipeline stop error", error=str(e))
+            self.voice_pipeline = None
+
+        # 5. Stop memory sync
+        try:
+            await self.memory.stop()
+        except Exception as e:
+            logger.debug("Memory stop error", error=str(e))
+
+        # 6. Disconnect database
+        try:
+            await self.db.disconnect()
+        except Exception as e:
+            logger.debug("Database disconnect error", error=str(e))
+
+        # 7. Clear event bus and registries
         self.event_bus.clear()
         self.agent_registry.clear()
         self.tool_registry.clear()
@@ -469,6 +483,29 @@ class PoiesisApp:
                     conf=round(decision.route_confidence, 2),
                     latency_ms=laya_ms,
                 )
+
+                # Trigger thinking filler or vocal backchannel for non-direct agent operations
+                if (
+                    self.voice_pipeline
+                    and hasattr(self.voice_pipeline, "filler_manager")
+                    and self.voice_pipeline.filler_manager
+                    and decision.filler_action != FillerChoice.NONE
+                    and not self._policy_engine.can_execute_direct(decision)
+                ):
+                    voice_id = None
+                    if self.skin_manager:
+                        skin = self.skin_manager.get_active_skin(ctx.current_agent)
+                        if skin:
+                            voice_id = skin.voice_id
+                    asyncio.create_task(
+                        self.voice_pipeline.filler_manager.handle_laya_filler(
+                            decision.filler_action,
+                            action_name=decision.action.value,
+                            turn_id=ctx.request_id,
+                            voice_id=voice_id,
+                        )
+                    )
+
                 if self._policy_engine.can_execute_direct(decision):
                     import re
                     content_lower = msg.content.lower().strip()

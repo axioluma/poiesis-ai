@@ -66,6 +66,22 @@ class Settings(BaseSettings):
         default=True,
         description="Enable user interruption during playback. Set to False when using open speakers without headphones to prevent acoustic echo self-interruption.",
     )
+    ENABLE_VOCAL_BACKCHANNELS: bool = Field(
+        default=True,
+        description="Enable sub-50ms natural human vocal backchannels ('Mm-hmm', 'Yeah') during reasoning delays.",
+    )
+    ENABLE_CONTEXTUAL_FILLERS: bool = Field(
+        default=True,
+        description="Enable dynamic thinking fillers driven by Laya classification decision.",
+    )
+    ENABLE_AEC: bool = Field(
+        default=True,
+        description="Enable Acoustic Echo Cancellation for hands-free laptop speaker use.",
+    )
+    VOICE_PTT_MODE: bool = Field(
+        default=False,
+        description="Enable Push-to-Talk (PTT) mode (hold Spacebar to speak, release to send).",
+    )
     STT_ENDPOINTING_MS: int = Field(
         default=300,
         description="Silence duration in ms before Deepgram finalizes utterance (empirical benchmark winner: 300ms)",

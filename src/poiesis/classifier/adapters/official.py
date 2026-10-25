@@ -532,12 +532,32 @@ class OfficialLayaAdapter:
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-        # Filler logic
+        # Filler selection
         filler = FillerChoice.NONE
-        if route == RouteChoice.KOOKI_ORGANIZER and action in [
+        organizer_thinking_actions = {
             IntentAction.SEARCH_EMAIL,
+            IntentAction.READ_EMAIL,
+            IntentAction.SEND_EMAIL,
             IntentAction.GET_CALENDAR,
-        ]:
+            IntentAction.CREATE_EVENT,
+            IntentAction.UPDATE_EVENT,
+            IntentAction.FIND_AVAILABILITY,
+            IntentAction.LIST_TASKS,
+            IntentAction.CREATE_TASK,
+            IntentAction.UPDATE_TASK,
+            IntentAction.COMPLETE_TASK,
+            IntentAction.DELETE_TASK,
+            IntentAction.LIST_REMINDERS,
+            IntentAction.CREATE_REMINDER,
+            IntentAction.DELETE_REMINDER,
+            IntentAction.LIST_ROUTINES,
+            IntentAction.CREATE_ROUTINE,
+            IntentAction.SYSTEM_STATUS,
+            IntentAction.MEMORY_RECALL,
+        }
+        if route == RouteChoice.KOOKI_ORGANIZER and action in organizer_thinking_actions:
+            filler = FillerChoice.THINKING_FILLER
+        elif route == RouteChoice.MEMORY_RECALL:
             filler = FillerChoice.THINKING_FILLER
 
         route_probs = [
@@ -720,10 +740,30 @@ class OfficialLayaAdapter:
 
             # Filler selection
             filler = FillerChoice.NONE
-            if route_enum == RouteChoice.KOOKI_ORGANIZER and action_enum in [
+            organizer_thinking_actions = {
                 IntentAction.SEARCH_EMAIL,
+                IntentAction.READ_EMAIL,
+                IntentAction.SEND_EMAIL,
                 IntentAction.GET_CALENDAR,
-            ]:
+                IntentAction.CREATE_EVENT,
+                IntentAction.UPDATE_EVENT,
+                IntentAction.FIND_AVAILABILITY,
+                IntentAction.LIST_TASKS,
+                IntentAction.CREATE_TASK,
+                IntentAction.UPDATE_TASK,
+                IntentAction.COMPLETE_TASK,
+                IntentAction.DELETE_TASK,
+                IntentAction.LIST_REMINDERS,
+                IntentAction.CREATE_REMINDER,
+                IntentAction.DELETE_REMINDER,
+                IntentAction.LIST_ROUTINES,
+                IntentAction.CREATE_ROUTINE,
+                IntentAction.SYSTEM_STATUS,
+                IntentAction.MEMORY_RECALL,
+            }
+            if route_enum == RouteChoice.KOOKI_ORGANIZER and action_enum in organizer_thinking_actions:
+                filler = FillerChoice.THINKING_FILLER
+            elif route_enum == RouteChoice.MEMORY_RECALL:
                 filler = FillerChoice.THINKING_FILLER
 
             # Route distribution and entropy

@@ -264,6 +264,11 @@ class MemoryService:
             )
         return [Memory.from_sqlite_row(row) for row in rows]
 
+    async def get_all_memories(self, category: Optional[Any] = None, limit: int = 50) -> List[Memory]:
+        """Retrieve stored memories (alias for list_by_category for API compatibility)."""
+        cat_str = category.value if hasattr(category, "value") else str(category) if category else None
+        return await self.list_by_category(category=cat_str, limit=limit)
+
     async def delete_by_description(self, description: str, similarity_threshold: float = 0.3) -> Optional[Memory]:
         """
         Find and delete a memory based on natural language description.

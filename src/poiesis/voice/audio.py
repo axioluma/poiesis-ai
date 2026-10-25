@@ -41,6 +41,11 @@ class AudioCapture:
         self._queue: Optional[asyncio.Queue[bytes]] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_running = False
+        self._echo_canceller: Optional[Any] = None
+
+    def set_echo_canceller(self, canceller: Optional[Any]) -> None:
+        """Register an AcousticEchoCanceller instance for acoustic bleed suppression."""
+        self._echo_canceller = canceller
 
     def _enqueue_chunk(self, raw_bytes: bytes) -> None:
         """Enqueue frame, dropping oldest frame if buffer is full to prevent audio latency drift."""
@@ -72,6 +77,8 @@ class AudioCapture:
 
         try:
             raw_bytes = indata.tobytes()
+            if self._echo_canceller is not None:
+                raw_bytes = self._echo_canceller.process_mic_capture(raw_bytes)
             self._loop.call_soon_threadsafe(self._enqueue_chunk, raw_bytes)
         except (RuntimeError, Exception):
             pass
@@ -170,6 +177,11 @@ class AudioPlayback:
         self._is_playing = False
         self._stop_requested = False
         self._buffer = bytearray()
+        self._reference_callback: Optional[Any] = None
+
+    def set_reference_callback(self, callback: Optional[Any]) -> None:
+        """Register a callback (e.g. AEC reference tap) invoked as chunks are sent to speakers."""
+        self._reference_callback = callback
 
     def _playback_callback(
         self,
@@ -209,6 +221,11 @@ class AudioPlayback:
             chunk_to_play = bytes(self._buffer[:expected_bytes])
             del self._buffer[:expected_bytes]
             outdata[:] = np.frombuffer(chunk_to_play, dtype=DTYPE).reshape(-1, self.channels)
+            if self._reference_callback is not None:
+                try:
+                    self._reference_callback(chunk_to_play)
+                except Exception:
+                    pass
         elif len(self._buffer) > 0:
             avail = len(self._buffer) - (len(self._buffer) % (self.channels * 2))
             if avail > 0:
@@ -217,6 +234,11 @@ class AudioPlayback:
                 samples = np.frombuffer(chunk_to_play, dtype=DTYPE).reshape(-1, self.channels)
                 outdata[:len(samples)] = samples
                 outdata[len(samples):].fill(0)
+                if self._reference_callback is not None:
+                    try:
+                        self._reference_callback(chunk_to_play)
+                    except Exception:
+                        pass
             else:
                 outdata.fill(0)
         else:
@@ -256,6 +278,16 @@ class AudioPlayback:
             return
         # put_nowait is safe from the asyncio thread; queue is unbounded
         self._queue.put_nowait(audio_data)
+
+    async def play_raw_pcm(self, pcm_data: bytes) -> None:
+        """
+        Immediately enqueue raw PCM audio bytes to the speaker stream.
+        Used for sub-50ms vocal backchannels and instant conversational cues.
+        """
+        if not self._is_playing:
+            await self.start()
+        self.reset()
+        await self.write(pcm_data)
 
     def stop(self) -> None:
         """

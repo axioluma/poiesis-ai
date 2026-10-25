@@ -396,7 +396,11 @@ async def list_memories(
             pass
 
     try:
-        memories = await app_inst.memory.get_all_memories(category=cat_enum, limit=limit)
+        cat_str = cat_enum.value if cat_enum else (category.lower().strip() if category else None)
+        if hasattr(app_inst.memory, "list_by_category"):
+            memories = await app_inst.memory.list_by_category(category=cat_str, limit=limit)
+        else:
+            memories = await app_inst.memory.get_all_memories(category=cat_str, limit=limit)
         items = [
             MemoryItem(
                 id=m.id,

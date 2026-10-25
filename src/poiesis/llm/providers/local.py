@@ -4,9 +4,11 @@ Connects to local OpenAI-compatible endpoints (e.g. Ollama, LM Studio, vLLM)
 without requiring external API keys.
 """
 import asyncio
+import atexit
 import json
 import time
 from typing import Any, AsyncIterator, Dict, List, Optional, Type, TypeVar
+import urllib.request
 import httpx
 from pydantic import BaseModel
 from poiesis.config import settings
@@ -54,6 +56,7 @@ class LocalLLMClient(BaseLLMClient):
         self.timeout = timeout
         self.transport = transport
         self.context_size = getattr(settings, "LOCAL_LLM_CONTEXT_SIZE", 2048)
+        atexit.register(self.unload_sync)
 
     def _format_messages(self, messages: List[Message]) -> List[Dict[str, Any]]:
         """Format internal Message models into OpenAI chat completion messages."""
@@ -316,6 +319,23 @@ class LocalLLMClient(BaseLLMClient):
         except Exception as exc:
             logger.debug("Could not pre-warm local LLM KV-cache", error=str(exc))
 
+    def unload_sync(self) -> None:
+        """Synchronously unload model from GPU VRAM for process exit/atexit."""
+        try:
+            ollama_url = f"{self.base_url.replace('/v1', '')}/api/generate"
+            payload = json.dumps({"model": self.model, "keep_alive": 0}).encode("utf-8")
+            req = urllib.request.Request(
+                ollama_url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=3.0):
+                pass
+            logger.info("Local model synchronously unloaded from GPU VRAM", model=self.model)
+        except Exception:
+            pass
+
     async def unload(self) -> None:
         """Unload model from GPU VRAM immediately on shutdown."""
         try:
@@ -327,7 +347,8 @@ class LocalLLMClient(BaseLLMClient):
                 )
                 logger.info("Local model unloaded from GPU VRAM", model=self.model)
         except Exception as exc:
-            logger.debug("Could not unload local model", error=str(exc))
+            logger.debug("Could not asynchronously unload local model, using sync fallback", error=str(exc))
+            self.unload_sync()
 
     async def generate_structured(
         self,
