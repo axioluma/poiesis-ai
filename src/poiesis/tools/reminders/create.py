@@ -108,6 +108,12 @@ async def create_reminder(
     )
 
     async with active_db.transaction() as conn:
+        # Supersede / expire any past stale reminders with the same title so duplicate records do not linger
+        now_iso = datetime.now(timezone.utc).isoformat()
+        await conn.execute(
+            "UPDATE reminders SET is_done = 1 WHERE is_done = 0 AND is_recurring = 0 AND LOWER(title) = LOWER(?) AND datetime(remind_at) <= datetime(?);",
+            (reminder.title, now_iso),
+        )
         await conn.execute(query, params)
         await sync_reminder_scheduler_job(
             conn,

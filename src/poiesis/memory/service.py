@@ -245,6 +245,14 @@ class MemoryService:
             except Exception as exc:
                 logger.warning("Failed to delete memory from vector store", error=str(exc))
 
+    async def delete_memory(self, memory_id: str) -> bool:
+        """Delete a memory record by ID, returning True if existed, False if not found."""
+        row = await self.db.fetch_one("SELECT id FROM memories WHERE id = ?", (memory_id,))
+        if not row:
+            return False
+        await self.delete(memory_id)
+        return True
+
     async def list_by_category(self, category: Optional[str] = None, limit: int = 50) -> List[Memory]:
         """List stored memories, optionally filtered by category."""
         from poiesis.memory.models import MemoryCategory

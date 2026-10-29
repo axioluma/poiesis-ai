@@ -325,6 +325,18 @@ class PoiesisApp:
             except Exception as e:
                 logger.debug("LLM KV-cache warmup skipped", error=str(e))
 
+        # 5. Pre-warm contextual thinking fillers in RAM for instant playback (<2ms)
+        if self.voice_pipeline and hasattr(self.voice_pipeline, "filler_manager") and self.voice_pipeline.filler_manager and self.tts:
+            try:
+                mgr_voice_id = None
+                if self.skin_manager:
+                    skin = self.skin_manager.get_active_skin("manager")
+                    if skin:
+                        mgr_voice_id = skin.voice_id
+                await self.voice_pipeline.filler_manager.prewarm_fillers(self.tts, voice_id=mgr_voice_id)
+            except Exception as e:
+                logger.debug("Filler prewarm skipped", error=str(e))
+
         elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
         logger.info("Subsystem pre-warming complete", elapsed_ms=elapsed_ms)
 

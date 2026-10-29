@@ -381,6 +381,7 @@ async def set_llm_config(req: LLMConfigRequest, request: Request) -> LLMConfigRe
 @router.get("/memory", response_model=MemoryListResponse, tags=["Memory"])
 async def list_memories(
     request: Request,
+    query: Optional[str] = Query(default=None, description="Optional search query filter"),
     category: Optional[str] = Query(default=None, description="Optional filter by memory category"),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> MemoryListResponse:
@@ -397,7 +398,16 @@ async def list_memories(
 
     try:
         cat_str = cat_enum.value if cat_enum else (category.lower().strip() if category else None)
-        if hasattr(app_inst.memory, "list_by_category"):
+        if query and query.strip():
+            if hasattr(app_inst.memory, "search"):
+                memories = await app_inst.memory.search(
+                    query=query.strip(),
+                    categories=[cat_str] if cat_str else None,
+                    limit=limit,
+                )
+            else:
+                memories = await app_inst.memory.list_by_category(category=cat_str, limit=limit)
+        elif hasattr(app_inst.memory, "list_by_category"):
             memories = await app_inst.memory.list_by_category(category=cat_str, limit=limit)
         else:
             memories = await app_inst.memory.get_all_memories(category=cat_str, limit=limit)
@@ -405,7 +415,7 @@ async def list_memories(
             MemoryItem(
                 id=m.id,
                 content=m.content,
-                category=m.category.value,
+                category=m.category.value if hasattr(m.category, "value") else str(m.category),
                 created_at=m.created_at.isoformat() if hasattr(m, "created_at") and m.created_at else "",
             )
             for m in memories
@@ -423,7 +433,13 @@ async def delete_memory_by_id(memory_id: str, request: Request) -> dict:
     """
     app_inst = request.app.state.poiesis_app
     try:
-        success = await app_inst.memory.delete_memory(memory_id)
+        if hasattr(app_inst.memory, "delete_memory"):
+            success = await app_inst.memory.delete_memory(memory_id)
+        elif hasattr(app_inst.memory, "delete"):
+            await app_inst.memory.delete(memory_id)
+            success = True
+        else:
+            success = False
         if not success:
             raise HTTPException(status_code=404, detail="Memory not found.")
         return {"status": "ok", "deleted_id": memory_id}

@@ -315,6 +315,9 @@ class OrganizerAgent(BaseAgent):
         # Strip theatrical script prefixes emitted by small local LLMs (e.g. "Kairo: ...", "Kooki: ...")
         content = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", content, flags=re.IGNORECASE).strip()
 
+        # Strip pseudo-markdown list headers (e.g. "Active Tasks::", "Tasks:", "Reminders::")
+        content = re.sub(r"^(?:active\s+)?(?:tasks|reminders|events|schedule|routines):+[\s\n]*", "", content, flags=re.IGNORECASE).strip()
+
         return content
 
     async def run(self, message: Message, context: Optional[ExecutionContext] = None) -> Response:

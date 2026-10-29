@@ -633,7 +633,12 @@ class PoiesisScheduler:
             "meetings_checked": 0,
         }
 
+        # Clean up any past expired one-time reminders in SQLite (lifecycle garbage collection)
         async with self.db.transaction() as conn:
+            await conn.execute(
+                "UPDATE reminders SET is_done = 1 WHERE is_done = 0 AND is_recurring = 0 AND datetime(remind_at) < datetime(?);",
+                (now_utc.isoformat(),),
+            )
             cursor = await conn.execute(
                 "SELECT * FROM scheduler_jobs WHERE status = 'active' ORDER BY trigger_at ASC;"
             )
@@ -672,6 +677,7 @@ class PoiesisScheduler:
                         # Stale (> 2 hours): skip and mark completed
                         async with self.db.transaction() as conn:
                             await conn.execute("UPDATE scheduler_jobs SET status = 'completed' WHERE id = ?;", (job_id,))
+                            await conn.execute("UPDATE reminders SET is_done = 1 WHERE id = ?;", (entity_id,))
                         summary["missed_skipped_stale"] += 1
                 else:
                     # Recurring reminder: notify if < 2 hours, then compute next run

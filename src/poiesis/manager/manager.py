@@ -394,8 +394,41 @@ class ManagerAgent(BaseAgent):
         Synthesize the final spoken response using Manager's persona prompt (manager.txt)
         after Organizer executes tools.
         """
-        if not self.llm:
-            return organizer_resp.content
+        org_content = (organizer_resp.content or "").strip()
+        if not self.llm or not org_content:
+            return self._sanitize_voice_output(org_content)
+
+        # Fast path (Option A - Unified Manager Voice):
+        # If Organizer already produced natural conversational speech (e.g. from a verified tool
+        # spoken_message template), directly deliver it in Manager's voice.
+        # This completely eliminates 8-11s of redundant LLM generation and prevents 1.5B list hallucinations.
+        is_raw_data = org_content.startswith("{") or org_content.startswith("[") or org_content.startswith("```")
+        if not is_raw_data:
+            conversational_starters = (
+                "you have",
+                "you don't have",
+                "your active",
+                "today,",
+                "found ",
+                "reminder",
+                "event",
+                "task",
+                "routine",
+                "schedule",
+                "i've ",
+                "i have",
+                "no ",
+                "there are",
+                "the reminder",
+                "the task",
+                "the event",
+                "alright",
+                "sure",
+            )
+            lower_content = org_content.lower()
+            if any(lower_content.startswith(starter) for starter in conversational_starters) or len(org_content.split()) < 35:
+                logger.info("Manager adopting Organizer verified spoken response directly", response=org_content[:80])
+                return self._sanitize_voice_output(org_content)
 
         mgr_skin = self.skin_manager.get_active_skin("manager") if self.skin_manager else None
         temporal_ctx = get_time_service().get_temporal_context_prompt()
@@ -476,6 +509,9 @@ class ManagerAgent(BaseAgent):
 
         # 1. Strip theatrical script prefixes
         text = re.sub(r"^(?:kairo|kooki|manager|organizer|assistant):\s*", "", text, flags=re.IGNORECASE).strip()
+
+        # 1b. Strip pseudo-markdown list headers (e.g. "Active Tasks::", "Tasks:", "Reminders::")
+        text = re.sub(r"^(?:active\s+)?(?:tasks|reminders|events|schedule|routines):+[\s\n]*", "", text, flags=re.IGNORECASE).strip()
 
         # 2. Strip code blocks and markdown headers
         text = re.sub(r"```[\s\S]*?```", "", text).strip()

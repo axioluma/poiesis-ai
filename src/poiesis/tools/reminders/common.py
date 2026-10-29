@@ -148,22 +148,36 @@ async def resolve_reminder_by_id_or_title(
         if raw_clean != clean and raw_clean:
             search_terms.append(raw_clean)
 
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        # 1. First, search for active upcoming reminders (future remind_at, nearest first)
         for term in search_terms:
             if not term:
                 continue
-            # 1. Prioritize active (not done) reminders: closest upcoming first
             cursor = await conn.execute(
-                "SELECT * FROM reminders WHERE is_done = 0 AND (LOWER(title) = LOWER(?) OR LOWER(title) LIKE ?) ORDER BY remind_at ASC LIMIT 1;",
+                "SELECT * FROM reminders WHERE is_done = 0 AND datetime(remind_at) >= datetime(?) AND (LOWER(title) = LOWER(?) OR LOWER(title) LIKE ?) ORDER BY remind_at ASC LIMIT 1;",
+                (now_iso, term, f"%{term.lower()}%"),
+            )
+            row = await cursor.fetchone()
+            if row:
+                return dict(row)
+
+        # 2. Next, check any active uncompleted reminder (latest created first)
+        for term in search_terms:
+            if not term:
+                continue
+            cursor = await conn.execute(
+                "SELECT * FROM reminders WHERE is_done = 0 AND (LOWER(title) = LOWER(?) OR LOWER(title) LIKE ?) ORDER BY created_at DESC LIMIT 1;",
                 (term, f"%{term.lower()}%"),
             )
             row = await cursor.fetchone()
             if row:
                 return dict(row)
 
+        # 3. Fall back to completed reminders (most recent first)
         for term in search_terms:
             if not term:
                 continue
-            # 2. Fall back to completed reminders: most recent first
             cursor = await conn.execute(
                 "SELECT * FROM reminders WHERE LOWER(title) = LOWER(?) OR LOWER(title) LIKE ? ORDER BY is_done ASC, remind_at DESC LIMIT 1;",
                 (term, f"%{term.lower()}%"),
