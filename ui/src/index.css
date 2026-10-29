@@ -5,7 +5,51 @@
 :root {
   color-scheme: dark;
 
-  /* Default CSS Variables (Kairo Cyan Skin) */
+  /* Poiesis Phase 1 Base Palette */
+  --p-void: #080909;
+  --p-graphite: #111312;
+  --p-steel: #1b1e1b;
+  --p-frame: #343a34;
+  --p-frame-muted: #252925;
+
+  /* Poiesis Phase 1 Typography Colors */
+  --p-text: #e5e7e0;
+  --p-text-secondary: #a6aba2;
+  --p-text-muted: #7c847a;
+
+  /* Poiesis Phase 1 Signal Accents */
+  --p-signal: #e5c84b;
+  --p-signal-bright: #f2f000;
+  --p-signal-ink: #17170d;
+
+  /* Poiesis Phase 1 Agent Identity & Semantic Status */
+  --p-kairo: #0ea5e9;
+  --p-success: #63b783;
+  --p-warning: #e5a84b;
+  --p-error: #d65a55;
+
+  /* Font Roles */
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, monospace;
+
+  /* Geometry & Spacing */
+  --p-border-width: 1px;
+  --p-frame-cut: 10px;
+  --p-frame-cut-small: 5px;
+
+  --p-space-1: 4px;
+  --p-space-2: 8px;
+  --p-space-3: 12px;
+  --p-space-4: 16px;
+  --p-space-5: 24px;
+  --p-space-6: 32px;
+  --p-focus-ring: 2px;
+
+  --p-motion-fast: 180ms;
+  --p-motion-standard: 260ms;
+
+  /* Default CSS Variables (Backwards compatibility) */
   --hud-accent: #0ea5e9;
   --hud-accent-rgb: 14, 165, 233;
   --hud-accent-glow: rgba(14, 165, 233, 0.4);
@@ -18,23 +62,24 @@
   --hud-text-accent: #38bdf8;
 
   /* Glass Surface Palette */
-  --hud-glass-bg: rgba(15, 23, 42, 0.82);
-  --hud-glass-border: rgba(255, 255, 255, 0.12);
-  --hud-glass-blur: 20px;
-  --hud-glass-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.6);
+  --hud-glass-bg: rgba(17, 19, 18, 0.94);
+  --hud-glass-border: rgba(52, 58, 52, 0.8);
+  --hud-glass-blur: 16px;
+  --hud-glass-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.8);
 
   /* Inner Elements */
-  --hud-capsule-bg: rgba(15, 23, 42, 0.85);
-  --hud-pill-bg: rgba(30, 41, 59, 0.6);
-  --hud-pill-border: rgba(255, 255, 255, 0.08);
-  --hud-header-bg: rgba(15, 23, 42, 0.65);
-  --hud-input-bg: rgba(15, 23, 42, 0.85);
+  --hud-capsule-bg: rgba(17, 19, 18, 0.92);
+  --hud-pill-bg: rgba(27, 30, 27, 0.8);
+  --hud-pill-border: rgba(52, 58, 52, 0.6);
+  --hud-header-bg: rgba(17, 19, 18, 0.85);
+  --hud-input-bg: rgba(17, 19, 18, 0.9);
 
   /* Typography */
-  --hud-text-primary: #f8fafc;
-  --hud-text-secondary: #94a3b8;
-  --hud-text-muted: #64748b;
+  --hud-text-primary: #e5e7e0;
+  --hud-text-secondary: #a6aba2;
+  --hud-text-muted: #7c847a;
 }
+
 
 /* Kairo Skin Theme */
 [data-skin="kairo"], .theme-kairo {
@@ -307,6 +352,77 @@ body {
 .animate-banner-slide {
   animation: banner-slide 2.8s ease-in-out forwards;
 }
+
+/* --- Poiesis Phase 1 Frame System & Utilities --- */
+.p-bg-void {
+  background-color: var(--p-void);
+}
+
+.p-bg-graphite {
+  background-color: var(--p-graphite);
+}
+
+.p-bg-steel {
+  background-color: var(--p-steel);
+}
+
+.p-frame-border {
+  border: var(--p-border-width) solid var(--p-frame);
+}
+
+.p-frame-border-muted {
+  border: var(--p-border-width) solid var(--p-frame-muted);
+}
+
+.p-frame-border-signal {
+  border: var(--p-border-width) solid var(--p-signal);
+}
+
+/* Chamfered edge clip paths */
+.p-chamfer-10 {
+  clip-path: polygon(
+    var(--p-frame-cut) 0%,
+    calc(100% - var(--p-frame-cut)) 0%,
+    100% var(--p-frame-cut),
+    100% calc(100% - var(--p-frame-cut)),
+    calc(100% - var(--p-frame-cut)) 100%,
+    var(--p-frame-cut) 100%,
+    0% calc(100% - var(--p-frame-cut)),
+    0% var(--p-frame-cut)
+  );
+}
+
+.p-chamfer-5 {
+  clip-path: polygon(
+    var(--p-frame-cut-small) 0%,
+    calc(100% - var(--p-frame-cut-small)) 0%,
+    100% var(--p-frame-cut-small),
+    100% calc(100% - var(--p-frame-cut-small)),
+    calc(100% - var(--p-frame-cut-small)) 100%,
+    var(--p-frame-cut-small) 100%,
+    0% calc(100% - var(--p-frame-cut-small)),
+    0% var(--p-frame-cut-small)
+  );
+}
+
+/* Focus styles for keyboard accessibility */
+.p-focus-ring:focus-visible {
+  outline: var(--p-focus-ring) solid var(--p-signal);
+  outline-offset: 2px;
+}
+
+/* Reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 
 
 
