@@ -67,7 +67,7 @@ class DeleteReminderTool(BaseTool):
         parameters={
             "type": "object",
             "properties": {
-                "reminder_id": {"type": "string", "description": "The unique ID of the reminder to cancel/delete."},
+                "reminder_id": {"type": "string", "description": "The unique ID of the reminder to cancel/delete if known. Do NOT guess an ID; leave null if unknown."},
                 "title": {"type": "string", "description": "Search reminder by title to cancel/delete (e.g. 'medicine')."},
                 "title_query": {"type": "string", "description": "Search reminder by title query."},
             },

@@ -33,9 +33,12 @@ export default {
         }
       },
       fontFamily: {
-        display: ["Space Grotesk", "Segoe UI", "system-ui", "sans-serif"],
-        ui: ["Inter", "Segoe UI", "system-ui", "-apple-system", "sans-serif"],
-        mono: ["JetBrains Mono", "Cascadia Mono", "ui-monospace", "monospace"],
+        display: ["PoiesisDisplay", "sans-serif"],
+        heading: ["PoiesisDisplay", "sans-serif"],
+        ui: ["Inter", "sans-serif"],
+        mono: ["PoiesisTech", "monospace"],
+        tech: ["PoiesisTech", "monospace"],
+        sans: ["Inter", "sans-serif"],
       },
       animation: {
         'pulse-subtle': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',

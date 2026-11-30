@@ -42,6 +42,16 @@ class AudioCapture:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._is_running = False
         self._echo_canceller: Optional[Any] = None
+        self._ptt_mode = False
+        self._ptt_recording = False
+
+    def set_ptt_mode(self, enabled: bool) -> None:
+        """Enable or disable Push-to-Talk gating."""
+        self._ptt_mode = enabled
+
+    def set_ptt_recording(self, recording: bool) -> None:
+        """Notify capture whether PTT talk key is currently held."""
+        self._ptt_recording = recording
 
     def set_echo_canceller(self, canceller: Optional[Any]) -> None:
         """Register an AcousticEchoCanceller instance for acoustic bleed suppression."""
@@ -70,6 +80,10 @@ class AudioCapture:
     ) -> None:
         """Callback invoked by PortAudio OS thread on each input frame."""
         if not self._is_running or self._queue is None or self._loop is None or self._loop.is_closed():
+            return
+
+        # PTT Idle Gate: if PTT mode is enabled and user is not pressing talk, discard immediately
+        if self._ptt_mode and not self._ptt_recording:
             return
 
         if status:

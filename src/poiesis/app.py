@@ -176,6 +176,13 @@ class PoiesisApp:
         # 1. Setup structured logging
         setup_logging(level=self.settings.LOG_LEVEL)
 
+        # 1.5 Bound compute thread pools to prevent CPU exhaustion
+        try:
+            import torch
+            torch.set_num_threads(2)
+        except Exception:
+            pass
+
         # 2. Initialize Database & run pending migrations
         logger.info("Initializing database and applying migrations...")
         run_migrations(self.settings.SQLITE_PATH)
@@ -251,7 +258,7 @@ class PoiesisApp:
             playback = AudioPlayback()
 
             barge_in = enable_barge_in if enable_barge_in is not None else self.settings.ENABLE_BARGE_IN
-            active_ptt = ptt_mode if ptt_mode is not None else getattr(self.settings, "VOICE_PTT_MODE", False)
+            active_ptt = ptt_mode if ptt_mode is not None else bool(getattr(self.settings, "PTT_MODE", getattr(self.settings, "VOICE_PTT_MODE", False)))
 
             self.voice_pipeline = VoicePipeline(
                 capture=capture,
@@ -429,12 +436,56 @@ class PoiesisApp:
     async def stream_voice_turn(self, user_text: str, context: ExecutionContext) -> AsyncIterator[str]:
         """
         Handler invoked by the voice pipeline to stream agent reasoning tokens.
-        Routes through process_text (ManagerAgent) so tools, specialist mode switches,
-        policies, and memory are uniformly applied.
+        Routes through process_text for direct executions/policy, and streams tokens
+        via ManagerAgent.stream for generative responses.
         """
-        response = await self.process_text(user_text, context=context)
-        if response and response.content:
-            yield response.content
+        ctx = context or ExecutionContext()
+        msg = Message(role=Role.USER, content=user_text)
+
+        # 0. Intercept pending confirmation response
+        if self.confirmation_manager.is_waiting():
+            conf_res = self.confirmation_manager.handle_input(msg.content)
+            if conf_res:
+                reply = "Confirmed. Proceeding." if conf_res.confirmed else "Cancelled. The action will not be performed."
+                yield reply
+                return
+
+        # 1. Enforce Policy Layer
+        policy_res = await self.policy.evaluate_request(msg, context=ctx)
+        if not policy_res.allowed:
+            logger.warning("Voice text request denied by policy", reason=policy_res.reason, text=msg.content[:80])
+            yield policy_res.reason or "I cannot fulfill this request due to system policy."
+            return
+
+        # 2. Check Laya fast-path direct execution
+        if self.settings.ENABLE_LAYA_ROUTER and hasattr(self, "_laya_adapter") and self._laya_adapter:
+            try:
+                t_laya_0 = time.perf_counter()
+                decision = await self._laya_adapter.decide(
+                    transcript=msg.content,
+                    stage=TranscriptStage.FINAL,
+                    turn_id=ctx.request_id,
+                )
+                laya_ms = round((time.perf_counter() - t_laya_0) * 1000, 2)
+                ctx.metadata["laya_latency_ms"] = laya_ms
+                ctx.metadata["laya_decision"] = decision
+
+                if self._policy_engine.can_execute_direct(decision):
+                    resp = await self.process_text(user_text, context=ctx)
+                    if resp and resp.content:
+                        yield resp.content
+                    return
+            except Exception as laya_err:
+                logger.debug("Laya fast-path evaluation skipped in stream_voice_turn: %s", laya_err)
+
+        # 3. True Token Streaming via ManagerAgent.stream
+        if self.manager and hasattr(self.manager, "stream"):
+            async for chunk in self.manager.stream(msg, context=ctx):
+                yield chunk
+        else:
+            response = await self.process_text(user_text, context=context)
+            if response and response.content:
+                yield response.content
 
     async def process_text(
         self,

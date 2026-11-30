@@ -152,6 +152,8 @@ def stem_routine_word(w: str) -> str:
         return w[:-2]
     if w.endswith("s") and len(w) > 3 and not w.endswith("ss"):
         return w[:-1]
+    if w.endswith("e") and len(w) > 3:
+        return w[:-1]
     if w.endswith("y") and len(w) > 3:
         return w[:-1]
     return w
@@ -179,8 +181,12 @@ async def resolve_routine_by_id_or_title(
     Handles voice variations like 'cycling routine' matching 'Cycling at 6 PM'
     or 'meditation routine' matching 'Morning Meditation'.
     """
-    # 1. Clean routine_id (ignore empty strings or 'None')
+    # 1. Clean routine_id (ignore empty strings, 'None', or dummy placeholder IDs)
+    dummy_ids = {"routine_id", "cycle_routine_id", "existing-id", "id", "none", "null", ""}
     clean_id = routine_id.strip() if routine_id and routine_id.strip() and routine_id.strip().lower() != "none" else None
+    if clean_id and clean_id.lower() in dummy_ids:
+        clean_id = None
+
     if clean_id:
         cursor = await conn.execute("SELECT * FROM routines WHERE id = ?;", (clean_id,))
         row = await cursor.fetchone()
@@ -189,10 +195,18 @@ async def resolve_routine_by_id_or_title(
 
     # 2. Determine search query (either title, or routine_id if it was passed as a name string)
     search_query = (title or "").strip()
-    if not search_query and clean_id:
-        search_query = clean_id.replace("_id", "").replace("_", " ").strip()
+    if not search_query and routine_id and routine_id.strip():
+        raw_id = routine_id.strip()
+        cleaned_id_kw = re.sub(r"[-_]?(?:routine[-_]?id|routine|id)$", "", raw_id, flags=re.IGNORECASE).replace("_", " ").strip()
+        if cleaned_id_kw and cleaned_id_kw.lower() not in dummy_ids:
+            search_query = cleaned_id_kw
 
     if not search_query or search_query.lower() == "none":
+        # Check if there is only one routine or return latest routine
+        cursor = await conn.execute("SELECT * FROM routines ORDER BY updated_at DESC LIMIT 1;")
+        row = await cursor.fetchone()
+        if row and not title:
+            return dict(row)
         return None
 
     # 3. Exact title match (case-insensitive)

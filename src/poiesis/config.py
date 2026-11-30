@@ -5,7 +5,7 @@ Uses pydantic-settings to validate and manage environment configuration.
 from enum import Enum
 from pathlib import Path
 from typing import List, Literal, Optional
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
     
     
@@ -251,6 +251,13 @@ class Settings(BaseSettings):
         default=Path("./data/screenshots"),
         description="Directory for saved screenshots",
     )
+
+    @model_validator(mode="after")
+    def sync_ptt_modes(self) -> "Settings":
+        if self.PTT_MODE or self.VOICE_PTT_MODE:
+            self.PTT_MODE = True
+            self.VOICE_PTT_MODE = True
+        return self
 
     def ensure_directories(self) -> None:
         """Ensure parent directories for local databases and storage exist."""

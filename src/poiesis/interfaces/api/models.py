@@ -217,5 +217,46 @@ class LLMConfigResponse(BaseModel):
     message: str
 
 
+class CpuTelemetry(BaseModel):
+    percent: float = Field(description="Total CPU usage percentage (0-100)")
+    cores: int = Field(description="Total logical cores available")
+    freq_mhz: float = Field(description="Current average CPU clock speed in MHz")
+
+
+class GpuTelemetry(BaseModel):
+    available: bool = Field(description="Whether a dedicated GPU is detected")
+    name: str = Field(description="GPU hardware model name")
+    util_percent: float = Field(description="GPU core compute utilization percentage")
+    vram_used_mb: float = Field(description="Allocated VRAM in megabytes")
+    vram_total_mb: float = Field(description="Total onboard VRAM in megabytes")
+    vram_percent: float = Field(description="VRAM utilization percentage")
+    temp_c: Optional[float] = Field(default=None, description="GPU temperature in degrees Celsius")
+
+
+class MemoryTelemetry(BaseModel):
+    used_bytes: int = Field(description="Used RAM in bytes")
+    total_bytes: int = Field(description="Total system RAM in bytes")
+    percent: float = Field(description="Memory usage percentage")
+    used_gb: float = Field(description="Used RAM in gigabytes")
+    total_gb: float = Field(description="Total system RAM in gigabytes")
+
+
+class NetworkTelemetry(BaseModel):
+    rx_bytes_per_sec: float = Field(description="Instantaneous download rate in bytes/sec")
+    tx_bytes_per_sec: float = Field(description="Instantaneous upload rate in bytes/sec")
+    total_rx_bytes: int = Field(description="Cumulative bytes received across interfaces")
+    total_tx_bytes: int = Field(description="Cumulative bytes transmitted across interfaces")
+
+
+class SystemTelemetryResponse(BaseModel):
+    """Real-time hardware status metrics for the Cyberpunk HUD."""
+    timestamp: float = Field(description="Unix timestamp of the metric snapshot")
+    cpu: CpuTelemetry
+    memory: MemoryTelemetry
+    gpu: GpuTelemetry
+    network: NetworkTelemetry
+
+
+
 
 

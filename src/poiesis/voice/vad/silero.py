@@ -176,8 +176,6 @@ class SileroVAD:
                         probability=round(prob, 2),
                         chunks=self._speech_chunk_count,
                     )
-                    if self.event_bus:
-                        await self.event_bus.publish(SpeechStarted())
             else:
                 pass
         else:
@@ -190,8 +188,6 @@ class SileroVAD:
                     self._silence_chunk_count = 0
                     transition = "speech_ended"
                     logger.info("Speech offset detected by VAD", silence_ms=self.silence_duration_ms)
-                    if self.event_bus:
-                        await self.event_bus.publish(SpeechEnded())
             else:
                 # Keep rolling pre-buffer while idle
                 self._pre_buffer.append(chunk)

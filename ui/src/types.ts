@@ -156,4 +156,44 @@ export type NavigationState =
   | "settings"
   | "profile";
 
+export interface CpuTelemetryData {
+  percent: number;
+  cores: number;
+  freq_mhz: number;
+}
+
+export interface GpuTelemetryData {
+  available: boolean;
+  name: string;
+  util_percent: number;
+  vram_used_mb: number;
+  vram_total_mb: number;
+  vram_percent: number;
+  temp_c?: number | null;
+}
+
+export interface MemoryTelemetryData {
+  used_bytes: number;
+  total_bytes: number;
+  percent: number;
+  used_gb: number;
+  total_gb: number;
+}
+
+export interface NetworkTelemetryData {
+  rx_bytes_per_sec: number;
+  tx_bytes_per_sec: number;
+  total_rx_bytes: number;
+  total_tx_bytes: number;
+}
+
+export interface SystemTelemetryData {
+  timestamp: number;
+  cpu: CpuTelemetryData;
+  memory: MemoryTelemetryData;
+  gpu: GpuTelemetryData;
+  network: NetworkTelemetryData;
+}
+
+
 

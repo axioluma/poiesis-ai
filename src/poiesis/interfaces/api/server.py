@@ -30,12 +30,13 @@ def create_api_app(
     Wires up PoiesisApp runtime instance and SSE event bridge.
     """
     target_app = app_instance or PoiesisApp()
+    effective_ptt = ptt_mode if ptt_mode is not None else bool(getattr(target_app.settings, "PTT_MODE", False))
     bridge = EventSSEBridge(event_bus=target_app.event_bus)
     bridge.setup_subscriptions()
 
     @asynccontextmanager
     async def lifespan(api_app: FastAPI):
-        logger.info("Poiesis API server starting up...", enable_voice=enable_voice, debug=debug, ptt_mode=ptt_mode)
+        logger.info("Poiesis API server starting up...", enable_voice=enable_voice, debug=debug, ptt_mode=effective_ptt)
         if target_app and not getattr(target_app, "is_running", False):
             start_fn = getattr(target_app, "start", None)
             if start_fn:
@@ -43,7 +44,7 @@ def create_api_app(
                     enable_voice=enable_voice,
                     enable_barge_in=enable_barge_in,
                     debug=debug,
-                    ptt_mode=ptt_mode,
+                    ptt_mode=effective_ptt,
                 )
                 if asyncio.iscoroutine(res):
                     await res

@@ -98,6 +98,9 @@ class VoicePipeline:
         self.debug = debug
         self.ptt_mode = ptt_mode
 
+        if hasattr(self.capture, "set_ptt_mode"):
+            self.capture.set_ptt_mode(ptt_mode)
+
         # Turn cancellation and token manager (TASK-7.1)
         self.turn_manager = TurnCancellationManager()
 
@@ -126,6 +129,8 @@ class VoicePipeline:
 
         self._active_context: Optional[ExecutionContext] = None
         self._is_running = False
+        if hasattr(self.capture, "set_ptt_recording"):
+            self.capture.set_ptt_recording(False)
         self._is_speaking_tts = False
         self._ptt_recording = False
         self._ptt_listener: Optional[TerminalPTTListener] = None
@@ -239,6 +244,12 @@ class VoicePipeline:
                     self._speech_end_time = 0.0
                     return
 
+                # In PTT mode, silence or empty audio cleanly resets to idle without spoken prompt
+                if self.ptt_mode:
+                    logger.debug("PTT utterance ended with no transcript, cleanly returning to idle")
+                    self._speech_end_time = 0.0
+                    return
+
                 logger.warning("STT timed out with no transcript after speech ended")
                 await self._handle_stt_failure()
         except asyncio.CancelledError:
@@ -337,7 +348,8 @@ class VoicePipeline:
 
         text = event.transcript.strip()
         if not text:
-            await self._handle_stt_failure()
+            if not self.ptt_mode:
+                await self._handle_stt_failure()
             return
 
         turn_id = event.turn_id or self.turn_manager.current_turn_id or self.turn_manager.new_turn()
@@ -522,32 +534,118 @@ class VoicePipeline:
                 finally:
                     await sentence_queue.put(None)
 
+            # Bounded audio chunk queue for pipelined look-ahead synthesis (TASK-8.2)
+            # Tuple structure: (msg_type, payload)
+            # msg_type: "sentence_start" | "chunk" | "sentence_end" | "error" | "done"
+            audio_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=25)
+
+            async def tts_synthesizer_worker() -> None:
+                """
+                Consumes sentences from sentence_queue as they are chunked from LLM token stream.
+                Synthesizes audio chunks and feeds them into the bounded audio_queue.
+                Provides 1-sentence look-ahead synthesis: starts synthesizing sentence N+1 while
+                sentence N is being played by the speaker, with strict backpressure to prevent overload (TASK-8.2).
+                """
+                try:
+                    sentence_idx = 0
+                    while True:
+                        item = await sentence_queue.get()
+                        if item is None or context.cancellation_token.is_cancelled:
+                            break
+                        if isinstance(item, Exception):
+                            await audio_queue.put(("error", item))
+                            return
+
+                        sentence = item
+                        if not sentence.strip():
+                            continue
+
+                        await audio_queue.put(("sentence_start", sentence))
+
+                        voice_id = None
+                        skin_name = context.current_agent.capitalize()
+                        if self.skin_manager:
+                            skin = self.skin_manager.get_skin(context.current_skin) or self.skin_manager.get_active_skin(context.current_agent)
+                            if skin:
+                                voice_id = skin.voice_id
+                                skin_name = skin.name
+
+                        await self.event_bus.publish(
+                            SystemLog(
+                                level="info",
+                                source="tts",
+                                message=f"Synthesizing ({skin_name}): \"{sentence[:60]}\"",
+                                details={"voice_id": voice_id, "skin": skin_name},
+                                timestamp=datetime.now(timezone.utc).isoformat(),
+                            )
+                        )
+
+                        self._record_spoken_text(sentence)
+
+                        try:
+                            try:
+                                tts_iter = self.tts.stream_synthesize(sentence, voice_id=voice_id, context=context)
+                            except TypeError:
+                                tts_iter = self.tts.stream_synthesize(sentence, context=context)
+
+                            async for chunk in tts_iter:
+                                if context.cancellation_token.is_cancelled:
+                                    break
+                                await audio_queue.put(("chunk", (sentence_idx, chunk)))
+
+                            await audio_queue.put(("sentence_end", sentence_idx))
+                            sentence_idx += 1
+                        except (asyncio.CancelledError, OperationCancelled):
+                            raise
+                        except Exception as synth_err:
+                            logger.error("TTS synthesis error on sentence", sentence=sentence[:60], error=str(synth_err))
+                            await audio_queue.put(("error", synth_err))
+                            return
+                except (asyncio.CancelledError, OperationCancelled):
+                    pass
+                finally:
+                    await audio_queue.put(("done", None))
+
             collector_task = asyncio.create_task(token_collector())
+            synth_task = asyncio.create_task(tts_synthesizer_worker())
 
             first_chunk_played = False
             spoken_sentences: list[str] = []
+            turn_metrics.mark_tts_start()
+
             try:
                 while True:
-                    item = await sentence_queue.get()
-                    if item is None or context.cancellation_token.is_cancelled:
+                    msg_type, payload = await audio_queue.get()
+                    if msg_type == "done" or context.cancellation_token.is_cancelled:
                         break
-                    if isinstance(item, Exception):
-                        raise item
-                    sentence = item
-                    spoken_sentences.append(sentence)
+                    if msg_type == "error":
+                        raise payload
 
-                    try:
-                        await self._speak_sentence(
-                            sentence,
-                            context,
-                            is_first=not first_chunk_played,
-                            metrics=turn_metrics,
-                        )
-                        first_chunk_played = True
-                    except OperationCancelled:
-                        raise
-                    except Exception as err:
-                        logger.error("Failed to speak sentence", error=str(err), sentence=sentence)
+                    if msg_type == "sentence_start":
+                        sentence = payload
+                        spoken_sentences.append(sentence)
+                        if not self._is_speaking_tts:
+                            self._is_speaking_tts = True
+                            await self.event_bus.publish(TTSStarted(text=sentence))
+
+                    elif msg_type == "chunk":
+                        _sent_idx, audio_chunk = payload
+                        if context.cancellation_token.is_cancelled:
+                            break
+
+                        turn_metrics.mark_tts_first_audio()
+                        turn_metrics.audio_bytes_played += len(audio_chunk)
+
+                        if not first_chunk_played and self._speech_end_time > 0:
+                            ttfa_ms = (time.perf_counter() - self._speech_end_time) * 1000
+                            logger.info("✨ TTFA (Time to First Audio)", latency_ms=round(ttfa_ms, 1))
+                            self._speech_end_time = 0.0
+                            first_chunk_played = True
+
+                        await self.playback.write(audio_chunk)
+
+                    elif msg_type == "sentence_end":
+                        turn_metrics.sentence_count += 1
 
                 # Wait for playback to finish outputting buffered audio
                 while self.playback.is_playing_audio and not context.cancellation_token.is_cancelled:
@@ -558,6 +656,12 @@ class VoicePipeline:
                     collector_task.cancel()
                     try:
                         await collector_task
+                    except (asyncio.CancelledError, OperationCancelled):
+                        pass
+                if not synth_task.done():
+                    synth_task.cancel()
+                    try:
+                        await synth_task
                     except (asyncio.CancelledError, OperationCancelled):
                         pass
 
@@ -731,6 +835,8 @@ class VoicePipeline:
                 self._turn_task = None
 
         self._ptt_recording = True
+        if hasattr(self.capture, "set_ptt_recording"):
+            self.capture.set_ptt_recording(True)
         self._speech_end_time = 0.0
         if hasattr(self.stt, "reset_utterance"):
             self.stt.reset_utterance()
@@ -743,6 +849,8 @@ class VoicePipeline:
             return
 
         self._ptt_recording = False
+        if hasattr(self.capture, "set_ptt_recording"):
+            self.capture.set_ptt_recording(False)
         self._speech_end_time = time.perf_counter()
         turn_id = self.turn_manager.current_turn_id
         logger.info("PTT: Recording stopped (Spacebar released), finalizing STT", turn_id=turn_id)
@@ -818,6 +926,8 @@ class VoicePipeline:
     async def stop(self) -> None:
         """Stop all audio streams, disconnect STT, and cancel active pipeline loops."""
         self._is_running = False
+        if hasattr(self.capture, "set_ptt_recording"):
+            self.capture.set_ptt_recording(False)
         if self._ptt_listener is not None:
             try:
                 self._ptt_listener.stop()

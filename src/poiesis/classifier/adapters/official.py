@@ -803,6 +803,12 @@ class OfficialLayaAdapter:
                 "Laya inference failed (%s). Falling back to heuristic decision.", e
             )
             return self._heuristic_decide(transcript, stage, actual_turn_id, revision)
+        finally:
+            if self.device == "cuda" and torch.cuda.is_available():
+                try:
+                    torch.cuda.empty_cache()
+                except Exception:
+                    pass
 
     def close(self) -> None:
         """Release underlying model weights and free GPU VRAM cache."""

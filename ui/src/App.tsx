@@ -1,6 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
-import { Mic } from "lucide-react";
 import {
   ChatExchange,
   StatusState,
@@ -48,7 +47,6 @@ export default function App() {
     return (localStorage.getItem("poiesis_window_mode") as AppWindowMode) || "full";
   });
   const [currentTab, setCurrentTab] = useState<NavigationState>("home");
-  const [isProfileOpen, setIsProfileOpen] = useState(false);
 
   // Core System & Agent Status
   const [status, setStatus] = useState<StatusState>({
@@ -483,11 +481,11 @@ export default function App() {
                 reply: "",
                 agent: statusRef.current.agent || "manager",
                 skin: statusRef.current.skin || "kairo",
-                status: "thinking",
+                status: "thinking" as const,
                 createdAt: Date.now(),
                 expiresAt: null,
               },
-            ]);
+            ].slice(-15));
           }
         } catch {}
       });
@@ -669,7 +667,7 @@ export default function App() {
       expiresAt: null,
     };
 
-    setExchanges((prev) => [...prev, newExchange]);
+    setExchanges((prev) => [...prev, newExchange].slice(-15));
     setStatus((prev) => ({ ...prev, voice_state: "processing" }));
 
     try {
@@ -1019,6 +1017,10 @@ export default function App() {
             isMorphing={isMorphing}
             isPttRecording={isPttRecording}
             perfMetrics={perfMetrics}
+            confirmation={confirmation}
+            reminders={reminders}
+            tasks={tasks}
+            lastExchange={exchanges.length > 0 ? exchanges[exchanges.length - 1] : null}
             onNavigate={(dest) => setCurrentTab(dest)}
             onOpenChat={() => setCurrentTab("chat")}
             onToggleTalk={isPttRecording ? stopPtt : startPtt}
@@ -1038,11 +1040,11 @@ export default function App() {
         );
       case "chat":
         return (
-          <div className="flex-1 flex overflow-hidden w-full h-full font-ui">
-            {/* Split View Left Panel: Companion Skin + AI Core (Visible on md/lg desktop viewports) */}
-            <div className="hidden md:flex w-72 lg:w-80 shrink-0 border-r border-p-frame p-bg-void/60 flex-col items-center justify-between p-6 overflow-hidden">
-              <div className="flex flex-col items-center text-center space-y-1.5 shrink-0 pt-2">
-                <div className="flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full p-bg-steel border border-p-frame text-[11px] font-mono tracking-wider">
+          <div className="flex-1 flex overflow-hidden w-full h-full font-ui p-1 sm:p-2 lg:p-3 pb-6 sm:pb-8 lg:pb-10 gap-3">
+            {/* Split View Left Panel: Floating Tactical Companion Pedestal (Visible on md/lg desktop viewports) */}
+            <div className="hidden md:flex w-72 lg:w-80 shrink-0 rounded-xl border border-p-frame/80 bg-[#0c121d]/75 backdrop-blur-md flex-col items-center justify-between p-5 overflow-hidden">
+              <div className="w-full flex flex-col items-center text-center space-y-2 shrink-0 pt-1">
+                <div className="flex items-center space-x-1.5 px-3 py-1 rounded bg-[#151d2c] border border-p-frame text-[11px] font-mono tracking-wider">
                   <span className="w-1.5 h-1.5 rounded-full bg-p-signal" />
                   <span className="text-p-text font-medium uppercase">
                     {status.agent === "organizer" ? "Operations" : "Supervisor"}
@@ -1051,12 +1053,12 @@ export default function App() {
                   <span className="text-p-text-secondary uppercase">{status.skin_name}</span>
                 </div>
                 <span className="font-mono text-[10px] text-p-text-muted tracking-widest uppercase">
-                  Active Companion
+                  [PEDESTAL // ACTIVE]
                 </span>
               </div>
 
-              {/* Scaled-down AI Core */}
-              <div className="my-auto py-2 scale-90 lg:scale-95">
+              {/* AI Assistant Orb Skin (Mechanical shapes & housing omitted; click to return home) */}
+              <div className="my-auto py-2 flex items-center justify-center">
                 <AICore
                   skin={status.skin}
                   skinName={status.skin_name}
@@ -1064,40 +1066,33 @@ export default function App() {
                   isMorphing={isMorphing}
                   connected={connected}
                   accentColor={status.accent_color}
-                  interactive={false}
+                  interactive={true}
+                  onCoreClick={() => setCurrentTab("home")}
+                  size="md"
+                  showHousing={false}
                 />
               </div>
 
-              {/* Voice PTT Action & Collapse button */}
-              <div className="w-full flex flex-col space-y-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={isPttRecording ? stopPtt : startPtt}
-                  onMouseDown={startPtt}
-                  onMouseUp={stopPtt}
-                  className={`w-full flex items-center justify-center space-x-2 py-2 px-3 rounded-md font-mono text-xs font-semibold tracking-wider transition cursor-pointer p-focus-ring ${
-                    isPttRecording || status.voice_state === "listening"
-                      ? "bg-p-signal text-p-signal-ink shadow-lg shadow-p-signal/30 animate-pulse"
-                      : "p-bg-steel hover:p-bg-graphite text-p-text border border-p-frame hover:border-p-signal/60"
-                  }`}
-                  aria-label="Voice Push to Talk"
-                >
-                  <Mic className="w-3.5 h-3.5" />
-                  <span>{isPttRecording ? "RECORDING..." : "VOICE PTT"}</span>
-                </button>
-
+              {/* Pedestal Bottom Status Footer */}
+              <div className="w-full pt-3 border-t border-p-frame/50 flex flex-col items-center space-y-2 shrink-0 text-center font-mono">
+                <div className="flex items-center justify-between w-full text-[10px] text-p-text-muted px-1">
+                  <span>LINK STATUS</span>
+                  <span className="text-p-signal font-semibold">
+                    {connected ? "SYNCED" : "STANDBY"}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => setCurrentTab("home")}
-                  className="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 rounded-md font-mono text-xs text-p-text-secondary hover:text-p-text hover:p-bg-steel/60 transition cursor-pointer p-focus-ring"
+                  className="w-full py-1.5 px-2 rounded bg-[#131b28] hover:bg-[#1a2536] border border-p-frame text-[10px] text-p-text-secondary hover:text-p-text transition cursor-pointer"
                 >
-                  <span>← Return to Core</span>
+                  RETURN TO HOME
                 </button>
               </div>
             </div>
 
-            {/* Expanded Chat Conversation View */}
-            <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {/* Expanded Floating Chat Tactical Console */}
+            <div className="flex-1 flex flex-col min-w-0 overflow-hidden rounded-xl border border-p-frame/80 bg-[#0a0f18]/85 backdrop-blur-md">
               <ChatView
                 exchanges={exchanges}
                 status={status}
@@ -1204,6 +1199,14 @@ export default function App() {
             OPENROUTER_PRESETS={OPENROUTER_PRESETS}
           />
         );
+      case "profile":
+        return (
+          <ProfileModal
+            connected={connected}
+            privacyMode={status.privacy_mode}
+            onClose={() => setCurrentTab("home")}
+          />
+        );
       default:
         return null;
     }
@@ -1248,7 +1251,7 @@ export default function App() {
           perfMetrics={perfMetrics}
           onNavigateHome={() => setCurrentTab("home")}
           onOpenSettings={() => setCurrentTab("settings")}
-          onOpenProfile={() => setIsProfileOpen(true)}
+          onOpenProfile={() => setCurrentTab(currentTab === "profile" ? "home" : "profile")}
           onDockToCapsule={() => applyWindowMode("capsule")}
           onMinimizeWindow={handleMinimizeWindow}
           onCloseWindow={handleCloseWindow}
@@ -1286,15 +1289,8 @@ export default function App() {
       )}
 
       {/* ========================================================================= */}
-      {/* 3. FIRST-RUN ONBOARDING SETUP WIZARD & OPERATOR PROFILE MODALS             */}
+      {/* 3. FIRST-RUN ONBOARDING SETUP WIZARD                                       */}
       {/* ========================================================================= */}
-      <ProfileModal
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        connected={connected}
-        privacyMode={status.privacy_mode}
-      />
-
       <SetupWizard
         isOpen={isWizardOpen}
         setupStatus={setupStatus}

@@ -138,8 +138,8 @@ class UpdateReminderTool(BaseTool):
         parameters={
             "type": "object",
             "properties": {
-                "reminder_id": {"type": "string", "description": "The unique ID of the reminder."},
-                "title_query": {"type": "string", "description": "Search reminder by title if ID is unknown."},
+                "reminder_id": {"type": "string", "description": "The unique ID of the reminder if known. Do NOT guess or invent an ID; leave null if unknown."},
+                "title_query": {"type": "string", "description": "Search keyword or title of the reminder to update if ID is unknown."},
                 "title": {"type": "string", "description": "New title for the reminder."},
                 "remind_at": {"type": "string", "description": "New alert time."},
                 "delay_minutes": {"type": "integer", "description": "Postpone or delay reminder by minutes (e.g. 15, 30)."},

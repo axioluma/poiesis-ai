@@ -40,8 +40,10 @@ from poiesis.interfaces.api.models import (
     ModelsStatusResponse,
     LLMConfigRequest,
     LLMConfigResponse,
+    SystemTelemetryResponse,
 )
 from poiesis.observability.logging import get_logger
+from poiesis.observability.system_metrics import get_system_metrics_collector
 
 logger = get_logger("api.routes")
 router = APIRouter()
@@ -124,6 +126,17 @@ async def get_status(request: Request) -> StatusResponse:
         avatar_path=avatar_path,
         accent_color=accent_color,
     )
+
+
+@router.get("/system/telemetry", response_model=SystemTelemetryResponse, tags=["HUD"])
+async def get_system_telemetry(request: Request) -> SystemTelemetryResponse:
+    """
+    Retrieve real-time hardware telemetry: CPU, Memory, GPU compute & VRAM, and Network I/O.
+    Used by the Cyberpunk System Status HUD on the frontend.
+    """
+    collector = get_system_metrics_collector()
+    metrics = await collector.get_metrics()
+    return SystemTelemetryResponse(**metrics)
 
 
 @router.post("/mode", response_model=StatusResponse, tags=["HUD"])

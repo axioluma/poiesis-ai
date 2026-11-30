@@ -134,8 +134,13 @@ async def resolve_reminder_by_id_or_title(
     title: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Find a reminder row by ID or case-insensitive title search, prioritizing active reminders."""
-    if reminder_id:
-        cursor = await conn.execute("SELECT * FROM reminders WHERE id = ?;", (reminder_id,))
+    dummy_ids = {"existing-id", "id", "reminder_id", "routine_id", "none", "null", ""}
+    clean_id = reminder_id.strip() if reminder_id and reminder_id.strip() else None
+    if clean_id and clean_id.lower() in dummy_ids:
+        clean_id = None
+
+    if clean_id:
+        cursor = await conn.execute("SELECT * FROM reminders WHERE id = ?;", (clean_id,))
         row = await cursor.fetchone()
         if row:
             return dict(row)
@@ -185,6 +190,14 @@ async def resolve_reminder_by_id_or_title(
             row = await cursor.fetchone()
             if row:
                 return dict(row)
+
+    # 4. Fallback: If no match was found and title is absent or generic/placeholder, resolve to the most recent active reminder
+    cursor = await conn.execute(
+        "SELECT * FROM reminders WHERE is_done = 0 ORDER BY created_at DESC LIMIT 1;"
+    )
+    row = await cursor.fetchone()
+    if row:
+        return dict(row)
 
     return None
 

@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import sys
 from poiesis.app import PoiesisApp
+from poiesis.config import settings
 from poiesis.interfaces.repl import TextREPL
 
 
@@ -100,8 +101,9 @@ def main() -> None:
 
         enable_voice = not args.no_voice
         barge_in = False if args.no_barge_in else None
+        ptt_active = True if args.ptt else bool(getattr(settings, "PTT_MODE", False))
         mode_desc = "Voice Pipeline Active" if enable_voice else "Voice Disabled (Text-Only)"
-        if args.ptt:
+        if ptt_active:
             mode_desc += " [PTT Mode]"
         print(f"✨ Launching Poiesis API Server on http://{args.host}:{args.port} [{mode_desc}]...")
         try:
@@ -111,7 +113,7 @@ def main() -> None:
                 enable_voice=enable_voice,
                 enable_barge_in=barge_in,
                 debug=args.debug,
-                ptt_mode=args.ptt if args.ptt else None,
+                ptt_mode=ptt_active,
             )
         except (KeyboardInterrupt, SystemExit):
             print("\n✨ Poiesis API Server stopped cleanly.")

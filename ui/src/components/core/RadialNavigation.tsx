@@ -14,9 +14,11 @@ interface RadialNavigationProps {
 interface DestinationNodeConfig {
   id: RadialDestination;
   label: string;
+  code: string;
+  tag: string;
   icon: React.ReactNode;
   shortcut: string;
-  // Polar offsets in CSS translate (px)
+  // Diagonal offsets in CSS translate (px)
   offsetClosed: { x: number; y: number };
   offsetOpen: { x: number; y: number };
   positionLabel: string;
@@ -26,38 +28,46 @@ const DESTINATIONS: DestinationNodeConfig[] = [
   {
     id: "chat",
     label: "CHAT",
-    icon: <MessageSquare className="w-4 h-4" />,
+    code: "NW // 01",
+    tag: "COMM.LINK",
+    icon: <MessageSquare className="w-5 h-5" />,
     shortcut: "↑",
-    offsetClosed: { x: 0, y: -40 },
-    offsetOpen: { x: 0, y: -136 },
-    positionLabel: "Top",
+    offsetClosed: { x: -60, y: -60 },
+    offsetOpen: { x: -285, y: -260 },
+    positionLabel: "NW",
   },
   {
     id: "agents",
     label: "AGENTS",
-    icon: <Users className="w-4 h-4" />,
+    code: "NE // 02",
+    tag: "SUB.ROUTINE",
+    icon: <Users className="w-5 h-5" />,
     shortcut: "→",
-    offsetClosed: { x: 40, y: 0 },
-    offsetOpen: { x: 138, y: 0 },
-    positionLabel: "Right",
+    offsetClosed: { x: 60, y: -60 },
+    offsetOpen: { x: 285, y: -260 },
+    positionLabel: "NE",
   },
   {
     id: "memory",
     label: "MEMORY",
-    icon: <Brain className="w-4 h-4" />,
+    code: "SE // 03",
+    tag: "NEURAL.STORE",
+    icon: <Brain className="w-5 h-5" />,
     shortcut: "↓",
-    offsetClosed: { x: 0, y: 40 },
-    offsetOpen: { x: 0, y: 136 },
-    positionLabel: "Bottom",
+    offsetClosed: { x: 60, y: 60 },
+    offsetOpen: { x: 285, y: 260 },
+    positionLabel: "SE",
   },
   {
     id: "calendar",
     label: "CALENDAR",
-    icon: <CalendarDays className="w-4 h-4" />,
+    code: "SW // 04",
+    tag: "CHRONO.GRID",
+    icon: <CalendarDays className="w-5 h-5" />,
     shortcut: "←",
-    offsetClosed: { x: -40, y: 0 },
-    offsetOpen: { x: -138, y: 0 },
-    positionLabel: "Left",
+    offsetClosed: { x: -60, y: 60 },
+    offsetOpen: { x: -285, y: 260 },
+    positionLabel: "SW",
   },
 ];
 
@@ -155,47 +165,12 @@ export function RadialNavigation({
       aria-label="Orbital Navigation Menu"
     >
       {/* ===================================================================== */}
-      {/* 1. SVG ORBITAL GUIDE TRACKS & CONNECTOR SPOKES                         */}
-      {/* ===================================================================== */}
-      <svg
-        className={`absolute inset-0 w-full h-full pointer-events-none -m-16 overflow-visible transition-opacity duration-300 ${
-          open ? "opacity-100" : "opacity-0"
-        }`}
-        viewBox="-160 -160 320 320"
-        aria-hidden="true"
-      >
-        {/* Orbital Track (dashed concentric ring) */}
-        <circle
-          cx="0"
-          cy="0"
-          r="137"
-          fill="none"
-          stroke="var(--p-frame)"
-          strokeWidth="1"
-          strokeDasharray="4 6"
-          className="transition-all duration-500"
-        />
-
-        {/* Directional Spokes linking Core to Nodes */}
-        <line x1="0" y1="-80" x2="0" y2="-120" stroke="var(--p-frame)" strokeWidth="1" />
-        <line x1="80" y1="0" x2="120" y2="0" stroke="var(--p-frame)" strokeWidth="1" />
-        <line x1="0" y1="80" x2="0" y2="120" stroke="var(--p-frame)" strokeWidth="1" />
-        <line x1="-80" y1="0" x2="-120" y2="0" stroke="var(--p-frame)" strokeWidth="1" />
-
-        {/* Diagonal calibration tick marks */}
-        <circle cx="97" cy="-97" r="1.5" fill="var(--p-frame-muted)" />
-        <circle cx="97" cy="97" r="1.5" fill="var(--p-frame-muted)" />
-        <circle cx="-97" cy="97" r="1.5" fill="var(--p-frame-muted)" />
-        <circle cx="-97" cy="-97" r="1.5" fill="var(--p-frame-muted)" />
-      </svg>
-
-      {/* ===================================================================== */}
-      {/* 2. CENTRAL AI CORE COMPOSITION (PASSED AS CHILDREN)                    */}
+      {/* 1. CENTRAL AI CORE COMPOSITION (PASSED AS CHILDREN)                    */}
       {/* ===================================================================== */}
       <div className="relative z-10">{children}</div>
 
       {/* ===================================================================== */}
-      {/* 3. ORBITAL DESTINATION NODES                                           */}
+      {/* 2. ORBITAL DESTINATION NODES (Cyberpunk HUD, Diagonal Placement)       */}
       {/* ===================================================================== */}
       {DESTINATIONS.map((dest, index) => {
         const offset = open ? dest.offsetOpen : dest.offsetClosed;
@@ -214,43 +189,74 @@ export function RadialNavigation({
               transitionDelay: open ? `${index * 35}ms` : "0ms",
             }}
           >
-            <button
-              ref={(el) => {
-                nodeButtonsRef.current[index] = el;
+            {/* Cyberpunk Outer Chamfer Frame with Neon Gradient Border */}
+            <div
+              style={{
+                clipPath:
+                  "polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px)",
               }}
-              type="button"
-              tabIndex={open ? 0 : -1}
-              onClick={() => {
-                onNavigate(dest.id);
-                onClose();
-              }}
-              title={`${dest.label} Workspace (${dest.shortcut})`}
-              className={`group flex items-center space-x-2 px-3 py-1.5 rounded-lg p-bg-steel border transition-all duration-200 cursor-pointer p-focus-ring shadow-lg ${
+              className={`p-[1.5px] min-w-[220px] transition-all duration-300 ${
                 isCurrentActive
-                  ? "border-p-signal text-p-signal shadow-p-signal/20"
-                  : "border-p-frame text-p-text hover:border-p-signal hover:text-p-signal"
+                  ? "bg-gradient-to-r from-[#00f0ff] via-[#ffd700] to-[#00f0ff] shadow-[0_0_25px_rgba(0,240,255,0.45)]"
+                  : "bg-gradient-to-r from-[#00f0ff]/40 via-[var(--p-frame)] to-[#00f0ff]/20 hover:from-[#00f0ff] hover:to-[#ffd700] hover:shadow-[0_0_22px_rgba(0,240,255,0.35)]"
               }`}
-              aria-label={`Navigate to ${dest.label}`}
             >
-              {/* Destination Icon */}
-              <span
-                className={`transition-colors duration-200 ${
-                  isCurrentActive ? "text-p-signal" : "text-p-text-muted group-hover:text-p-signal"
-                }`}
+              <button
+                ref={(el) => {
+                  nodeButtonsRef.current[index] = el;
+                }}
+                type="button"
+                tabIndex={open ? 0 : -1}
+                onClick={() => {
+                  onNavigate(dest.id);
+                  onClose();
+                }}
+                title={`${dest.label} Workspace (${dest.shortcut})`}
+                style={{
+                  clipPath:
+                    "polygon(13px 0, 100% 0, 100% calc(100% - 13px), calc(100% - 13px) 100%, 0 100%, 0 13px)",
+                }}
+                className="w-full group flex items-center justify-between space-x-3.5 px-4 py-3 bg-[#0a0d13]/95 backdrop-blur-md transition-all duration-200 cursor-pointer p-focus-ring select-none text-left"
+                aria-label={`Navigate to ${dest.label}`}
               >
-                {dest.icon}
-              </span>
+                {/* Chamfered Icon Badge */}
+                <div
+                  style={{
+                    clipPath:
+                      "polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px)",
+                  }}
+                  className={`p-2.5 transition-colors duration-200 ${
+                    isCurrentActive
+                      ? "bg-[#00f0ff]/20 text-[#00f0ff] ring-1 ring-[#00f0ff]"
+                      : "bg-white/5 text-[#a6aba2] group-hover:bg-[#00f0ff]/15 group-hover:text-[#00f0ff] group-hover:ring-1 group-hover:ring-[#00f0ff]/60"
+                  }`}
+                >
+                  {dest.icon}
+                </div>
 
-              {/* Destination Title & Shortcut */}
-              <div className="flex flex-col items-start leading-none">
-                <span className="font-mono text-xs font-semibold tracking-wider">
-                  {dest.label}
-                </span>
-                <span className="font-mono text-[9px] text-p-text-muted group-hover:text-p-signal/70 pt-0.5">
-                  SYS // 0{index + 1}
-                </span>
-              </div>
-            </button>
+                {/* Destination Title & Cyberpunk Telemetry */}
+                <div className="flex flex-col items-start leading-tight flex-1">
+                  <div className="flex items-center space-x-2">
+                    <span className="font-display text-base font-normal tracking-[0.2em] text-[#e5e7e0] group-hover:text-[#00f0ff] transition-colors">
+                      {dest.label}
+                    </span>
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#00f0ff] animate-pulse" />
+                  </div>
+                  <div className="flex items-center space-x-1.5 pt-1 font-mono text-[9px] tracking-wider text-[#7c847a] group-hover:text-[#00f0ff]/80 transition-colors">
+                    <span>[{dest.code}]</span>
+                    <span>•</span>
+                    <span className="text-[8px] text-[#ffd700]/90 uppercase font-bold">
+                      {dest.tag}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Keyboard shortcut bracket badge */}
+                <div className="font-mono text-[11px] font-bold px-2 py-0.5 rounded bg-white/5 border border-white/10 text-[#a6aba2] group-hover:border-[#00f0ff]/50 group-hover:text-[#00f0ff] transition-colors">
+                  {dest.shortcut}
+                </div>
+              </button>
+            </div>
           </div>
         );
       })}

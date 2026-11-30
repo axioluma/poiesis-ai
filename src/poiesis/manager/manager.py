@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 import asyncio
 from poiesis.core.agent import BaseAgent
 from poiesis.core.agent_registry import AgentRegistry
@@ -1019,3 +1019,130 @@ class ManagerAgent(BaseAgent):
             )
 
         return Response(content=response_content, agent_name=self.agent_type)
+
+    async def stream(
+        self,
+        message: Message,
+        context: Optional[ExecutionContext] = None,
+    ) -> AsyncIterator[str]:
+        """
+        Stream agent response tokens or sentences for voice pipeline.
+        For direct conversation inquiries, streams tokens directly from LLM client.
+        For tool execution, specialist delegation, or quick paths, yields generated results.
+        """
+        ctx = context or ExecutionContext()
+        user_text = message.content.strip()
+
+        # Resolve active skins for identity and context tracking
+        mgr_skin = self.skin_manager.get_active_skin("manager") if self.skin_manager else None
+        mgr_skin_id = mgr_skin.id if mgr_skin else "kairo"
+
+        if ctx.current_agent == "manager":
+            ctx.current_skin = mgr_skin_id
+
+        # Fast path 1: Direct Memory Command
+        if self.memory_handler and self.memory_handler.is_memory_command(user_text):
+            reply = await self.memory_handler.handle_command(user_text)
+            if reply:
+                if self.conversation_store:
+                    await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                    await self.conversation_store.save_turn(Message(role=Role.ASSISTANT, content=reply), session_id=ctx.session_id)
+                yield reply
+                return
+
+        # Fast path 2: Direct Time & Date inquiry
+        cleaned_text = re.sub(r"[?!.,]+$", "", user_text).strip()
+        time_date_reply: Optional[str] = None
+        if RE_TIME_AND_DATE_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_time_and_date_speech()
+        elif RE_TIME_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_time_speech()
+        elif RE_DATE_INQUIRY.search(cleaned_text):
+            time_date_reply = get_time_service().format_date_speech()
+
+        if time_date_reply:
+            if self.conversation_store:
+                await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+                await self.conversation_store.save_turn(Message(role=Role.ASSISTANT, content=time_date_reply), session_id=ctx.session_id)
+            yield time_date_reply
+            return
+
+        # Check routing decision
+        decision: Optional[RoutingDecision] = None
+        if hasattr(self, "router") and self.router:
+            decision = await self.router.route(user_text, context=ctx)
+
+        # If delegated to Organizer or executing System tool, route through run()
+        if decision and decision.intent in (RouteIntent.ORGANIZER_DELEGATE, RouteIntent.SYSTEM_TOOL):
+            resp = await self.run(message, context=ctx)
+            if resp and resp.content:
+                yield resp.content
+            return
+
+        # Check specialist mode switch or lock
+        if RE_SWITCH_TO_ORGANIZER.search(user_text) or self.current_mode == "organizer":
+            resp = await self.run(message, context=ctx)
+            if resp and resp.content:
+                yield resp.content
+            return
+
+        # Direct Response path: Stream tokens directly from LLM
+        # 1. Retrieve memory context and recent turns
+        memory_ctx = ""
+        if self.memory_service:
+            memory_ctx = await self.memory_service.get_relevant_context(user_text)
+
+        recent_turns: List[Message] = []
+        if self.conversation_store:
+            recent_turns = await self.conversation_store.get_recent_turns(
+                max_tokens=800,
+                session_id=ctx.session_id,
+            )
+
+        # 2. Assemble prompt
+        temporal_ctx = get_time_service().get_temporal_context_prompt()
+        if mgr_skin:
+            ctx.current_skin = mgr_skin.id
+            self.name = mgr_skin.name.lower()
+            system_with_skin = self.skin_manager.apply_skin_to_prompt(mgr_skin, self.system_prompt)
+        else:
+            system_with_skin = self.system_prompt
+        base_system_prompt = f"{system_with_skin}\n\n{temporal_ctx}"
+        if self.memory_service:
+            assembled_messages = self.memory_service.assemble_prompt(
+                system_prompt=base_system_prompt,
+                recent_turns=recent_turns,
+                memory_context=memory_ctx,
+                user_message=user_text,
+            )
+        else:
+            assembled_messages = [
+                Message(role=Role.SYSTEM, content=base_system_prompt),
+                *recent_turns,
+                Message(role=Role.USER, content=user_text),
+            ]
+
+        # 3. Stream tokens from LLM
+        accumulated: List[str] = []
+        try:
+            async for token in self.llm.stream(messages=assembled_messages, context=ctx):
+                if context and context.cancellation_token.is_cancelled:
+                    break
+                accumulated.append(token)
+                yield token
+        except Exception as exc:
+            log_failure(logger, "Streaming LLM failed, falling back to one-shot run", exc=exc)
+            if not accumulated:
+                resp = await self.run(message, context=ctx)
+                if resp and resp.content:
+                    yield resp.content
+                return
+
+        full_content = "".join(accumulated)
+        if full_content.strip() and self.conversation_store:
+            sanitized = self._sanitize_voice_output(full_content)
+            await self.conversation_store.save_turn(message, session_id=ctx.session_id)
+            await self.conversation_store.save_turn(
+                Message(role=Role.ASSISTANT, content=sanitized),
+                session_id=ctx.session_id,
+            )

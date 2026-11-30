@@ -67,8 +67,8 @@ class DeleteRoutineTool(BaseTool):
         parameters={
             "type": "object",
             "properties": {
-                "routine_id": {"type": "string", "description": "The unique ID of the routine to delete."},
-                "title": {"type": "string", "description": "Search routine by title to delete."},
+                "routine_id": {"type": "string", "description": "The unique ID of the routine to delete if known. Do NOT guess an ID; leave null if unknown."},
+                "title": {"type": "string", "description": "Search routine by title to delete (e.g. 'cycling', 'morning workout')."},
                 "title_query": {"type": "string", "description": "Alternative search query parameter for routine title."},
             },
         },

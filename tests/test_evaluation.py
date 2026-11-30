@@ -551,6 +551,12 @@ async def test_manager_delegation_preserves_speaker_and_context():
     async def mock_org_run(msg, context=None):
         # Assert delegated flag was passed
         assert context.metadata.get("delegated_by_manager") is True
+        if "buy milk" in msg.content.lower():
+            return Response(
+                content="Added buy milk to your tasks.",
+                agent_name="kooki",
+                tool_calls=[ToolCall(id="tc2", name="create_task", arguments={"title": "buy milk"})],
+            )
         return mock_organizer_response
 
     mock_organizer.run = AsyncMock(side_effect=mock_org_run)
@@ -620,13 +626,14 @@ async def test_organizer_api_endpoints(tmp_path: Path):
     from poiesis.database.connection import Database
     from poiesis.database.migrations import run_migrations
     from poiesis.interfaces.api.routes import router
+    from poiesis.memory.service import MemoryService
 
     db_file = tmp_path / "test_organizer.db"
     run_migrations(db_file)
     test_db = Database(db_file)
     await test_db.connect()
 
-    mock_app_inst = type("MockPoiesisApp", (), {"db": test_db})()
+    mock_app_inst = type("MockPoiesisApp", (), {"db": test_db, "memory": MemoryService(db=test_db)})()
     test_api = FastAPI()
     test_api.state.poiesis_app = mock_app_inst
     test_api.include_router(router)
@@ -693,6 +700,31 @@ async def test_organizer_api_endpoints(tmp_path: Path):
         res_del_rem = await client.delete(f"/reminders/{reminder_id}")
         assert res_del_rem.status_code == 200
         assert res_del_rem.json()["deleted_id"] == reminder_id
+
+        # 4. Test Memory (List, Search, Delete)
+        mem_id = f"mem_test_{uuid.uuid4().hex[:8]}"
+        await test_db.execute(
+            "INSERT INTO memories (id, category, content, index_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?);",
+            (mem_id, "preference", "User prefers dark mode and concise summaries", "synced", now_iso, now_iso),
+        )
+
+        res_mem = await client.get("/memory")
+        assert res_mem.status_code == 200
+        memories = res_mem.json()["memories"]
+        assert any(m["id"] == mem_id for m in memories)
+
+        res_search = await client.get("/memory?query=dark+mode")
+        assert res_search.status_code == 200
+        search_memories = res_search.json()["memories"]
+        assert any(m["id"] == mem_id for m in search_memories)
+
+        res_del_mem = await client.delete(f"/memory/{mem_id}")
+        assert res_del_mem.status_code == 200
+        assert res_del_mem.json()["deleted_id"] == mem_id
+
+        # Deleting nonexistent memory returns 404
+        res_del_404 = await client.delete(f"/memory/nonexistent_id")
+        assert res_del_404.status_code == 404
 
     await test_db.disconnect()
 
